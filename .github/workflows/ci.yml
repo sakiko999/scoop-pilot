@@ -22,4 +22,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
-      - run: cargo build --release --bin scoop-pilot
+      - run: cargo build --release -p scoop-desktop --bin scoop-pilot

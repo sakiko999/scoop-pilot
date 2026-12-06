@@ -25,7 +25,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} --bin scoop-pilot
+        run: cargo build --release -p scoop-desktop --target ${{ matrix.target }} --bin scoop-pilot
       - name: Package portable archive
         shell: pwsh
         run: |

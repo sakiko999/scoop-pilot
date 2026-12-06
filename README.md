@@ -34,10 +34,10 @@ scoop-pilot/
 cargo test -p scoop-view-logic -p scoop-engine
 
 # Build and run the Windows native client
-cargo run --release --bin scoop-pilot
+cargo run --release -p scoop-desktop --bin scoop-pilot
 
 # Optional: force opaque solid window (disable Mica backdrop)
-cargo run --release --bin scoop-pilot -- --opaque-window
+cargo run --release -p scoop-desktop --bin scoop-pilot -- --opaque-window
 ```
 
 ## Installing Mister Download Manager (Optional, Recommended)

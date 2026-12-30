@@ -17,7 +17,7 @@
   align-items: flex-start;
   justify-content: flex-start;
   gap: 4px;
-  padding: 13px 16px;
+  padding: 13px 0 13px 16px;
   color: var(--secondary);
   border-left: 1px solid var(--border);
   border-radius: 0;
@@ -52,7 +52,7 @@
   margin-left: 12px;
 }
 .metric-label {
-  width: calc(100% + 16px);
+  width: 100%;
 }
 .metric-value {
   font-family:
@@ -757,7 +757,7 @@
     height: 103px;
   }
   .metric {
-    padding: 9px 12px;
+    padding: 9px 0 9px 12px;
   }
   .metric-value {
     font-size: 29px;
@@ -775,7 +775,7 @@
     height: 102px;
   }
   .metric {
-    padding: 10px 12px;
+    padding: 10px 0 10px 12px;
   }
   .metric-value {
     font-size: 28px;
@@ -799,7 +799,7 @@
     height: 87px;
   }
   .metric {
-    padding: 6px 8px;
+    padding: 6px 0 6px 8px;
     gap: 1px;
   }
   .metric-value {

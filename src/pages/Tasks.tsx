@@ -1,4 +1,5 @@
 import {
+  ArrowDownToLine,
   CheckCircle2,
   CircleAlert,
   Copy,
@@ -14,7 +15,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, Empty, Segment, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
 import { PackageIcon } from '../components/Icon.tsx'
@@ -35,8 +36,58 @@ function PhaseIcon({ task }: { task: Task }) {
             : LoaderCircle
   return <Icon size={16} className={active(task) && task.phase !== 'queued' ? 'spin' : ''} />
 }
+function TaskOutput({ text }: { text: string }) {
+  const { t, copy } = usePilot()
+  const terminal = useRef<HTMLPreElement>(null)
+  const [following, follow] = useState(true)
+  useLayoutEffect(() => {
+    const el = terminal.current
+    if (!el || !text || !following) return
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) return
+    el.scrollTop = el.scrollHeight
+  }, [text, following])
+  return (
+    <>
+      <div className="log-title">
+        <SquareTerminal size={18} />
+        {t('命令输出', 'Command output')}
+        <span className="flex-gap" />
+        {!following && (
+          <Tool
+            label={t('回到最新输出', 'Jump to latest output')}
+            icon={ArrowDownToLine}
+            kind="quiet"
+            onClick={() => {
+              const el = terminal.current
+              if (el) el.scrollTop = el.scrollHeight
+              follow(true)
+            }}
+          />
+        )}
+        <Tool
+          label={t('复制日志', 'Copy log')}
+          icon={Copy}
+          kind="quiet"
+          disabled={!text}
+          onClick={() => copy(text)}
+        />
+      </div>
+      <pre
+        className="terminal"
+        ref={terminal}
+        onScroll={(event) => {
+          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+          follow(scrollHeight - scrollTop - clientHeight <= 12)
+        }}
+      >
+        {text || t('等待执行…', 'Waiting…')}
+      </pre>
+    </>
+  )
+}
 export function Tasks({ initialTask }: { initialTask?: number }) {
-  const { t, go, jobs, submit, client, query, cancel, fail, copy } = usePilot()
+  const { t, go, jobs, submit, client, query, cancel, fail } = usePilot()
   const [filter, view] = useState('all')
   const [selected, select] = useState(initialTask)
   const count = jobs.filter(active).length
@@ -207,27 +258,7 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                 {job.error}
               </div>
             )}
-            <div className="log-title">
-              <SquareTerminal size={18} />
-              {t('命令输出', 'Command output')}
-              <span className="flex-gap" />
-              <Tool
-                label={t('复制日志', 'Copy log')}
-                icon={Copy}
-                kind="quiet"
-                disabled={!commands}
-                onClick={() => copy(commands)}
-              />
-            </div>
-            <pre
-              className="terminal"
-              ref={(el) => {
-                if (el && active(job) && !window.getSelection()?.toString())
-                  el.scrollTop = el.scrollHeight
-              }}
-            >
-              {commands || t('等待执行…', 'Waiting…')}
-            </pre>
+            <TaskOutput key={job.id} text={commands} />
           </div>
         ) : (
           <Empty

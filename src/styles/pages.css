@@ -137,11 +137,13 @@
 .cache-hit > span:last-child {
   text-align: right;
 }
-.tasks-workspace {
+.workspace.tasks-workspace {
   display: grid;
-  grid-template-columns: clamp(325px, 34%, 480px) minmax(0, 1fr);
+  grid-template-columns: clamp(300px, 34%, 480px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 .task-queue {
+  min-width: 0;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -212,6 +214,7 @@
   padding: 15px 0 10px;
 }
 .download-progress > div {
+  flex-wrap: wrap;
   font-size: 0.96rem;
   gap: 10px;
 }
@@ -345,6 +348,9 @@ progress::-webkit-progress-value {
   flex-direction: column;
   overflow: auto;
 }
+.workspace.onboarding {
+  overflow: auto;
+}
 .welcome {
   width: min(490px, 90%);
   margin: auto;
@@ -368,6 +374,7 @@ progress::-webkit-progress-value {
   line-height: 1.6;
 }
 .welcome > .button-row {
+  flex-wrap: wrap;
   margin: 19px 0;
 }
 .welcome hr {
@@ -397,9 +404,18 @@ progress::-webkit-progress-value {
   }
 }
 @media (max-width: 779px) {
-  .tasks-workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(144px, 38%) auto;
+  .workspace.tasks-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(144px, 38%) minmax(0, 1fr);
+  }
+  .task-queue > .empty {
+    overflow: auto;
+    justify-content: safe center;
+    min-height: 0;
+    padding: 12px;
+  }
+  .task-queue > .empty p {
+    display: none;
   }
   .task-queue {
     border-bottom: 1px solid var(--border);

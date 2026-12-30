@@ -62,6 +62,100 @@ test('a failed task shows its log and can be retried without replaying its batch
   await expect(page.locator('.task-detail .phase')).toHaveText('已完成')
   await expect(page.locator('.task-detail .inline-alert')).toHaveCount(0)
 })
+test('task queue and log fill the window without long output pushing controls out', async ({ page }) => {
+  await fixture(
+    page,
+    `
+    const record = (id,long) => ({
+      id,request:{kind:'install',id:long?'extras/'+'long-name-'.repeat(13):'main/git'},phase:'succeeded',
+      created:Date.now(),started:Date.now(),finished:Date.now(),progress:null,error:null,
+      logs:long?Array.from({length:120},(_,i)=>String(i)+'x'.repeat(170)):['Done']
+    })
+    client.tasks=async()=>[record(3,false),record(2,true),record(1,false)]
+  `,
+  )
+  await page.keyboard.press('Control+4')
+  const jobs = page.locator('.task-tile')
+  const terminal = page.locator('.terminal')
+  await expect(terminal).toHaveText('Done')
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 720],
+    [780, 560],
+    [430, 760],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await jobs.first().click()
+    const geometry = await page.locator('.tasks-workspace').evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      const queue = el.querySelector('.task-queue')?.getBoundingClientRect()
+      const detail = el.querySelector('.task-detail')?.getBoundingClientRect()
+      if (!queue || !detail) throw Error('Expected a task queue with details')
+      return { missing: Math.abs(box.right - detail.right), stacked: detail.top >= queue.bottom - 1 }
+    })
+    expect(geometry.missing).toBeLessThanOrEqual(2)
+    expect(geometry.stacked).toBe(width < 780)
+    const compact = await terminal.boundingBox()
+    await jobs.nth(1).click()
+    await expect(terminal).toContainText('119xxx')
+    const expanded = await terminal.boundingBox()
+    expect(expanded?.width).toEqual(compact?.width)
+    expect(
+      await terminal.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight > el.clientHeight,
+      ),
+    ).toBe(true)
+    await expect(page.getByRole('button', { name: '复制日志', exact: true })).toBeInViewport()
+    await terminal.evaluate((el) => {
+      el.scrollTop = 0
+    })
+    const latest = page.getByRole('button', { name: '回到最新输出' })
+    await expect(latest).toBeVisible()
+    await latest.click()
+    await expect(latest).toHaveCount(0)
+    expect(
+      await terminal.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
+    ).toBeLessThan(2)
+  }
+})
+test('live output respects manual scrolling and resumes after jumping to the latest line', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    const task={id:17,request:{kind:'update',id:'main/git'},phase:'running',created:Date.now(),started:Date.now(),finished:null,progress:null,error:null,
+      logs:Array.from({length:90},(_,i)=>'line'+i)}
+    client.tasks=async()=>[structuredClone(task)]
+    client.subscribe=async(notify)=>{
+      const append=()=>{task.logs.push('line'+task.logs.length);notify('tasks')}
+      window.addEventListener('append-line',append)
+      return ()=>window.removeEventListener('append-line',append)
+    }
+  `,
+  )
+  await page.keyboard.press('Control+4')
+  const terminal = page.locator('.terminal')
+  const append = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new Event('append-line'))
+    })
+  const bottom = () => terminal.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  await expect(terminal).toContainText('line89')
+  await expect.poll(bottom).toBeLessThan(2)
+  await terminal.evaluate((el) => {
+    el.scrollTop = 100
+  })
+  const latest = page.getByRole('button', { name: '回到最新输出' })
+  await expect(latest).toBeVisible()
+  await append()
+  await expect(terminal).toContainText('line90')
+  expect(await terminal.evaluate((el) => el.scrollTop)).toBeCloseTo(100, 0)
+  await latest.click()
+  await append()
+  await expect(terminal).toContainText('line91')
+  await expect.poll(bottom).toBeLessThan(2)
+})
 test('slow preference writes preserve rapid edits and survive a reload', async ({ page }) => {
   await fixture(
     page,

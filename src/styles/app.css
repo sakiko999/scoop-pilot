@@ -681,9 +681,13 @@ nav {
     display: none;
   }
   .nav-bar nav {
-    gap: 4px;
+    gap: 2px;
   }
   .tab {
     padding-inline: 5px;
+  }
+  :root[lang="en-US"] .tab {
+    padding-inline: 3px;
+    font-size: 11px;
   }
 }

@@ -95,6 +95,7 @@ export function Metrics() {
   const held = installed.filter((p) => p.installed?.held).length
   const activeTasks = jobs.filter(active)
   const speed = activeTasks.reduce((sum, task) => sum + (task.progress?.speed || 0), 0)
+  const cacheAvailable = library.connected.some((c) => c.manager.id === 'scoop')
   const [cacheSize, unit] = bytes(
     catalog.cache.reduce((sum, f) => sum + f.size, 0),
     2,
@@ -109,13 +110,13 @@ export function Metrics() {
     return [
       series(installed.map((p) => p.installed?.updated ?? 0)),
       series(updatable.map((p) => p.modified ?? 0)),
-      series(catalog.packages.filter((p) => p.latest).map((p) => p.modified)),
+      series(library.items.flatMap((p) => (p.latest && p.modified ? [p.modified] : []))),
       daySeries(
-        catalog.cache.map((f) => ({ stamp: f.modified, value: f.size })),
+        (cacheAvailable ? catalog.cache : []).map((f) => ({ stamp: f.modified, value: f.size })),
         catalog.scannedAt,
       ),
     ]
-  }, [catalog, installed, updatable])
+  }, [catalog, installed, updatable, library.items, cacheAvailable])
   const metrics = [
     {
       label: t('已安装', 'Installed'),
@@ -133,7 +134,9 @@ export function Metrics() {
       unit: '',
       meta: library.loading
         ? t('正在检查…', 'Checking…')
-        : library.connected.some((c) => c.error)
+        : library.connected.some(
+              (c) => c.error || c.inventory?.ignored || c.inventory?.warning || !c.ready,
+            )
           ? t('列表不完整', 'Partial results')
           : updatable.length
             ? t('查看可用更新', 'Review updates')
@@ -154,10 +157,12 @@ export function Metrics() {
       hint: t('近 30 天本地清单的变更数', 'Local manifest edits per day, last 30 days'),
     },
     {
-      label: t('Scoop 缓存', 'Scoop cache'),
-      value: cacheSize,
-      unit,
-      meta: t(`${catalog.cache.length} 个文件`, `${catalog.cache.length} files`),
+      label: t('下载缓存', 'Download cache'),
+      value: cacheAvailable ? cacheSize : '—',
+      unit: cacheAvailable ? unit : '',
+      meta: cacheAvailable
+        ? t(`Scoop · ${catalog.cache.length} 个文件`, `Scoop · ${catalog.cache.length} files`)
+        : t('未连接缓存源', 'No cache source'),
       color: 'green',
       values: cacheHistory,
       click: () => go('cache'),

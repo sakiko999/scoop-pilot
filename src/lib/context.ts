@@ -32,7 +32,7 @@ export type Pilot = {
     },
   ) => void
   configure: (change: Partial<Settings>) => Promise<boolean>
-  submit: (requests: Request[]) => void
+  submit: (requests: Request[], items?: ManagedPackage[]) => void
   refresh: () => void
   copy: (text: string) => void
   open: (target: Target) => void

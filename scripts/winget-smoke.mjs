@@ -202,6 +202,7 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
       await button('批量卸载').click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor()
+      await dialog.getByRole('button', { name: '查看执行命令' }).click()
       assert.deepEqual((await dialog.locator('code').allTextContents()).sort(), [
         'scoop uninstall pilot-fixture',
         'winget uninstall --id sharkdp.hexyl --exact --source winget --disable-interactivity',

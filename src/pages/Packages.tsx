@@ -113,8 +113,18 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
     [library.items, results],
   )
   const filtered = useMemo(
-    () => queryRows(index, page, query, filters, stars),
-    [index, page, query, filters, stars],
+    () =>
+      queryRows(
+        index,
+        page,
+        query,
+        filters,
+        stars,
+        results.length
+          ? new Set(results.flatMap((result) => result.packages.map((p) => p.key)))
+          : undefined,
+      ),
+    [index, page, query, filters, stars, results],
   )
   const sorted = useMemo(() => sortRows(filtered, sort, desc, query), [filtered, sort, desc, query])
   const groups = useMemo(() => groupRows(sorted, group), [sorted, group])
@@ -134,10 +144,10 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
   const pos = entries.findIndex((entry) => 'item' in entry && entry.item.key === chosen?.key)
   const checked = shown.filter((item) => marked.has(item.key))
   const { pending } = library
-  const currentUpdates = filtered.flatMap(({ item }) =>
-    item.actions.update && !pending.has(item.key) ? [item.actions.update] : [],
+  const currentUpdates = sorted.flatMap(({ item }) =>
+    item.actions.update && !pending.has(item.key) ? [item] : [],
   )
-  const excluded = updates ? filtered.filter((r) => !r.item.actions.update).length : 0
+  const excluded = updates ? filtered.length - currentUpdates.length : 0
   const sync = library.sync.filter((request) => scope.some((c) => c.manager === owner(request)))
   const incomplete = scope.some(
     (c) => c.error || !c.ready || c.inventory?.warning || c.inventory?.ignored,
@@ -266,7 +276,10 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       )
       return
     }
-    submit(list.flatMap((p) => p.actions[kind] ?? []))
+    submit(
+      list.flatMap((p) => p.actions[kind] ?? []),
+      list,
+    )
   }
   const render = (entry: Entry) => {
     if ('entries' in entry) {
@@ -309,7 +322,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       >
         <CheckBox
           checked={checked}
-          label={`${t('选择 ', 'Select ')}${item.name} · ${sourceLabel(item)}`}
+          label={`${t('选择 ', 'Select ')}${item.name} · ${sourceLabel(item)}${i?.global ? t(' (全局)', ' (global)') : ''}`}
           toggle={() => toggle(id)}
         />
         <button
@@ -565,8 +578,8 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
               ) : (
                 <>
                   <h2>
-                    {filtered.length.toLocaleString()}{' '}
-                    {updates ? t('个版本更新', 'updates') : t('个软件包', 'packages')}
+                    {(updates ? currentUpdates.length : filtered.length).toLocaleString()}{' '}
+                    {updates ? t('项可更新', 'updates') : t('个软件包', 'packages')}
                   </h2>
                   <Select
                     label={t('包管理器', 'Package manager')}
@@ -591,7 +604,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                     </Button>
                   ) : excluded > 0 ? (
                     <span className="sub-count">
-                      {t(`${excluded} 项受限`, `${excluded} restricted`)}
+                      {t(`已跳过 ${excluded} 项`, `${excluded} skipped`)}
                     </span>
                   ) : null}
                   <span className="flex-gap" />
@@ -611,11 +624,18 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                       className="update-all"
                       icon={ArrowUpCircle}
                       kind="quiet"
-                      onClick={() => submit(currentUpdates)}
+                      onClick={() =>
+                        submit(
+                          currentUpdates.flatMap((item) => item.actions.update ?? []),
+                          currentUpdates,
+                        )
+                      }
                     >
-                      {filteredLabel
-                        ? t('更新筛选结果', 'Update filtered')
-                        : t('全部更新', 'Update all')}{' '}
+                      {scanning || incomplete
+                        ? t('更新就绪项', 'Update ready')
+                        : filteredLabel
+                          ? t('更新筛选结果', 'Update filtered')
+                          : t('全部更新', 'Update all')}{' '}
                       ({currentUpdates.length})
                     </Button>
                   )}

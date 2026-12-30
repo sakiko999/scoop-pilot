@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import logo from '../resources/pilot.svg'
 import { Button, Modal, Tool } from './components/Base.tsx'
+import { BatchPreview } from './components/BatchPreview.tsx'
 import { Footer, Titlebar } from './components/Chrome.tsx'
 import { ImportList } from './components/ImportList.tsx'
 import {
@@ -29,7 +30,8 @@ import {
 import { desktop } from './lib/client.ts'
 import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
-import { managerSummary, operation, owner } from './lib/managers/index.ts'
+import { managerSummary, operation, owner, requestKey } from './lib/managers/index.ts'
+import type { ManagedPackage } from './lib/managers/model.ts'
 import { type Search, useLibrary } from './lib/managers/useLibrary.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
 import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
@@ -51,7 +53,7 @@ type Route = {
   search?: Search
 }
 type Dialog =
-  | { kind: 'submit'; requests: Request[] }
+  | { kind: 'submit'; requests: Request[]; items?: ManagedPackage[] }
   | { kind: 'cancel'; task: Task }
   | { kind: 'details'; title: string; text?: string; error?: string }
   | { kind: 'import'; file: Scoopfile; name: string }
@@ -69,12 +71,14 @@ export function App({ initial }: { initial: Initial }) {
   const [catalog, setCatalog] = useState(initial.catalog)
   const [prefs, setPrefs] = useState(initial.settings)
   const [jobs, setJobs] = useState(initial.tasks)
+  // Progress and log events need not rebuild the entire package search index.
+  const [inventoryJobs, setInventoryJobs] = useState(initial.tasks)
   const [route, navigate] = useState<Route>({ page: 'packages', query: '', serial: 0 })
   const [toast, setToast] = useState<Toast | null>(null)
   const [dialog, show] = useState<Dialog | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshId, reload] = useState(0)
-  const library = useLibrary(client, catalog, prefs, jobs, refreshId)
+  const library = useLibrary(client, catalog, prefs, inventoryJobs, refreshId)
   const searchId = useRef(0)
   const [submitting, setSubmitting] = useState(false)
   const [darkSystem, system] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
@@ -194,9 +198,14 @@ export function App({ initial }: { initial: Initial }) {
     } else {
       const next = await client.tasks()
       if (!current() || revision !== updateRef.current.tasks) return
-      const complete = next.find(
-        (j) => !active(j) && jobsRef.current.some((old) => j.id === old.id && active(old)),
+      const previous = jobsRef.current
+      const pending = new Set(previous.filter(active).map((job) => job.id))
+      if (
+        previous.length !== next.length ||
+        next.some((job, i) => job.id !== previous[i].id || active(job) !== pending.has(job.id))
       )
+        setInventoryJobs(next)
+      const complete = next.find((job) => !active(job) && pending.has(job.id))
       if (complete && (complete.phase === 'failed' || !next.some(active))) {
         const failed = complete.phase === 'failed'
         const result = failed
@@ -292,10 +301,15 @@ export function App({ initial }: { initial: Initial }) {
       setSubmitting(false)
     }
   }
-  const submit = (requests: Request[]) => {
+  const submit: Pilot['submit'] = (requests, items) => {
     if (!requests.length) return
-    if (requests.length > 1 || requests.some(needsConfirmation)) show({ kind: 'submit', requests })
-    else void enqueue(requests)
+    if (requests.length > 1 || requests.some(needsConfirmation)) {
+      const matched =
+        requests.length > 1 &&
+        items?.length === requests.length &&
+        requests.every((req, i) => requestKey(req) === items[i].key)
+      show({ kind: 'submit', requests, items: matched ? items : undefined })
+    } else void enqueue(requests)
   }
   const copy = async (text: string) => {
     try {
@@ -498,6 +512,7 @@ export function App({ initial }: { initial: Initial }) {
       {dialog?.kind === 'submit' && req && (
         <Modal
           onClose={close}
+          wide={!!dialog.items}
           icon={destructive ? AlertTriangle : CheckCircle2}
           title={
             requestName(req, t) + (dialog.requests.length > 1 ? ` · ${dialog.requests.length}` : '')
@@ -508,20 +523,24 @@ export function App({ initial }: { initial: Initial }) {
           {explanations.map((text) => (
             <p key={text}>{text}</p>
           ))}
-          <div className="confirm-list">
-            {req.kind === 'clearCache' ? (
-              <>
-                <strong>{targetName(req, t)}</strong>
-                {req.files.map((f) => (
-                  <code key={f.file}>{f.file}</code>
-                ))}
-              </>
-            ) : (
-              dialog.requests.map((request) => (
-                <code key={JSON.stringify(request)}>{command(request)}</code>
-              ))
-            )}
-          </div>
+          {dialog.items ? (
+            <BatchPreview items={dialog.items} requests={dialog.requests} />
+          ) : (
+            <div className="confirm-list">
+              {req.kind === 'clearCache' ? (
+                <>
+                  <strong>{targetName(req, t)}</strong>
+                  {req.files.map((f) => (
+                    <code key={f.file}>{f.file}</code>
+                  ))}
+                </>
+              ) : (
+                dialog.requests.map((request) => (
+                  <code key={JSON.stringify(request)}>{command(request)}</code>
+                ))
+              )}
+            </div>
+          )}
           {client.mode.demo && (
             <small>{t('交互预览不会更改本机文件。', 'Preview leaves the system unchanged.')}</small>
           )}

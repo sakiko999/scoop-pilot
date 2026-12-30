@@ -21,13 +21,15 @@ export function LibraryNotice({
   submitted: boolean
   term: string
 }) {
-  const { t, refresh, go, searchOnline } = usePilot()
-  const failures = scope.flatMap(({ error, manager, ready }) =>
+  const { t, refresh, go, searchOnline, page } = usePilot()
+  const failures = scope.flatMap(({ error, manager, ready, inventory }) =>
     !ready
       ? [`${manager.name} · ${t('运行环境不可用', 'Runtime unavailable')}`]
       : error
         ? [`${manager.name} · ${error}`]
-        : [],
+        : page === 'updates' && inventory?.warning
+          ? [`${manager.name} · ${inventory.warning}`]
+          : [],
   )
   const checking = scope
     .filter((c) => c.pending)

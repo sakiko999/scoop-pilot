@@ -411,3 +411,28 @@ test('late manager scans cannot restore a disabled inventory, even after re-enab
   )
   await expect(page.locator('.list-title h2')).toContainText('50')
 })
+
+test('an alias matched by a provider survives merging while explicit filters still apply', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    const search=client.wingetSearch
+    client.wingetSearch=async term=>term==='editor' ? search('Microsoft.VisualStudioCode') : search(term)
+  `,
+  )
+  await page.keyboard.press('Control+2')
+  const q = page.locator('#search')
+  const editor = page.getByRole('button', { name: 'Microsoft.VisualStudioCode', exact: true })
+  await q.fill('manager:winget editor')
+  await expect(editor).toHaveCount(0)
+  await q.press('Enter')
+  await expect(editor).toHaveCount(1)
+  await editor.click()
+  await expect(page.locator('.package-inspector')).toContainText('更新至 1.120.0')
+  await q.fill('manager:winget editor is:available')
+  await q.press('Enter')
+  await expect(page.locator('.library-notice')).toContainText('已搜索')
+  await expect(editor).toHaveCount(0)
+})

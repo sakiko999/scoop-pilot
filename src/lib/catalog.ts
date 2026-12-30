@@ -143,7 +143,14 @@ export function matchesSource(manager: string, source: string, query: string, fi
       return true
     })
 }
-export function queryRows(rows: Row[], page: Page, query: string, filters: Filters, stars: Set<string>) {
+export function queryRows(
+  rows: Row[],
+  page: Page,
+  query: string,
+  filters: Filters,
+  stars: Set<string>,
+  onlineMatches?: Set<string>,
+) {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
   return rows.filter((row) => {
     const { item, status } = row
@@ -176,7 +183,9 @@ export function queryRows(rows: Row[], page: Page, query: string, filters: Filte
         if (type === 'global') return !!item.installed?.global
         return status === type
       }
-      return row.search.includes(token)
+      // A manager can match tags and aliases absent from its visible columns.
+      // Explicit source, scope and status constraints above still apply.
+      return (page === 'discover' && onlineMatches?.has(item.key)) || row.search.includes(token)
     })
   })
 }

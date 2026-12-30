@@ -28,15 +28,26 @@ import {
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import logo from '../../resources/pilot.svg'
-import { active, clock, eligible, isPackages } from '../lib/catalog.ts'
+import { active, clock, isPackages, searchText } from '../lib/catalog.ts'
 import { desktop, native } from '../lib/client.ts'
 import { usePilot } from '../lib/context.ts'
 import type { Page } from '../lib/types.ts'
 import { pages, shortcuts } from '../lib/types.ts'
 import { Menu, MenuItem, Tool } from './Base.tsx'
 
-export function Titlebar({ onSearch, dark }: { onSearch: () => void; dark: boolean }) {
-  const { prefs, query, page, t, configure, go, client, setQuery } = usePilot()
+export function Titlebar({ dark }: { dark: boolean }) {
+  const {
+    prefs,
+    query,
+    page,
+    t,
+    configure,
+    go,
+    client,
+    setQuery,
+    searchOnline,
+    online: onlineManagers,
+  } = usePilot()
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     if (!desktop) return
@@ -47,17 +58,17 @@ export function Titlebar({ onSearch, dark }: { onSearch: () => void; dark: boole
       void unlisten.then((off) => off())
     }
   }, [])
-  const local = page === 'winget' || isPackages(page) || ['cache', 'tasks', 'buckets'].includes(page)
-  const hint =
-    page === 'winget'
-      ? t('筛选 WinGet 软件，按 Enter 在线搜索', 'Filter WinGet apps, Enter to search online')
-      : page === 'cache'
-        ? t('搜索缓存文件或软件包', 'Search files or packages')
-        : page === 'tasks'
-          ? t('搜索任务、软件包或命令', 'Search tasks, packages or commands')
-          : page === 'buckets'
-            ? t('搜索软件源或仓库地址', 'Search buckets or repositories')
-            : t('搜索软件包、版本或软件源', 'Search packages, versions or buckets')
+  const online = onlineManagers.length > 0
+  const local = isPackages(page) || ['cache', 'tasks', 'buckets'].includes(page)
+  const hint = online
+    ? t('搜索软件包，按 Enter 在线搜索', 'Filter packages, Enter to search online')
+    : page === 'cache'
+      ? t('搜索缓存文件或软件包', 'Search files or packages')
+      : page === 'tasks'
+        ? t('搜索任务、软件包或命令', 'Search tasks, packages or commands')
+        : page === 'buckets'
+          ? t('搜索软件源或仓库地址', 'Search buckets or repositories')
+          : t('搜索软件包、版本或来源', 'Search packages, versions or sources')
   return (
     <header className="titlebar" data-tauri-drag-region="">
       <div className="wordmark" data-tauri-drag-region="">
@@ -82,8 +93,8 @@ export function Titlebar({ onSearch, dark }: { onSearch: () => void; dark: boole
               e.currentTarget.blur()
               e.stopPropagation()
             } else if (e.key === 'Enter') {
-              if (page === 'winget' && query.trim()) {
-                onSearch()
+              if (online && searchText(query)) {
+                searchOnline()
                 return
               }
               e.currentTarget.blur()
@@ -91,12 +102,12 @@ export function Titlebar({ onSearch, dark }: { onSearch: () => void; dark: boole
             }
           }}
         />
-        {page === 'winget' && query.trim() && (
+        {online && searchText(query) && (
           <Tool
-            label={t('在线搜索 WinGet', 'Search WinGet online')}
+            label={t('在线搜索', 'Search online')}
             icon={ArrowRight}
             kind="quiet"
-            onClick={onSearch}
+            onClick={searchOnline}
           />
         )}
         {query ? (
@@ -172,6 +183,7 @@ export function Nav({ children }: { children?: ReactNode }) {
     go,
     t,
     catalog,
+    library,
     prefs,
     configure,
     jobs,
@@ -186,9 +198,8 @@ export function Nav({ children }: { children?: ReactNode }) {
     packages: t('软件包', 'Packages'),
     discover: t('发现', 'Discover'),
     updates: t('更新', 'Updates'),
-    winget: 'WinGet',
     tasks: t('任务', 'Tasks'),
-    buckets: t('软件源', 'Buckets'),
+    buckets: t('软件源', 'Sources'),
     cache: t('缓存', 'Cache'),
     settings: t('设置', 'Settings'),
     about: t('关于', 'About'),
@@ -199,8 +210,7 @@ export function Nav({ children }: { children?: ReactNode }) {
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [page])
   const running = jobs.filter(active).length
-  const updates = catalog.packages.filter((p) => eligible(p, catalog)).length
-  const syncing = jobs.some((j) => j.request.kind === 'sync' && active(j))
+  const updates = library.updates.length
   return (
     <div className="nav-bar">
       <nav aria-label={t('主导航', 'Navigation')}>
@@ -228,12 +238,8 @@ export function Nav({ children }: { children?: ReactNode }) {
             {children && <span className="tool-divider" />}
             <Tool
               icon={RefreshCw}
-              busy={refreshing}
-              label={
-                page === 'winget'
-                  ? t('刷新 WinGet (F5)', 'Refresh WinGet (F5)')
-                  : t('刷新本地列表 (F5)', 'Refresh local catalog (F5)')
-              }
+              busy={refreshing || library.loading}
+              label={t('刷新软件包列表 (F5)', 'Refresh package lists (F5)')}
               onClick={refresh}
             />
           </>
@@ -268,17 +274,17 @@ export function Nav({ children }: { children?: ReactNode }) {
               )}
               <MenuItem
                 icon={CloudSync}
-                disabled={!catalog.environment.scoop || syncing}
+                disabled={!library.sync.length}
                 onClick={() => {
                   close()
-                  submit([{ kind: 'sync' }])
+                  submit(library.sync)
                 }}
               >
-                {t('同步软件源', 'Sync buckets')}
+                {t('同步软件源', 'Sync sources')}
               </MenuItem>
               <MenuItem
                 icon={FileUp}
-                disabled={!catalog.environment.scoop || !catalog.environment.powershell}
+                disabled={!library.isReady('scoop')}
                 onClick={() => {
                   close()
                   importList()
@@ -288,7 +294,7 @@ export function Nav({ children }: { children?: ReactNode }) {
               </MenuItem>
               <MenuItem
                 icon={FileDown}
-                disabled={!catalog.packages.some((p) => p.installed)}
+                disabled={!library.isEnabled('scoop') || !catalog.packages.some((p) => p.installed)}
                 onClick={() => {
                   close()
                   exportList()
@@ -314,46 +320,37 @@ export function Nav({ children }: { children?: ReactNode }) {
     </div>
   )
 }
-export function Footer({ showWarnings }: { showWarnings: () => void }) {
-  const { catalog, client, t, go, jobs, refreshing, page, prefs } = usePilot()
-  const { environment: env, packages, warnings } = catalog
+export function Footer({ showWarnings, warnings }: { showWarnings: () => void; warnings: string[] }) {
+  const { catalog, client, t, go, jobs, refreshing, library, prefs } = usePilot()
+  const { environment: env } = catalog
+  const loading = refreshing || library.loading
   const pending = jobs.filter(active)
   const running = pending.find((j) => j.phase !== 'queued')
-  const installed = packages.filter((p) => p.installed).length
-  const updates = packages.filter((p) => eligible(p, catalog)).length
+  const checkedAt = Math.max(
+    catalog.scannedAt,
+    ...library.connected.map((c) => c.inventory?.checkedAt ?? 0),
+  )
   return (
     <footer className="statusbar">
       <button className="tiny-badge" type="button" onClick={() => go('about')}>
         v{client.mode.version}
       </button>
       {client.mode.demo && <span className="preview-flag">{t('交互预览', 'Preview')}</span>}
-      {page === 'winget' ? (
-        <>
-          <span>WinGet</span>
-          <span className="footer-count">{t('社区源', 'Community source')} · winget</span>
-          <button
-            type="button"
-            className="footer-extra"
-            onClick={() => go('settings', { section: 'github-acceleration' })}
-          >
-            GHProxy · {prefs.ghproxyEnabled ? t('已开启', 'On') : t('已关闭', 'Off')}
-          </button>
-        </>
-      ) : (
-        <>
-          <span className="footer-count">
-            {t('已安装', 'Installed')} {installed}
-          </span>
-          <button type="button" onClick={() => go('updates')} className="footer-count">
-            <ArrowUpCircle size={13} />
-            {t('可更新', 'Updates')} {updates}
-          </button>
-          <span className="footer-extra">
-            {t('软件源', 'Buckets')} {catalog.buckets.length}
-          </span>
-        </>
-      )}
-      {page !== 'winget' && warnings.length > 0 && (
+      <span className="footer-count">
+        {t('已安装', 'Installed')} {library.installed.length}
+      </span>
+      <button type="button" onClick={() => go('updates')} className="footer-count">
+        <ArrowUpCircle size={13} />
+        {t('可更新', 'Updates')} {library.updates.length}
+      </button>
+      <button
+        type="button"
+        className="footer-extra"
+        onClick={() => go('settings', { section: 'package-managers' })}
+      >
+        {t('包管理器', 'Managers')} {library.connected.length}
+      </button>
+      {warnings.length > 0 && (
         <button type="button" className="warning" onClick={showWarnings}>
           <CircleAlert size={13} />
           {warnings.length} {t('条扫描提示', 'warnings')}
@@ -366,23 +363,21 @@ export function Footer({ showWarnings }: { showWarnings: () => void }) {
         </button>
       )}
       <span className="flex-gap" />
-      {page !== 'winget' && (
-        <span className="footer-extra">
-          {t('扫描耗时', 'Scan')} {catalog.elapsedMs} ms
-        </span>
-      )}
-      {page !== 'winget' && (
-        <span className="tiny-badge">
-          {refreshing ? (
-            <LoaderCircle size={12} className="spin" />
-          ) : (
-            <i className={`dot${!env.scoop ? ' warning' : ''}`} />
-          )}
-          {refreshing
-            ? t('扫描中', 'Scanning')
-            : `${clock(catalog.scannedAt)} ${t('已刷新', 'refreshed')}`}
-        </span>
-      )}
+      <button
+        type="button"
+        className="footer-extra"
+        onClick={() => go('settings', { section: 'github-acceleration' })}
+      >
+        GHProxy · {prefs.ghproxyEnabled ? t('已开启', 'On') : t('已关闭', 'Off')}
+      </button>
+      <span className="tiny-badge">
+        {loading ? (
+          <LoaderCircle size={12} className="spin" />
+        ) : (
+          <i className={`dot${!library.connected.length || warnings.length ? ' warning' : ''}`} />
+        )}
+        {loading ? t('扫描中', 'Scanning') : `${clock(checkedAt)} ${t('已刷新', 'refreshed')}`}
+      </span>
       <button type="button" className="tiny-badge" onClick={() => go('settings')}>
         {env.admin ? <ShieldCheck size={13} /> : <CircleCheck size={13} />}
         {env.admin ? t('管理员', 'Admin') : t('标准权限', 'Standard user')}

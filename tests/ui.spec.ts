@@ -11,6 +11,7 @@ const search = (page: Page) => page.locator('#search')
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.app')).toBeVisible()
+  await expect(button(page, 'Microsoft.PowerToys')).toBeVisible()
 })
 
 test('offline preview is self contained, explicitly labelled, and renders local icons', async ({
@@ -85,6 +86,7 @@ test('keyboard filters keep native select behavior and return focus on Escape', 
 })
 
 test('group, sort, select range, cancel confirmations and open context actions', async ({ page }) => {
+  await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
   await button(page, '平铺列表').click()
   await expect(page.locator('.group-row')).toHaveCount(0)
   await button(page, '名称').click()
@@ -108,7 +110,8 @@ test('updating all excludes held versions, cancellation and retry are scoped to 
   page,
 }) => {
   await nav(page, '更新').click()
-  await button(page, '全部更新 (4)').click()
+  await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
+  await button(page, '更新筛选结果 (4)').click()
   await expect(page.locator('dialog code')).toHaveCount(4)
   await expect(page.locator('dialog')).not.toContainText('nodejs18')
   await button(page, '确认').click()
@@ -125,6 +128,7 @@ test('updating all excludes held versions, cancellation and retry are scoped to 
   await button(page, '清空已结束的任务记录').click()
   await expect(page.locator('.task-tile')).toHaveCount(0)
   await nav(page, '更新').click()
+  await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
   await expect(page.locator('.package-row')).toHaveCount(2)
   await expect(page.locator('.update-all')).toHaveCount(0)
 })
@@ -180,11 +184,11 @@ test('add trusted buckets, browse scoped manifests and confirm removal', async (
   await page.locator('.bucket-entry').filter({ hasText: 'newtools' }).click()
   await button(page, '移除软件源').click()
   await button(page, '确认').click()
-  await expect(page.locator('.bucket-entry')).toHaveCount(4)
+  await expect(page.locator('.bucket-entry')).toHaveCount(5)
   await page.locator('.bucket-entry').filter({ hasText: 'extras' }).click()
   await button(page, '浏览软件包').click()
   await expect(page.locator('.filter-clear')).toHaveText('extras')
-  await expect(page.locator('.package-row .col-bucket').first()).toHaveText('extras')
+  await expect(page.locator('.package-row .source-name').first()).toHaveText('extras')
 })
 test('theme and language persist and small windows retain working controls', async ({ page }) => {
   await nav(page, '设置').click()

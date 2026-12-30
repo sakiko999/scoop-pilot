@@ -68,6 +68,8 @@ pub struct Settings {
     pub root: Option<PathBuf>,
     #[serde(alias = "download_backend")]
     pub backend: Backend,
+    /// Stable adapter IDs. New managers are discovered unless explicitly disabled.
+    pub disabled_managers: Vec<String>,
     pub ghproxy_enabled: bool,
     pub ghproxy_url: Option<String>,
     #[serde(alias = "mdm_mode")]
@@ -99,6 +101,7 @@ impl Default for Settings {
             refresh_minutes: 0,
             root: None,
             backend: Backend::Auto,
+            disabled_managers: Vec::new(),
             ghproxy_enabled: false,
             ghproxy_url: None,
             mode: Mode::Cli,
@@ -112,6 +115,18 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn enabled(&self, manager: &str) -> bool {
+        !self.disabled_managers.iter().any(|id| id == manager)
+    }
+
+    pub(crate) fn require_manager(&self, manager: &str) -> Result<(), String> {
+        if self.enabled(manager) {
+            Ok(())
+        } else {
+            Err(format!("Package manager disabled: {manager}"))
+        }
+    }
+
     pub fn directory() -> io::Result<PathBuf> {
         dirs::config_dir()
             .map(|p| p.join("scoop-pilot"))

@@ -38,48 +38,67 @@ import {
 import { Nav } from '../components/Chrome.tsx'
 import { PackageIcon } from '../components/Icon.tsx'
 import { Inspector, LocalInfo, PackageMenu } from '../components/Inspector.tsx'
+import { LibraryNotice } from '../components/LibraryNotice.tsx'
 import { Metrics } from '../components/Metrics.tsx'
 import { VirtualList } from '../components/VirtualList.tsx'
 import type { Filters, Group, Row, Sort, Status } from '../lib/catalog.ts'
 import {
-  active,
   archLabel,
   bytes,
-  conflictingInstall,
-  eligible,
   groupRows,
   noFilters,
   order,
   packageRows,
   queryRows,
+  searchText,
   shortDate,
   sortRows,
   statusName,
 } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
-import type { Package, Request } from '../lib/types.ts'
+import { owner } from '../lib/managers/index.ts'
+import type { Action, ManagedPackage as Package } from '../lib/managers/model.ts'
+import { conflictingDestination, mergeMatches, sourceLabel } from '../lib/managers/model.ts'
+import { type Search as SubmittedSearch, useSearch } from '../lib/managers/useLibrary.ts'
 
 type Heading = { key: string; entries: Row[]; color: string }
 type Entry = Heading | Row
 function savedStars() {
   try {
-    return new Set<string>(JSON.parse(localStorage.getItem('pilot-stars') ?? '[]'))
+    const stored: unknown = JSON.parse(localStorage.getItem('pilot-stars') ?? '[]')
+    return new Set<string>(
+      Array.isArray(stored)
+        ? stored
+            .filter((key) => typeof key === 'string')
+            .map((key) => (key.includes(':') ? key : `scoop:${key.toLowerCase()}`))
+        : [],
+    )
   } catch {
     return new Set<string>()
   }
 }
-export function Packages({
-  initialBucket,
-  initialItem,
-}: {
-  initialBucket?: string
-  initialItem?: string
-}) {
-  const { prefs, catalog, t, go, page, query, configure, submit, jobs, open, copy, toast } = usePilot()
+export function Packages({ initialItem, search }: { search?: SubmittedSearch; initialItem?: string }) {
+  const {
+    prefs,
+    library,
+    t,
+    go,
+    page,
+    query,
+    configure,
+    submit,
+    open,
+    toast,
+    client,
+    filters,
+    setFilters,
+    scope,
+    online,
+    searchOnline,
+  } = usePilot()
   const discover = page === 'discover'
   const updates = page === 'updates'
-  const [filters, setFilters] = useState<Filters>({ ...noFilters, bucket: initialBucket ?? '' })
-  const [group, setGroup] = useState<Group>(discover ? 'none' : updates ? 'bucket' : 'status')
+  const [group, setGroup] = useState<Group>(discover ? 'none' : 'status')
   const [sort, setSort] = useState<Sort>('name')
   const [desc, setDesc] = useState(false)
   const [closed, setClosed] = useState(new Set<string>())
@@ -88,7 +107,11 @@ export function Packages({
   const [stars, setStars] = useState(savedStars)
   const [menu, setMenu] = useState<{ item: Package; x: number; y: number } | null>(null)
   const anchor = useRef<string | null>(null)
-  const index = useMemo(() => packageRows(catalog), [catalog])
+  const { results, errors, loading } = useSearch(client, library, search, online)
+  const index = useMemo(
+    () => packageRows(mergeMatches(library.items, results)),
+    [library.items, results],
+  )
   const filtered = useMemo(
     () => queryRows(index, page, query, filters, stars),
     [index, page, query, filters, stars],
@@ -107,23 +130,22 @@ export function Packages({
   }, [groups, closed, group])
   const shown = useMemo(() => entries.filter((e): e is Row => 'item' in e).map((e) => e.item), [entries])
   const reset = JSON.stringify([filters, query, sort, desc, group])
-  const chosen = shown.find((p) => p.id === selected)
-  const pos = entries.findIndex((entry) => 'item' in entry && entry.item.id === chosen?.id)
-  const checked = shown.filter((item) => marked.has(item.id))
-  const pending = useMemo(
-    () =>
-      new Map(
-        jobs.filter(active).flatMap((job) => ('id' in job.request ? [[job.request.id, job.id]] : [])),
-      ),
-    [jobs],
+  const chosen = shown.find((p) => p.key === selected)
+  const pos = entries.findIndex((entry) => 'item' in entry && entry.item.key === chosen?.key)
+  const checked = shown.filter((item) => marked.has(item.key))
+  const { pending } = library
+  const currentUpdates = filtered.flatMap(({ item }) =>
+    item.actions.update && !pending.has(item.key) ? [item.actions.update] : [],
   )
-  const currentUpdates = filtered.filter((r) => eligible(r.item, catalog) && !pending.has(r.item.id))
-  const excluded = updates ? filtered.filter((r) => !eligible(r.item, catalog)).length : 0
-  const syncing = jobs.some((j) => j.request.kind === 'sync' && active(j))
+  const excluded = updates ? filtered.filter((r) => !r.item.actions.update).length : 0
+  const sync = library.sync.filter((request) => scope.some((c) => c.manager === owner(request)))
+  const incomplete = scope.some(
+    (c) => c.error || !c.ready || c.inventory?.warning || c.inventory?.ignored,
+  )
+  const scanning = scope.some((c) => c.pending)
   const maxCache = filtered.reduce((max, r) => Math.max(max, r.size), 1)
   const hasFilters = Object.values(filters).some(Boolean)
   const filteredLabel = query || hasFilters
-  const { environment: env } = catalog
   useEffect(() => {
     const clearSelection = () => {
       if (menu) setMenu(null)
@@ -139,15 +161,9 @@ export function Packages({
       )
         return
       if (e.key === 'Escape') clearSelection()
-      if (
-        e.key === 'Delete' &&
-        chosen?.installed &&
-        !marked.size &&
-        !pending.has(chosen.id) &&
-        (!chosen.installed.global || env.admin)
-      ) {
+      if (e.key === 'Delete' && chosen?.actions.uninstall && !marked.size && !pending.has(chosen.key)) {
         e.preventDefault()
-        submit([{ kind: 'uninstall', id: chosen.id }])
+        submit([chosen.actions.uninstall])
       }
     }
     window.addEventListener('keydown', listener)
@@ -166,7 +182,7 @@ export function Packages({
     setClosed(new Set())
   }
   function selectAll() {
-    mark(checked.length === shown.length ? new Set() : new Set(shown.map((p) => p.id)))
+    mark(checked.length === shown.length ? new Set() : new Set(shown.map((p) => p.key)))
   }
   function toggle(id: string) {
     const next = new Set(marked)
@@ -175,15 +191,15 @@ export function Packages({
     anchor.current = id
   }
   function choose(item: Package, e: MouseEvent) {
-    const id = item.id
+    const id = item.key
     if (e.shiftKey && anchor.current) {
-      const start = shown.findIndex((p) => p.id === anchor.current)
+      const start = shown.findIndex((p) => p.key === anchor.current)
       const end = shown.indexOf(item)
       if (start >= 0)
-        mark(new Set(shown.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.id)))
+        mark(new Set(shown.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.key)))
     } else if (e.ctrlKey || e.metaKey) {
       const next = new Set(marked)
-      if (!next.size && chosen) next.add(chosen.id)
+      if (!next.size && chosen) next.add(chosen.key)
       if (!next.delete(id)) next.add(id)
       mark(next)
       anchor.current = id
@@ -208,55 +224,49 @@ export function Packages({
           : e.key === 'End'
             ? shown.length - 1
             : Math.min(shown.length - 1, Math.max(0, index + (e.key === 'ArrowDown' ? 1 : -1)))
-      select(shown[i].id)
-      anchor.current = shown[i].id
+      select(shown[i].key)
+      anchor.current = shown[i].key
     } else if (e.key === 'Enter' && e.target === e.currentTarget) {
-      select(chosen?.id ?? shown[0].id)
+      select(chosen?.key ?? shown[0].key)
       if (!prefs.inspector) void configure({ inspector: true })
     } else if (e.key === ' ' && chosen && e.target === e.currentTarget) {
       e.preventDefault()
-      toggle(chosen.id)
+      toggle(chosen.key)
     }
   }
   const columns: [Sort, string][] = [
     ['name', t('名称', 'Name')],
     ['installed', t('当前版本', 'Installed')],
     ['latest', t('最新版本', 'Latest')],
-    ['bucket', t('软件源', 'Bucket')],
+    ['bucket', t('来源', 'Source')],
     ['size', t('缓存', 'Cache')],
     ['updated', t('变更日期', 'Modified')],
     ['status', t('状态', 'Status')],
   ]
-  const actions: Partial<Record<Request['kind'], Package[]>> = {}
-  const collect = (action: Request['kind'], p: Package) => {
-    actions[action] ??= []
-    actions[action].push(p)
-  }
+  const actions: Partial<Record<Action, Package[]>> = {}
   for (const p of checked) {
-    if (pending.has(p.id) || (p.installed?.global && !env.admin)) continue
-    if (p.installed) {
-      if (eligible(p, catalog)) collect('update', p)
-      if (p.installed.held) collect('unhold', p)
-      else collect('hold', p)
-      collect('uninstall', p)
-    } else if (p.supported) collect('install', p)
-  }
-  const batch = (kind: 'hold' | 'unhold' | 'install' | 'update' | 'uninstall') => {
-    const list = actions[kind]
-    if (kind === 'install' && list) {
-      const conflict = conflictingInstall(list, catalog)
-      if (conflict) {
-        toast(
-          t(
-            `${conflict} 存在同名软件包。请只选择一个软件源，或先卸载已安装的同名软件。`,
-            `Choose one source for ${conflict} or uninstall the existing package first.`,
-          ),
-          true,
-        )
-        return
-      }
+    if (pending.has(p.key)) continue
+    for (const action of ['update', 'unhold', 'hold', 'install', 'uninstall'] as const) {
+      if (!p.actions[action]) continue
+      const candidates = actions[action] ?? []
+      candidates.push(p)
+      actions[action] = candidates
     }
-    if (list?.length) submit(list.map((p) => ({ kind, id: p.id })))
+  }
+  const batch = (kind: Action) => {
+    const list = actions[kind] ?? []
+    const conflict = kind === 'install' && conflictingDestination(list)
+    if (conflict) {
+      toast(
+        t(
+          `${conflict} 的安装位置重复，请在同一包管理器中只选一个来源。`,
+          `Choose a single source per manager for ${conflict}.`,
+        ),
+        true,
+      )
+      return
+    }
+    submit(list.flatMap((p) => p.actions[kind] ?? []))
   }
   const render = (entry: Entry) => {
     if ('entries' in entry) {
@@ -281,7 +291,7 @@ export function Packages({
             {rows.length} {t('项', 'items')}
           </small>
           <span className="group-rule" />
-          {group === 'bucket' && (
+          {(group === 'bucket' || group === 'manager') && (
             <span className="group-meta">
               {rows.filter((p) => p.item.installed).length} {t('已安装', 'installed')}
             </span>
@@ -290,7 +300,7 @@ export function Packages({
       )
     }
     const { item, status, size, updated } = entry
-    const { installed: i, id } = item
+    const { installed: i, key: id } = item
     const checked = marked.has(id)
     const job = pending.get(id)
     return (
@@ -299,7 +309,7 @@ export function Packages({
       >
         <CheckBox
           checked={checked}
-          label={t('选择 ', 'Select ') + item.name}
+          label={`${t('选择 ', 'Select ')}${item.name} · ${sourceLabel(item)}`}
           toggle={() => toggle(id)}
         />
         <button
@@ -310,7 +320,8 @@ export function Packages({
             select(id)
             setMenu({ x: e.clientX, y: e.clientY, item })
           }}
-          aria-label={`${item.bucket}/${item.name}${i?.global ? ' (global)' : ''}`}
+          aria-label={item.id.replace(/@global$/, ' (global)')}
+          title={`${sourceLabel(item)} · ${item.id}`}
           aria-pressed={selected === id}
           tabIndex={-1}
           onClick={(e) => choose(item, e)}
@@ -320,7 +331,7 @@ export function Packages({
           }}
         >
           <span className="app-name">
-            <PackageIcon name={item.name} />
+            <PackageIcon name={item.icon} />
             <b title={item.name}>{item.name}</b>
             {stars.has(id) && <Star className="star" size={13} fill="currentColor" />}
             {i?.global && <small>{t('全局', 'Global')}</small>}
@@ -334,7 +345,14 @@ export function Packages({
           >
             {item.latest ?? '—'}
           </span>
-          <span className="col-bucket">{item.bucket}</span>
+          <span className="col-bucket" title={sourceLabel(item)}>
+            <span className="manager-tag" data-manager={item.manager.id}>
+              {item.manager.name}
+            </span>
+            {item.source && item.source.toLowerCase() !== item.manager.id && (
+              <span className="source-name">{item.source}</span>
+            )}
+          </span>
           <span
             className="col-size"
             style={
@@ -351,7 +369,7 @@ export function Packages({
               <>
                 {status === 'held' ? <LockKeyhole size={13} /> : <i />}
                 {status === 'current'
-                  ? t('最新', 'Current')
+                  ? t('已安装', 'Installed')
                   : status === 'update'
                     ? t('可更新', 'Update')
                     : statusName(status, t)}
@@ -362,7 +380,8 @@ export function Packages({
       </div>
     )
   }
-  const missing = !env.scoop || !env.powershell
+  const missing = !library.connected.length
+  const currentMenu = menu && shown.find((p) => p.key === menu.item.key)
   return (
     <>
       <Nav>
@@ -374,7 +393,13 @@ export function Packages({
             onClick={() => changeGroup('status')}
           />
           <Tool
-            label={t('按软件源分组', 'Group by bucket')}
+            label={t('按包管理器分组', 'Group by manager')}
+            icon={Layers}
+            selected={group === 'manager'}
+            onClick={() => changeGroup('manager')}
+          />
+          <Tool
+            label={t('按软件源分组', 'Group by source')}
             icon={FolderTree}
             selected={group === 'bucket'}
             onClick={() => changeGroup('bucket')}
@@ -409,11 +434,23 @@ export function Packages({
               </div>
               {(
                 [
-                  ['bucket', t('软件源', 'Bucket'), catalog.buckets.map((b) => [b.name, b.name])],
+                  [
+                    'bucket',
+                    t('软件源', 'Source'),
+                    library.sources
+                      .filter((b) => !filters.manager || filters.manager === b.manager.id)
+                      .map((b) => [
+                        `${b.manager.id}:${b.name}`,
+                        sourceLabel({ manager: b.manager, source: b.name }),
+                      ]),
+                  ],
                   [
                     'arch',
                     t('架构', 'Architecture'),
-                    [...new Set(index.map((row) => row.item.arch))].map((a) => [a, archLabel(a)]),
+                    [...new Set(index.flatMap((row) => row.item.arch ?? []))].map((a) => [
+                      a,
+                      archLabel(a),
+                    ]),
                   ],
                   ['state', t('状态', 'Status'), order.map((v) => [v, statusName(v, t)])],
                   [
@@ -453,46 +490,25 @@ export function Packages({
             <div className="welcome-icon">
               <Layers size={34} />
             </div>
-            <h1>
-              {env.scoop
-                ? t('需要 PowerShell', 'PowerShell required')
-                : t('连接到 Scoop', 'Connect to Scoop')}
-            </h1>
+            <h1>{t('连接包管理器', 'Connect a package manager')}</h1>
             <p>
-              {env.scoop
-                ? t('安装 PowerShell 后刷新本地列表。', 'Install PowerShell and refresh the catalog.')
-                : t(
-                    '未在以下目录找到 Scoop。已有安装可以在设置中指定根目录。',
-                    'Scoop was not found here. Choose your existing installation in Settings.',
-                  )}
+              {t(
+                '启用任一已安装的包管理器，或按照官方指南安装后按 F5 刷新。',
+                'Enable an installed manager or follow an installation guide, then press F5.',
+              )}
             </p>
-            <code>{env.root}</code>
             <div className="button-row">
-              <Button kind="primary" onClick={() => go('settings')}>
+              <Button kind="primary" onClick={() => go('settings', { section: 'package-managers' })}>
                 {t('打开设置', 'Open settings')}
               </Button>
-              {env.winget && (
-                <Button onClick={() => go('winget')}>{t('使用 WinGet', 'Use WinGet')}</Button>
-              )}
-              <Button onClick={() => open({ kind: env.scoop ? 'powershell' : 'scoop' })}>
-                {t('查看官方安装指南', 'Installation guide')}
-              </Button>
+              {library.connections
+                .filter((c) => !c.path)
+                .map(({ manager }) => (
+                  <Button key={manager.id} onClick={() => open(manager.guide)}>
+                    {manager.name} {t('安装指南', 'guide')}
+                  </Button>
+                ))}
             </div>
-            {!env.scoop && (
-              <>
-                <hr />
-                <p>
-                  {t(
-                    '首次使用？可在普通权限的 PowerShell 中运行官方安装命令。请先确认你信任脚本来源。',
-                    'New to Scoop? Inspect the official installer before running it in a standard PowerShell session.',
-                  )}
-                </p>
-                <button className="command" type="button" onClick={() => copy('irm get.scoop.sh | iex')}>
-                  <span>irm get.scoop.sh | iex</span>
-                  {t('复制', 'Copy')}
-                </button>
-              </>
-            )}
           </div>
         </section>
       ) : (
@@ -552,31 +568,42 @@ export function Packages({
                     {filtered.length.toLocaleString()}{' '}
                     {updates ? t('个版本更新', 'updates') : t('个软件包', 'packages')}
                   </h2>
-                  {hasFilters ? (
+                  <Select
+                    label={t('包管理器', 'Package manager')}
+                    value={filters.manager}
+                    onChange={(manager) => setFilters({ ...filters, manager, bucket: '' })}
+                    options={[
+                      ['', t('全部管理器', 'All managers')],
+                      ...library.connected.map(({ manager }): [string, string] => [
+                        manager.id,
+                        manager.name,
+                      ]),
+                    ]}
+                  />
+                  {Object.entries(filters).some(([key, value]) => key !== 'manager' && value) ? (
                     <Button
                       kind="quiet"
                       className="filter-clear"
                       icon={X}
                       onClick={() => setFilters(noFilters)}
                     >
-                      {filters.bucket || t('清除筛选', 'Clear filters')}
+                      {filters.bucket.split(':')[1] || t('清除筛选', 'Clear filters')}
                     </Button>
-                  ) : (
+                  ) : excluded > 0 ? (
                     <span className="sub-count">
-                      {excluded
-                        ? t(`· ${excluded} 项锁定或需提权`, `· ${excluded} held or restricted`)
-                        : `· ${new Set(filtered.map((r) => r.item.bucket)).size} ${t('个软件源', 'buckets')}`}
+                      {t(`${excluded} 项受限`, `${excluded} restricted`)}
                     </span>
-                  )}
+                  ) : null}
                   <span className="flex-gap" />
                   {updates || discover ? (
                     <Button
                       icon={CloudSync}
                       kind="quiet"
-                      busy={syncing}
-                      onClick={() => submit([{ kind: 'sync' }])}
+                      disabled={!sync.length}
+                      className="sync-sources"
+                      onClick={() => submit(sync)}
                     >
-                      {t('同步软件源', 'Sync buckets')}
+                      {t('同步软件源', 'Sync sources')}
                     </Button>
                   ) : null}
                   {!discover && currentUpdates.length > 0 && (
@@ -584,9 +611,7 @@ export function Packages({
                       className="update-all"
                       icon={ArrowUpCircle}
                       kind="quiet"
-                      onClick={() =>
-                        submit(currentUpdates.map((r) => ({ kind: 'update', id: r.item.id })))
-                      }
+                      onClick={() => submit(currentUpdates)}
                     >
                       {filteredLabel
                         ? t('更新筛选结果', 'Update filtered')
@@ -597,6 +622,15 @@ export function Packages({
                 </>
               )}
             </div>
+            <LibraryNotice
+              scope={scope}
+              online={online}
+              results={results}
+              errors={errors}
+              loading={loading}
+              submitted={!!search?.term}
+              term={searchText(query)}
+            />
             {filtered.length > 0 ? (
               <>
                 <div className="table-grid header-grid">
@@ -625,7 +659,7 @@ export function Packages({
                   items={entries}
                   height={prefs.compact ? 28 : 34}
                   render={render}
-                  rowKey={(entry) => ('item' in entry ? entry.item.id : `group:${entry.key}`)}
+                  rowKey={(entry) => ('item' in entry ? entry.item.key : `group:${entry.key}`)}
                   reset={reset}
                   focusIndex={pos}
                   onKeyDown={keydown}
@@ -636,29 +670,30 @@ export function Packages({
               <Empty
                 icon={filteredLabel ? Search : updates ? PackageCheck : Compass}
                 title={
-                  filteredLabel
-                    ? t('没有匹配的软件包', 'No matching packages')
-                    : updates
-                      ? t('所有软件包均为最新', 'Everything is up to date')
-                      : discover
-                        ? t('还没有本地清单', 'No local manifests')
-                        : t('还未安装软件包', 'No packages installed')
+                  loading || scanning
+                    ? t('正在查询软件包…', 'Checking packages…')
+                    : filteredLabel
+                      ? t('没有匹配的软件包', 'No matching packages')
+                      : incomplete
+                        ? t('部分列表不可用', 'Some results are unavailable')
+                        : updates
+                          ? t('所有软件包均为最新', 'Everything is up to date')
+                          : discover
+                            ? t('输入名称或 ID 搜索软件', 'Search by app name or ID')
+                            : t('还未安装软件包', 'No packages installed')
                 }
                 note={
-                  updates && !filteredLabel
-                    ? t(
-                        '更新结果来自本地清单。同步软件源可检查最新版本。',
-                        'Sync buckets to check for new releases.',
-                      )
+                  updates && !filteredLabel && !incomplete && !scanning
+                    ? t('同步软件源可检查最新版本。', 'Sync sources to check for new releases.')
                     : undefined
                 }
                 action={
                   filteredLabel ? (
                     <div className="button-row">
                       <Button onClick={() => go(page)}>{t('清除条件', 'Reset')}</Button>
-                      {env.winget && query.trim() && (
-                        <Button onClick={() => go('winget', { query: query.trim() })}>
-                          {t('在 WinGet 搜索', 'Search WinGet')}
+                      {online.length > 0 && searchText(query) && !search?.term && (
+                        <Button kind="primary" onClick={searchOnline}>
+                          {t('在线搜索', 'Search online')}
                         </Button>
                       )}
                       {!discover && query && (
@@ -680,8 +715,8 @@ export function Packages({
             (chosen ? (
               <Inspector
                 item={chosen}
-                star={stars.has(chosen.id)}
-                toggleStar={() => toggleStar(chosen.id)}
+                star={stars.has(chosen.key)}
+                toggleStar={() => toggleStar(chosen.key)}
                 onClose={() => select(null)}
               />
             ) : (
@@ -689,23 +724,23 @@ export function Packages({
             ))}
         </section>
       )}
-      {menu && (
+      {menu && currentMenu && (
         <Popup anchor={menu} onClose={() => setMenu(null)}>
           <div className="popup-summary">
-            <PackageIcon name={menu.item.name} />
+            <PackageIcon name={menu.item.icon} />
             {menu.item.name}
           </div>
           <MenuItem
             icon={Star}
-            checked={stars.has(menu.item.id)}
+            checked={stars.has(menu.item.key)}
             onClick={() => {
-              toggleStar(menu.item.id)
+              toggleStar(menu.item.key)
               setMenu(null)
             }}
           >
             {t('收藏', 'Favorite')}
           </MenuItem>
-          <PackageMenu item={menu.item} close={() => setMenu(null)} />
+          <PackageMenu item={currentMenu} close={() => setMenu(null)} />
         </Popup>
       )}
     </>

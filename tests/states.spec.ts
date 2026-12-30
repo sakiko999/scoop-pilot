@@ -30,11 +30,11 @@ test('a missing installation presents a recovery path and refresh reconnects the
  let scanned=false
  const refresh=client.refresh
  client.refresh=async()=>{scanned=true;await refresh()}
- client.catalog=async()=>scanned?catalog:{...catalog,packages:[],buckets:[],environment:{...catalog.environment,scoop:null}}
+ client.catalog=async()=>scanned?catalog:{...catalog,packages:[],buckets:[],environment:{...catalog.environment,scoop:null,winget:null}}
  `,
   )
-  await expect(page.locator('.onboarding')).toContainText('连接到 Scoop')
-  await expect(page.locator('.onboarding')).toContainText('C:\\Users\\Pilot\\scoop')
+  await expect(page.locator('.onboarding')).toContainText('连接包管理器')
+  await expect(page.locator('.onboarding')).toContainText('Scoop 安装指南')
   await expect(page.locator('.package-row')).toHaveCount(0)
   await page.keyboard.press('F5')
   await expect(page.getByRole('button', { name: 'main/git', exact: true })).toBeVisible()
@@ -191,6 +191,7 @@ test('a 12,000 item catalog retains bounded DOM size, search, and keyboard navig
   await fixture(
     page,
     `
+ catalog.environment.winget=null
  const base=catalog.packages.find(p=>p.id==='main/bat')
  catalog.packages=Array.from({length:12000},(_,i)=>{
   const name=i===0?'constructor':'tool-'+String(i).padStart(5,'0')
@@ -219,6 +220,7 @@ test('same package name in two buckets requires an explicit choice before instal
   await fixture(
     page,
     `
+ catalog.environment.winget=null
  const base=catalog.packages.find(p=>p.id==='main/bat')
  catalog.packages=['extras','main'].map(bucket=>({...base,name:'flux',bucket,id:bucket+'/flux'}))
  client.catalog=async()=>catalog
@@ -227,7 +229,7 @@ test('same package name in two buckets requires an explicit choice before instal
   await page.keyboard.press('Control+2')
   await page.getByRole('checkbox', { name: '全选可见软件包' }).check()
   await page.getByRole('button', { name: '安装 2', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('flux 存在同名软件包')
+  await expect(page.getByRole('status')).toContainText('flux 的安装位置重复')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.keyboard.press('Control+4')
   await expect(page.locator('.task-tile')).toHaveCount(0)
@@ -247,11 +249,12 @@ test('WinGet drops late results and refreshes only a submitted online query', as
     }
   `,
   )
-  await page.keyboard.press('Control+9')
+  await page.keyboard.press('Control+2')
   const q = page.locator('#search')
+  await expect(page.locator('.list-title')).toContainText('72 个软件包')
   await q.fill('older')
   await q.press('Enter')
-  await expect(page.getByText('正在搜索 WinGet…')).toBeVisible()
+  await expect(page.getByText('正在查询在线软件源…')).toBeVisible()
   await q.fill('current')
   await q.press('Enter')
   const row = page.getByRole('button', { name: 'Example.current', exact: true })
@@ -261,8 +264,8 @@ test('WinGet drops late results and refreshes only a submitted online query', as
   await expect(row).toContainText('1.3')
   await q.fill('new draft')
   await page.keyboard.press('F5')
-  await expect(page.getByText('搜索 WinGet 社区源', { exact: true })).toBeVisible()
-  await expect(page.locator('.wing-tabs .spin')).toHaveCount(0)
+  await expect(page.locator('.library-notice')).toContainText('按 Enter 搜索在线软件源')
+  await expect(row).toHaveCount(0)
   expect(await page.evaluate('window.terms')).toEqual(['older', 'current', 'current'])
 })
 
@@ -286,19 +289,18 @@ test('WinGet can recover after detection and read errors without Scoop', async (
   `,
   )
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await page.keyboard.press('Control+9')
-  await expect(button('查看安装说明')).toBeVisible()
-  await button('重新检测').click()
-  await expect(page.locator('.wing-notice')).toContainText('Source data missing')
+  await expect(button('WinGet 安装指南')).toBeVisible()
+  await page.keyboard.press('F5')
+  await expect(page.locator('.library-notice')).toContainText('Source data missing')
   await button('重试').click()
   await button('Microsoft.PowerToys').click()
   await button('查看详情与许可').click()
   await expect(page.getByRole('dialog')).toContainText('未读取到软件详情')
   await page.keyboard.press('Escape')
-  await expect(button('升级')).toBeEnabled()
+  await expect(button('更新至 0.99.0')).toBeEnabled()
 })
 
-test('reopening WinGet keeps the previous rows readable until actions are revalidated', async ({
+test('changing tabs reuses the inventory and explicit refresh revalidates stale actions', async ({
   page,
 }) => {
   await fixture(
@@ -313,16 +315,99 @@ test('reopening WinGet keeps the previous rows readable until actions are revali
   `,
   )
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await page.keyboard.press('Control+9')
   await button('Microsoft.PowerToys').click()
-  await expect(button('升级')).toBeEnabled()
+  await expect(button('更新至 0.99.0')).toBeEnabled()
+  await page.keyboard.press('Control+4')
   await page.keyboard.press('Control+1')
-  await expect(page.locator('.wing-list')).toHaveCount(0)
-  await page.keyboard.press('Control+9')
   await button('Microsoft.PowerToys').click()
-  await expect(button('升级')).toBeDisabled()
-  await expect(button('卸载')).toBeDisabled()
-  await expect(button('锁定版本')).toBeDisabled()
+  await expect(button('更新至 0.99.0')).toBeEnabled()
+  await page.keyboard.press('F5')
+  await expect(button('Microsoft.PowerToys')).toBeVisible()
+  await expect(button('更新至 0.99.0')).toHaveCount(0)
+  await expect(button('卸载')).toHaveCount(0)
+  await expect(button('锁定版本')).toHaveCount(0)
   await page.evaluate('window.resolveRefresh()')
-  await expect(button('升级')).toBeEnabled()
+  await expect(button('更新至 0.99.0')).toBeEnabled()
+})
+
+test('provider failures are isolated and drafts, source filters and edits stay local', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    let calls=0
+    window.terms=[]
+    const list=client.wingetList
+    client.wingetList=async()=>{
+      if (++calls===1) throw Error('WinGet unavailable')
+      return list()
+    }
+    client.wingetSearch=async (text) => {
+      window.terms.push(text)
+      if(window.terms.length===1) throw Error('Online search failed')
+      return {ignored:0,limited:false,packages:[]}
+    }
+  `,
+  )
+  await expect(page.locator('.library-notice')).toContainText('WinGet unavailable')
+  await expect(page.getByRole('button', { name: 'main/git', exact: true })).toBeVisible()
+  await expect(page.locator('.update-all')).toContainText('(4)')
+  await page.locator('.library-notice button').first().click()
+  await expect(page.locator('.update-all')).toContainText('(7)')
+  await page.keyboard.press('Control+2')
+  const q = page.locator('#search')
+  const filter = page.getByRole('combobox', { name: '包管理器' })
+  await filter.selectOption('scoop')
+  await q.fill('git')
+  await expect(page.getByRole('button', { name: '在线搜索', exact: true })).toHaveCount(0)
+  await q.press('Enter')
+  await expect(page.locator('.virtual-list')).toBeFocused()
+  await filter.selectOption('')
+  await q.fill('bucket:main git')
+  await q.press('Enter')
+  await q.fill('git is:installed')
+  expect(await page.evaluate('window.terms')).toEqual([])
+  await q.press('Enter')
+  await expect(page.locator('.library-notice')).toContainText('Online search failed')
+  await expect(page.getByRole('button', { name: 'main/git', exact: true })).toBeVisible()
+  await page.locator('.library-notice button').first().click()
+  await expect(page.locator('.library-notice')).toContainText('已搜索')
+  expect(await page.evaluate('window.terms')).toEqual(['git', 'git'])
+  await q.fill('private text')
+  await page.keyboard.press('F5')
+  await expect(page.locator('.library-notice')).toContainText('按 Enter')
+  expect(await page.evaluate('window.terms')).toEqual(['git', 'git'])
+})
+
+test('late manager scans cannot restore a disabled inventory, even after re-enabling', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    let n=0
+    const list=client.wingetList
+    client.wingetList=async()=>{
+      if(++n===1){
+        await new Promise(resolve=>{window.late=resolve})
+        return {version:'1', packages:[],ignored:0,warning:null,checkedAt:1,supportsPins:true}
+      }
+      return list()
+    }
+  `,
+  )
+  await expect(page.locator('.list-title h2')).toContainText('34')
+  await page.keyboard.press('Control+7')
+  const toggle = page.getByRole('switch', { name: '启用 WinGet' })
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.keyboard.press('Control+1')
+  await expect(page.locator('.list-title h2')).toContainText('50')
+  await page.evaluate('window.late()')
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  await expect(page.locator('.list-title h2')).toContainText('50')
 })

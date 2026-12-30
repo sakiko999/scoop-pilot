@@ -9,7 +9,7 @@ import { usePilot } from '../lib/context.ts'
 import type { CacheFile } from '../lib/types.ts'
 
 export function Cache() {
-  const { catalog, query, submit, t, open, client } = usePilot()
+  const { catalog, query, submit, t, open, client, library, go } = usePilot()
   const [oldOnly, filter] = useState(false)
   const [marked, mark] = useState(new Set<string>())
   const [sort, by] = useState<keyof CacheFile>('size')
@@ -51,6 +51,23 @@ export function Cache() {
     ['modified', t('修改时间', 'Modified')],
     ['size', t('大小', 'Size')],
   ]
+  if (!library.isEnabled('scoop'))
+    return (
+      <>
+        <Nav />
+        <section className="surface workspace">
+          <Empty
+            icon={HardDrive}
+            title={t('Scoop 缓存已关闭', 'Scoop cache is disabled')}
+            action={
+              <Button onClick={() => go('settings', { section: 'package-managers' })}>
+                {t('管理包管理器', 'Manage package managers')}
+              </Button>
+            }
+          />
+        </section>
+      </>
+    )
   return (
     <>
       <Nav>
@@ -74,7 +91,7 @@ export function Cache() {
         <div className="page-head">
           <HardDrive size={20} />
           <h2>
-            {rows.length} {t('个文件', 'files')}
+            Scoop · {rows.length} {t('个文件', 'files')}
           </h2>
           <small>· {total(rows)}</small>
           <span className="flex-gap" />

@@ -283,6 +283,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true })
   const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
   await page.getByRole('navigation').getByText('发现', { exact: true }).click()
+  await page.locator('#search').fill(id)
   await button(id).click()
   // A strict MDM-only download must succeed without invoking Scoop, and
   // Scoop must then use these exact bytes without a second transfer.
@@ -357,18 +358,15 @@ try {
     (await state()).cache.map((f) => f.file),
     [cached[1].file],
   )
-  await run('uninstall', async () => {
-    await button('卸载').click()
-    await button('确认').click()
-  })
-  assert.equal(await installed(), null)
+  // Keep the disposable package installed for the mixed-manager batch below.
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   // Subsequent WinGet progress must still reach the window after changing
   // languages, without requiring an application restart.
   await page.getByRole('combobox', { name: '界面语言' }).selectOption('en-US')
   await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh-CN')
   await page.locator('html[lang="zh-CN"]').waitFor()
-  await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots })
+  await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots, scoopId: id })
+  assert.equal(await installed(), null)
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   // The runner is disposable. Toggle the mirror back through the UI as well,
   // keeping native and view preferences in sync through the final theme save.

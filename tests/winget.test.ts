@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { command } from '../src/lib/catalog.ts'
 import { proxyPrefix, publicPrefix } from '../src/lib/ghproxy.ts'
+import { mergeMatches } from '../src/lib/managers/model.ts'
+import { winget } from '../src/lib/managers/winget.ts'
 import type { WinGetItem } from '../src/lib/types.ts'
-import { rowAction, wingetRows } from '../src/lib/winget.ts'
+import { previewClient } from '../src/preview/client.ts'
 
 test('WinGet confirmation previews the entire exact command and separates providers', () => {
   assert.equal(
@@ -32,7 +34,7 @@ test('WinGet confirmation previews the entire exact command and separates provid
     'winget source update --name winget --disable-interactivity',
   )
 })
-test('only WinGet upgrade eligibility can authorize an upgrade in the view', () => {
+test('only WinGet upgrade eligibility can authorize an upgrade in the view', async () => {
   const sample: WinGetItem = {
     name: 'Example',
     id: 'A.First',
@@ -53,13 +55,32 @@ test('only WinGet upgrade eligibility can authorize an upgrade in the view', () 
     { ...sample, id: 'A.Third' },
     { ...sample, id: 'B.New' },
   ]
-  const rows = wingetRows(installed, results, 'search', '', 'id', false)
-  assert.deepEqual(rows.map(rowAction), [null, 'wingetUpgrade', null, 'wingetInstall'])
+  const client = previewClient({ demo: true, version: '0.2.0', mica: false })
+  client.wingetList = async () => ({
+    version: '1.10',
+    warning: null,
+    checkedAt: 1,
+    supportsPins: true,
+    packages: installed,
+    ignored: 0,
+  })
+  client.wingetSearch = async () => ({ packages: results, ignored: 0, limited: false })
+  assert.ok(winget.load && winget.search)
+  const local = await winget.load(client)
+  const matches = await winget.search(client, 'example')
+  const rows = mergeMatches(local.packages, [matches])
+  assert.equal(rows.length, 5)
+  assert.deepEqual(
+    rows.map((p) => p.actions.update?.kind ?? p.actions.install?.kind ?? null),
+    [null, 'wingetUpgrade', null, null, 'wingetInstall'],
+  )
   assert.equal(rows[0].id, 'A.First')
   assert.equal(rows[0].latest, '2')
-  assert.equal(rows[0].current, '1')
-  assert.equal(wingetRows(installed, [], 'upgrades', '', 'name', false).length, 1)
-  assert.equal(wingetRows(installed, [], 'installed', 'exam SECOND', 'state', false)[0]?.id, 'A.Second')
+  assert.equal(rows[0].installed?.version, '1')
+  assert.equal(rows[3].actions.unhold?.kind, 'wingetUnpin')
+  assert.deepEqual(rows[2].actions, {})
+  const multiple = { ...rows[0], status: 'multiple' as const }
+  assert.deepEqual(mergeMatches(rows, [{ packages: [multiple] }])[0].actions, {})
 })
 test('GHProxy permits only explicit HTTPS prefixes or local HTTP', () => {
   assert.equal(proxyPrefix(publicPrefix), publicPrefix)

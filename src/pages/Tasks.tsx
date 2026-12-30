@@ -21,8 +21,8 @@ import { Nav } from '../components/Chrome.tsx'
 import { PackageIcon } from '../components/Icon.tsx'
 import { active, bytes, clock, command, phaseName, requestName, targetName } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
+import { owner } from '../lib/managers/index.ts'
 import type { Task } from '../lib/types.ts'
-import { appIcon } from '../lib/winget.ts'
 
 function PhaseIcon({ task }: { task: Task }) {
   const Icon =
@@ -88,7 +88,7 @@ function TaskOutput({ text }: { text: string }) {
   )
 }
 export function Tasks({ initialTask }: { initialTask?: number }) {
-  const { t, go, jobs, submit, client, query, cancel, fail } = usePilot()
+  const { t, go, jobs, submit, client, query, cancel, fail, library } = usePilot()
   const [filter, view] = useState('all')
   const [selected, select] = useState(initialTask)
   const count = jobs.filter(active).length
@@ -97,8 +97,9 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
       return false
     return [
       targetName(task.request, t),
+      owner(task.request).name,
       command(task.request),
-      requestName(task.request.kind, t),
+      requestName(task.request, t),
       task.error,
     ]
       .join(' ')
@@ -174,9 +175,9 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                     <PackageIcon
                       size={26}
                       name={
-                        task.request.kind.startsWith('winget')
-                          ? appIcon(task.request.id)
-                          : (task.request.id.split('/').pop()?.replace('@global', '') ?? '')
+                        owner(task.request).icon?.(task.request.id) ??
+                        task.request.id.split('/').pop()?.replace('@global', '') ??
+                        ''
                       }
                     />
                   ) : (
@@ -185,7 +186,7 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                   <div>
                     <b>{targetName(task.request, t)}</b>
                     <small>
-                      {requestName(task.request.kind, t)} · {clock(task.created)}
+                      {owner(task.request).name} · {requestName(task.request, t)} · {clock(task.created)}
                     </small>
                   </div>
                   <span className={`phase ${task.phase}`}>
@@ -201,7 +202,7 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
           <div className="task-detail scroller">
             <div className="page-head">
               <h2>
-                {requestName(job.request.kind, t)} · {targetName(job.request, t)}
+                {owner(job.request).name} · {requestName(job.request, t)} · {targetName(job.request, t)}
               </h2>
               <div className="flex-gap" />
               {active(job) ? (
@@ -210,7 +211,11 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                 </Button>
               ) : (
                 (job.phase === 'failed' || job.phase === 'cancelled') && (
-                  <Button icon={RotateCw} onClick={() => retry(job)}>
+                  <Button
+                    icon={RotateCw}
+                    disabled={!library.isReady(owner(job.request).id)}
+                    onClick={() => retry(job)}
+                  >
                     {t('重试', 'Retry')}
                   </Button>
                 )

@@ -10,15 +10,27 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import logo from '../resources/pilot.svg'
 import { Button, Modal, Tool } from './components/Base.tsx'
 import { Footer, Titlebar } from './components/Chrome.tsx'
 import { ImportList } from './components/ImportList.tsx'
-import { active, command, isPackages, requestName, targetName } from './lib/catalog.ts'
+import {
+  active,
+  command,
+  type Filters,
+  isPackages,
+  matchesSource,
+  noFilters,
+  requestName,
+  searchText,
+  targetName,
+} from './lib/catalog.ts'
 import { desktop } from './lib/client.ts'
 import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
+import { managerSummary, operation, owner } from './lib/managers/index.ts'
+import { type Search, useLibrary } from './lib/managers/useLibrary.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
 import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
 import { pages, shortcuts } from './lib/types.ts'
@@ -27,96 +39,29 @@ import { Cache } from './pages/Cache.tsx'
 import { Packages } from './pages/Packages.tsx'
 import { About, Preferences } from './pages/Preferences.tsx'
 import { Tasks } from './pages/Tasks.tsx'
-import { WinGet, type WinGetSnapshot } from './pages/WinGet.tsx'
 
 type Route = {
   page: Page
   query: string
-  bucket?: string
+  filters?: Filters
   packageId?: string
   taskId?: number
-  section?: 'github-acceleration'
+  section?: 'github-acceleration' | 'package-managers'
   serial: number
-  search?: { term: string }
+  search?: Search
 }
 type Dialog =
   | { kind: 'submit'; requests: Request[] }
   | { kind: 'cancel'; task: Task }
-  | { kind: 'manifest'; id: string; text: string }
+  | { kind: 'details'; title: string; text?: string; error?: string }
   | { kind: 'import'; file: Scoopfile; name: string }
   | { kind: 'help' }
   | { kind: 'warnings' }
 type Initial = { client: Client; catalog: Catalog; settings: Settings; tasks: Task[] }
 type Toast = { message: string; error: boolean; link?: number }
-const needsConfirmation = (req: Request) =>
-  ['uninstall', 'cleanup', 'removeBucket', 'clearCache', 'addBucket', 'installMdm'].includes(req.kind) ||
-  (req.kind === 'reset' && !!req.version) ||
-  ['wingetInstall', 'wingetUpgrade', 'wingetUninstall', 'wingetPin', 'wingetUnpin'].includes(req.kind)
-
-function description(req: Request, t: Translate) {
-  switch (req.kind) {
-    case 'uninstall':
-      return t(
-        '将移除程序和快捷方式，保留 Scoop 管理的持久化数据。',
-        'Remove the app and shortcuts. Scoop persist data will be kept.',
-      )
-    case 'cleanup':
-      return t(
-        '删除非当前版本的文件。清理后无法再切换到这些版本。',
-        'Remove all other installed versions. They will no longer be available for rollback.',
-      )
-    case 'clearCache':
-      return t(
-        '仅删除下列缓存文件，不影响已安装的软件。此操作无法撤销。',
-        'Only the listed downloads will be removed. Installed apps are unaffected. This cannot be undone.',
-      )
-    case 'addBucket':
-      return t(
-        '此软件源中的安装脚本可以在本机执行。请确认仓库来自可信来源。',
-        'Manifests can execute installation scripts. Add only repositories you trust.',
-      )
-    case 'removeBucket':
-      return t(
-        '已安装的软件会保留。重新添加此源之前，相关软件可能无法获得更新。',
-        'Installed apps remain. Updates may be unavailable until this bucket is added again.',
-      )
-    case 'wingetPin':
-      return t(
-        '将在 WinGet 中锁定当前版本，阻止单独和批量升级。软件自身的自动更新仍可能生效。',
-        'This blocking pin prevents individual and bulk upgrades through WinGet. Apps may still update themselves.',
-      )
-    case 'wingetUnpin':
-      return t(
-        '将移除此软件在 WinGet 中的锁定规则，包括已有的版本范围。解除后不会立即升级。',
-        'This removes the WinGet pin, including any version constraint. The app will stay at its current version.',
-      )
-    case 'wingetUninstall':
-      return t(
-        'WinGet 将运行此程序的卸载器。请先保存工作，卸载器可能同时移除程序数据。',
-        'WinGet will run the uninstaller. Save your work first. Application data may be removed.',
-      )
-    case 'wingetInstall':
-    case 'wingetUpgrade':
-      return t(
-        '将使用 WinGet 社区源并接受下列软件包和来源的协议。请先在软件详情中核对发布者和许可。安装时可能需要管理员授权。',
-        'This uses the WinGet community source and accepts the listed packages’ and source agreements. Check the publisher and license in Details. Windows may ask for administrator approval.',
-      )
-    case 'installMdm':
-      return t(
-        '将使用 WinGet 安装并接受其软件包和来源协议。请先阅读相关协议。',
-        'This uses WinGet and accepts the package and source agreements. Review them before confirming.',
-      )
-    case 'reset':
-      return t(
-        'Scoop 将切换当前版本并重新创建命令链接。',
-        'Scoop will switch the current version and rebuild shims.',
-      )
-    default:
-      return t(
-        '将按以下顺序逐项执行。可在任务页查看进度和日志。',
-        'The following actions will run one at a time. View progress and logs in Tasks.',
-      )
-  }
+function needsConfirmation(request: Request) {
+  const { notice, destructive } = operation(request)
+  return !!notice || !!destructive
 }
 
 export function App({ initial }: { initial: Initial }) {
@@ -128,13 +73,29 @@ export function App({ initial }: { initial: Initial }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [dialog, show] = useState<Dialog | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [wingetRefresh, refreshWinGet] = useState(0)
-  const [wingetCache, cacheWinGet] = useState<WinGetSnapshot>()
+  const [refreshId, reload] = useState(0)
+  const library = useLibrary(client, catalog, prefs, jobs, refreshId)
+  const searchId = useRef(0)
   const [submitting, setSubmitting] = useState(false)
   const [darkSystem, system] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && darkSystem)
   const t: Translate = useCallback((zh, en) => (prefs.language === 'zh-CN' ? zh : en), [prefs.language])
-  const { page, query } = route
+  const { page, query, filters = noFilters } = route
+  const discover = page === 'discover'
+  const scope = useMemo(
+    () =>
+      library.connected.filter(
+        (c) =>
+          c.sources.some((source) => matchesSource(c.manager.id, source.name, query, filters)) ||
+          (!c.sources.length && matchesSource(c.manager.id, '', query, filters)),
+      ),
+    [library.connected, query, filters],
+  )
+  const online = useMemo(
+    () => (discover ? scope.filter((c) => c.ready && c.manager.search) : []),
+    [scope, discover],
+  )
+
   const jobsRef = useRef(jobs)
   const [speeds, setSpeeds] = useState(() => Array<number>(60).fill(0))
   const live = jobs.some((task) => active(task) && !!task.progress?.speed) || speeds.some(Boolean)
@@ -160,19 +121,25 @@ export function App({ initial }: { initial: Initial }) {
       page,
       query: '',
       ...options,
+      filters: options.bucket
+        ? { ...noFilters, bucket: options.bucket, manager: options.bucket.split(':')[0] }
+        : noFilters,
       serial: prev.serial + 1,
-      search: page === 'winget' && options.query ? { term: options.query } : undefined,
     }))
   }, [])
-  const setQuery = (query: string) => navigate((r) => ({ ...r, query }))
+  const setQuery = (query: string) => navigate((r) => ({ ...r, query, search: undefined }))
+  const searchOnline = () => {
+    const serial = ++searchId.current
+    navigate((r) => ({ ...r, search: { term: searchText(r.query), serial } }))
+  }
   const refresh = useCallback(() => {
-    if (page === 'winget') refreshWinGet((v) => v + 1)
+    reload((v) => v + 1)
     setRefreshing(true)
     client.refresh().catch((e) => {
       setRefreshing(false)
       fail(e)
     })
-  }, [client, fail, page])
+  }, [client, fail])
   // Native writes can resolve a frame or two after another setting changes.
   // Merge each patch against the last successful write, in click order.
   const saved = useRef(initial.settings)
@@ -238,12 +205,7 @@ export function App({ initial }: { initial: Initial }) {
             ? t('已取消', 'cancelled')
             : t('已完成', 'completed')
         setToast({
-          message:
-            targetName(complete.request, t) +
-            ' · ' +
-            requestName(complete.request.kind, t) +
-            ' ' +
-            result,
+          message: `${owner(complete.request).name} · ${targetName(complete.request, t)} · ${requestName(complete.request, t)} ${result}`,
           error: failed,
           link: complete.id,
         })
@@ -268,10 +230,10 @@ export function App({ initial }: { initial: Initial }) {
   useEffect(() => {
     if (!prefs.refreshMinutes) return
     const id = setInterval(() => {
-      if (page !== 'winget' && !document.hidden && !jobsRef.current.some(active)) refresh()
+      if (!document.hidden && !jobsRef.current.some(active)) refresh()
     }, prefs.refreshMinutes * 60000)
     return () => clearInterval(id)
-  }, [prefs.refreshMinutes, refresh, page])
+  }, [prefs.refreshMinutes, refresh])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => setToast(null), toast.error ? 6500 : 3100)
@@ -294,7 +256,7 @@ export function App({ initial }: { initial: Initial }) {
       } else if (key === 'f1') {
         event.preventDefault()
         show({ kind: 'help' })
-      } else if (ctrl && /^[1-9]$/.test(key)) {
+      } else if (ctrl && /^[1-8]$/.test(key)) {
         event.preventDefault()
         go(shortcuts[Number(key) - 1])
       } else if (ctrl && key === 'tab') {
@@ -383,6 +345,18 @@ export function App({ initial }: { initial: Initial }) {
     page,
     query,
     setQuery,
+    searchOnline,
+    filters,
+    scope,
+    online,
+    setFilters: (value) =>
+      navigate((r) => ({
+        ...r,
+        filters: value,
+        search:
+          value.manager === filters.manager && value.bucket === filters.bucket ? r.search : undefined,
+      })),
+    library,
     catalog,
     jobs,
     speeds,
@@ -401,11 +375,21 @@ export function App({ initial }: { initial: Initial }) {
       if (task.phase === 'queued') void client.cancel(task.id).catch(fail)
       else show({ kind: 'cancel', task })
     },
-    manifest: (id) =>
-      void client
-        .manifest(id)
-        .then((text) => show({ kind: 'manifest', id, text }))
-        .catch(fail),
+    details: (item) => {
+      const reader = item.manager.details
+      if (!reader) return
+      const dialog: Dialog = { kind: 'details', title: `${item.id} · ${reader.label(t)}` }
+      show(dialog)
+      const render = (result: { text?: string; error?: string }) =>
+        show((current) => (current === dialog ? { ...dialog, ...result } : current))
+      void reader.read(client, item.id).then(
+        (text) =>
+          render(
+            text.trim() ? { text } : { error: t('未读取到软件详情', 'No package details returned') },
+          ),
+        (error) => render({ error: String(error) }),
+      )
+    },
     help: () => show({ kind: 'help' }),
     importList: () => fileInput.current?.click(),
     exportList: () =>
@@ -418,8 +402,34 @@ export function App({ initial }: { initial: Initial }) {
   }
   const close = () => show(null)
   const req = dialog?.kind === 'submit' ? dialog.requests[0] : undefined
-  const destructive =
-    req && ['removeBucket', 'cleanup', 'uninstall', 'clearCache', 'wingetUninstall'].includes(req.kind)
+  const requests = dialog?.kind === 'submit' ? dialog.requests : []
+  const operations = requests.map(operation)
+  const destructive = operations.some((o) => o.destructive)
+  const explanations = [...new Set(operations.flatMap((o) => o.notice?.(t) ?? []))]
+  if (!explanations.length)
+    explanations.push(
+      t(
+        '将按以下顺序逐项执行。可在任务页查看进度和日志。',
+        'Actions run one at a time. View progress and logs in Tasks.',
+      ),
+    )
+  const warnings = [
+    ...catalog.warnings,
+    ...library.connected.flatMap(({ manager, error, inventory }) =>
+      [
+        error,
+        inventory?.warning,
+        inventory?.ignored
+          ? t(
+              `已跳过 ${inventory.ignored} 条无法识别的记录`,
+              `Skipped ${inventory.ignored} unrecognized entries`,
+            )
+          : undefined,
+      ]
+        .filter(Boolean)
+        .map((warning) => `${manager.name} · ${warning}`),
+    ),
+  ]
   const actions = (ok: () => void, label: string, danger = false) => (
     <>
       <Button onClick={close}>{t('取消', 'Cancel')}</Button>
@@ -431,20 +441,9 @@ export function App({ initial }: { initial: Initial }) {
   return (
     <PilotContext.Provider value={ctx}>
       <div className={`app${prefs.compact ? ' compact' : ''}`}>
-        <Titlebar
-          dark={dark}
-          onSearch={() => navigate((r) => ({ ...r, search: { term: r.query.trim() } }))}
-        />
+        <Titlebar dark={dark} />
         {isPackages(page) ? (
-          <Packages key={route.serial} initialBucket={route.bucket} initialItem={route.packageId} />
-        ) : page === 'winget' ? (
-          <WinGet
-            key={route.serial}
-            search={route.search}
-            refreshId={wingetRefresh}
-            cached={wingetCache}
-            remember={cacheWinGet}
-          />
+          <Packages key={route.serial} initialItem={route.packageId} search={route.search} />
         ) : page === 'tasks' ? (
           <Tasks key={route.serial} initialTask={route.taskId} />
         ) : page === 'buckets' ? (
@@ -456,7 +455,7 @@ export function App({ initial }: { initial: Initial }) {
         ) : (
           <About />
         )}
-        <Footer showWarnings={() => show({ kind: 'warnings' })} />
+        <Footer warnings={warnings} showWarnings={() => show({ kind: 'warnings' })} />
       </div>
       <input
         ref={fileInput}
@@ -501,14 +500,14 @@ export function App({ initial }: { initial: Initial }) {
           onClose={close}
           icon={destructive ? AlertTriangle : CheckCircle2}
           title={
-            req.kind === 'reset' && req.version
-              ? t('切换版本', 'Switch version')
-              : requestName(req.kind, t) +
-                (dialog.requests.length > 1 ? ` · ${dialog.requests.length}` : '')
+            requestName(req, t) + (dialog.requests.length > 1 ? ` · ${dialog.requests.length}` : '')
           }
           actions={actions(() => void enqueue(dialog.requests), t('确认', 'Confirm'), !!destructive)}
         >
-          <p>{description(req, t)}</p>
+          <strong className="confirm-managers">{managerSummary(dialog.requests)}</strong>
+          {explanations.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
           <div className="confirm-list">
             {req.kind === 'clearCache' ? (
               <>
@@ -556,8 +555,7 @@ export function App({ initial }: { initial: Initial }) {
           <div className="shortcuts">
             {[
               ['Ctrl+1 – 8', t('切换页面', 'Switch pages')],
-              ['Ctrl+9', 'WinGet'],
-              ['Ctrl+F ↵', t('在 WinGet 页在线搜索', 'Search online on WinGet')],
+              ['Ctrl+F ↵', t('在发现页在线搜索', 'Search online in Discover')],
               ['Ctrl+Tab', t('下一个页面', 'Next page')],
               ['Ctrl+F   /', t('聚焦搜索', 'Focus search')],
               ['F5', t('刷新当前列表', 'Refresh current list')],
@@ -575,29 +573,33 @@ export function App({ initial }: { initial: Initial }) {
             ))}
           </div>
           <p>
-            {t('组合搜索示例', 'Example search')} <code>bucket:main arch:64bit is:held</code>
+            {t('组合搜索示例', 'Example search')} <code>manager:scoop bucket:main is:held</code>
           </p>
         </Modal>
       )}
-      {dialog?.kind === 'manifest' && (
+      {dialog?.kind === 'details' && (
         <Modal
           wide
           icon={CodeXml}
-          title={`${dialog.id} · JSON`}
+          title={dialog.title}
           onClose={close}
           actions={
-            <Button icon={Clipboard} onClick={() => void copy(dialog.text)}>
-              {t('复制清单', 'Copy manifest')}
-            </Button>
+            dialog.text && (
+              <Button icon={Clipboard} onClick={() => void copy(dialog.text ?? '')}>
+                {t('复制内容', 'Copy details')}
+              </Button>
+            )
           }
         >
-          <pre className="json">{dialog.text}</pre>
+          <pre className="json" aria-busy={!dialog.error && !dialog.text}>
+            {dialog.error ?? dialog.text ?? t('正在读取…', 'Loading…')}
+          </pre>
         </Modal>
       )}
       {dialog?.kind === 'warnings' && (
         <Modal title={t('扫描提示', 'Scan warnings')} onClose={close} icon={FileWarning}>
           <div className="confirm-list">
-            {catalog.warnings.map((w) => (
+            {warnings.map((w) => (
               <code key={w}>{w}</code>
             ))}
           </div>

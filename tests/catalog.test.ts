@@ -4,19 +4,18 @@ import {
   bytes,
   command,
   daySeries,
-  eligible,
   groupRows,
   noFilters,
   outdatedCache,
   packageRows,
   queryRows,
   sortRows,
-  statusOf,
 } from '../src/lib/catalog.ts'
+import { scoopInventory } from '../src/lib/managers/scoop.ts'
 import { demoCatalog } from '../src/preview/catalog.ts'
 
 const catalog = demoCatalog()
-const rows = packageRows(catalog)
+const rows = packageRows(scoopInventory(catalog).packages)
 
 test('queries intersect tokens and filters and preserve bucket and scope', () => {
   const held = queryRows(rows, 'packages', 'arch:64bit is:held bucket:versions', noFilters, new Set())
@@ -33,7 +32,7 @@ test('queries intersect tokens and filters and preserve bucket and scope', () =>
     'packages',
     'git',
     { ...noFilters, pinned: true },
-    new Set(['main/git']),
+    new Set(['scoop:main/git']),
   )
   assert.equal(starred.length, 1)
   assert.equal(starred[0].item.id, 'main/git')
@@ -43,16 +42,24 @@ test('queries intersect tokens and filters and preserve bucket and scope', () =>
   )
 })
 test('update all excludes held, broken, missing, protected and already current packages', () => {
-  const updates = rows.filter((r) => eligible(r.item, catalog))
+  const updates = rows.filter((r) => r.item.actions.update)
   assert.equal(updates.length, 4)
-  const origin = updates[0].item
-  assert.ok(origin.installed)
-  const global = { ...origin, installed: { ...origin.installed, global: true } }
-  assert.equal(eligible(global, catalog), false)
-  assert.equal(statusOf({ ...origin, latest: null }), 'missing')
-  assert.equal(statusOf({ ...origin, installed: { ...origin.installed, broken: true } }), 'broken')
-  assert.equal(eligible({ ...origin, installed: { ...origin.installed, held: true } }, catalog), false)
-  assert.equal(eligible({ ...origin, updatable: false }, catalog), false)
+  const origin = catalog.packages.find((p) => p.id === updates[0].item.id)
+  assert.ok(origin?.installed)
+  const installed = origin.installed
+  const cases = [
+    { ...origin, installed: { ...installed, global: true } },
+    { ...origin, latest: null },
+    { ...origin, installed: { ...installed, broken: true } },
+    { ...origin, installed: { ...installed, held: true } },
+    { ...origin, updatable: false },
+  ]
+  const result = scoopInventory({ ...catalog, packages: cases }).packages
+  assert.deepEqual(
+    result.map((p) => p.status),
+    ['update', 'missing', 'broken', 'held', 'current'],
+  )
+  assert.ok(result.every((p) => !p.actions.update))
 })
 test('grouping and numeric version sorting keep a stable package identity', () => {
   const installed = queryRows(rows, 'packages', '', noFilters, new Set())

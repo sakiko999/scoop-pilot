@@ -1,5 +1,5 @@
 use crate::{
-    Catalog, Environment, Request, Scanner, Settings, WinGetCatalog, WinGetSearch,
+    Catalog, Request, Scanner, Settings, WinGetCatalog, WinGetSearch,
     mdm::{Event, Progress},
     now, winget,
 };
@@ -93,6 +93,7 @@ struct State {
     refreshing: bool,
     winget: winget::Index,
     winget_revision: u64,
+    winget_session: u64,
 }
 
 struct Shared {
@@ -107,8 +108,7 @@ impl Shared {
 
     fn scan(&self, scanner: &mut Scanner) -> Arc<Catalog> {
         let settings = self.lock().settings.clone();
-        let environment = Environment::discover(&settings);
-        Arc::new(scanner.scan(environment))
+        Arc::new(scanner.discover(&settings))
     }
 
     fn progress(&self, id: u64, event: Event, last: &mut Instant) {
@@ -218,7 +218,7 @@ impl Engine {
         notify: impl Fn(Notice) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let mut scanner = Scanner::default();
-        let mut catalog = scanner.scan(Environment::discover(&settings));
+        let mut catalog = scanner.discover(&settings);
         if let Err(err) = Settings::load(&dir) {
             catalog.warnings.push(format!("preferences.json: {err}"));
         }
@@ -231,6 +231,7 @@ impl Engine {
             refreshing: false,
             winget: winget::Index::default(),
             winget_revision: 0,
+            winget_session: 0,
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -277,6 +278,7 @@ impl Engine {
         // result must not replace the action permissions of a newer list.
         let (snapshot, revision) = {
             let mut state = self.shared.lock();
+            state.settings.require_manager("winget")?;
             state.winget_revision += 1;
             (state.catalog.clone(), state.winget_revision)
         };
@@ -288,16 +290,27 @@ impl Engine {
         Ok(list)
     }
     pub fn winget_search(&self, query: &str) -> Result<WinGetSearch, String> {
-        let snapshot = self.catalog();
+        let (snapshot, session) = {
+            let state = self.shared.lock();
+            state.settings.require_manager("winget")?;
+            (state.catalog.clone(), state.winget_session)
+        };
         let result = winget::search(winget::executable(&snapshot.environment)?, query)?;
-        self.shared.lock().winget.remember(&result);
+        let mut state = self.shared.lock();
+        if session == state.winget_session {
+            state.winget.remember(&result);
+        }
         Ok(result)
     }
     pub fn winget_show(&self, id: &str) -> Result<String, String> {
-        if !self.shared.lock().winget.contains(id) {
-            return Err("Unknown WinGet ID".into());
-        }
-        let snapshot = self.catalog();
+        let snapshot = {
+            let state = self.shared.lock();
+            state.settings.require_manager("winget")?;
+            if !state.winget.contains(id) {
+                return Err("Unknown WinGet ID".into());
+            }
+            state.catalog.clone()
+        };
         winget::show(
             winget::executable(&snapshot.environment)?,
             id,
@@ -316,11 +329,25 @@ impl Engine {
 
     pub fn configure(&self, settings: Settings) -> Result<(), String> {
         let mut state = self.shared.lock();
-        let rescan = settings.root != state.settings.root || settings.cli != state.settings.cli;
+        let rescan = settings.root != state.settings.root
+            || settings.cli != state.settings.cli
+            || settings.enabled("scoop") != state.settings.enabled("scoop");
+        if state
+            .tasks
+            .iter()
+            .any(|task| task.phase.active() && !settings.enabled(task.request.manager()))
+        {
+            return Err("Wait for pending tasks before disabling this package manager".into());
+        }
         if rescan && (!state.stops.is_empty() || state.refreshing) {
             return Err("Wait for the current operation before changing directories".into());
         }
         settings.save_change(&self.dir, Some(&state.settings))?;
+        if state.settings.enabled("winget") != settings.enabled("winget") {
+            state.winget_session += 1;
+            state.winget_revision += 1;
+            state.winget = winget::Index::default();
+        }
         state.settings = settings;
         if rescan {
             self.tx.send(Work::Refresh).map_err(|e| e.to_string())?;
@@ -361,6 +388,7 @@ impl Engine {
             }
         }
         for (index, req) in requests.iter().enumerate() {
+            state.settings.require_manager(req.manager())?;
             req.validate(&state.catalog)?;
             state.winget.authorize(req)?;
             if requests[..index].contains(req)

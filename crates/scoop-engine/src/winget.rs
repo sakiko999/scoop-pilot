@@ -95,7 +95,7 @@ impl Index {
         self.installed = catalog
             .packages
             .iter()
-            .map(|p| (p.id.clone(), p.clone()))
+            .map(|p| (p.id.to_ascii_lowercase(), p.clone()))
             .collect()
     }
     pub fn remember(&mut self, search: &WinGetSearch) {
@@ -112,7 +112,10 @@ impl Index {
         );
     }
     pub fn contains(&self, id: &str) -> bool {
-        self.installed.contains_key(id) || self.results.contains(id)
+        self.installed
+            .get(&id.to_ascii_lowercase())
+            .is_some_and(|p| p.id == id)
+            || self.results.contains(id)
     }
     pub fn authorize(&self, req: &Request) -> Result<(), String> {
         let Some((action, id)) = req.winget_action() else {
@@ -121,9 +124,10 @@ impl Index {
         if matches!(req, Request::InstallMdm | Request::WingetSync) {
             return Ok(());
         }
-        let single = self.installed.get(id).filter(|item| !item.multiple);
+        let installed = self.installed.get(&id.to_ascii_lowercase());
+        let single = installed.filter(|item| !item.multiple && item.id == id);
         let allowed = match action {
-            Action::Install => self.results.contains(id) && !self.installed.contains_key(id),
+            Action::Install => self.results.contains(id) && installed.is_none(),
             Action::Upgrade => single.is_some_and(|p| p.available.is_some() && p.pin.is_none()),
             Action::Uninstall => single.is_some(),
             Action::Pin => self.supports_pins && single.is_some_and(|p| p.pin.is_none()),
@@ -825,6 +829,26 @@ mod tests {
         index.update(&state);
         assert!(index.authorize(&req).is_err());
         index.authorize(&upgrade).unwrap();
+        // Different casing in a search response must not re-enable install on
+        // an already managed package. Mutations use the original exact ID.
+        let alias = id.to_ascii_lowercase();
+        index.remember(&WinGetSearch {
+            packages: vec![WinGetItem {
+                id: alias.clone(),
+                ..state.packages[0].clone()
+            }],
+            ..Default::default()
+        });
+        assert!(
+            index
+                .authorize(&Request::WingetInstall { id: alias.clone() })
+                .is_err()
+        );
+        assert!(
+            index
+                .authorize(&Request::WingetUpgrade { id: alias })
+                .is_err()
+        );
         state.packages[0].multiple = true;
         index.update(&state);
         assert!(index.authorize(&upgrade).is_err());

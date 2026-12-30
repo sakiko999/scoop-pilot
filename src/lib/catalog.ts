@@ -1,17 +1,28 @@
-import type { CacheFile, Catalog, Package, Page, Phase, Request, Task, Translate } from './types.ts'
+import { operation, owner } from './managers/index.ts'
+import type { ManagedPackage, Status } from './managers/model.ts'
+import { sourceLabel } from './managers/model.ts'
+import type { CacheFile, Catalog, Page, Phase, Request, Task, Translate } from './types.ts'
 
-export type Status = 'update' | 'current' | 'held' | 'available' | 'missing' | 'broken' | 'unsupported'
+export type { Status } from './managers/model.ts'
 export type Sort = 'name' | 'installed' | 'latest' | 'bucket' | 'status' | 'size' | 'updated'
-export type Group = 'status' | 'bucket' | 'none'
+export type Group = 'manager' | 'status' | 'bucket' | 'none'
 export type Filters = {
+  manager: string
   bucket: string
   arch: string
   pinned: boolean
   state: Status | ''
   scope: '' | 'user' | 'global'
 }
-export const noFilters: Filters = { bucket: '', arch: '', pinned: false, state: '', scope: '' }
-export type Row = { item: Package; status: Status; size: number; updated: number; search: string }
+export const noFilters: Filters = {
+  manager: '',
+  bucket: '',
+  arch: '',
+  pinned: false,
+  state: '',
+  scope: '',
+}
+export type Row = { item: ManagedPackage; status: Status; size: number; updated: number; search: string }
 export const order: Status[] = [
   'update',
   'current',
@@ -20,17 +31,10 @@ export const order: Status[] = [
   'missing',
   'available',
   'unsupported',
+  'multiple',
 ]
 export const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
-export function statusOf(item: Package): Status {
-  if (!item.installed) return item.supported ? 'available' : 'unsupported'
-  if (item.installed.broken) return 'broken'
-  if (!item.latest) return 'missing'
-  if (item.installed.held) return 'held'
-  if (item.updatable) return 'update'
-  return 'current'
-}
 export function statusName(status: Status, t: Translate) {
   return {
     update: t('可更新', 'Update available'),
@@ -40,6 +44,7 @@ export function statusName(status: Status, t: Translate) {
     missing: t('来源缺失', 'Missing source'),
     broken: t('安装异常', 'Incomplete'),
     unsupported: t('不兼容', 'Unsupported'),
+    multiple: t('多条记录', 'Multiple'),
   }[status]
 }
 export function phaseName(status: Phase, t: Translate) {
@@ -53,7 +58,9 @@ export function phaseName(status: Phase, t: Translate) {
     failed: t('失败', 'Failed'),
   }[status]
 }
-export function requestName(kind: Request['kind'], t: Translate) {
+export function requestName(req: Request, t: Translate) {
+  const { action } = operation(req)
+  if (typeof action === 'function') return action(t)
   return {
     install: t('安装', 'Install'),
     update: t('更新', 'Update'),
@@ -63,21 +70,10 @@ export function requestName(kind: Request['kind'], t: Translate) {
     unhold: t('解除锁定', 'Unhold'),
     reset: t('重建链接', 'Reset links'),
     cleanup: t('清理旧版本', 'Clean old versions'),
-    sync: t('同步软件源', 'Sync buckets'),
-    addBucket: t('添加软件源', 'Add bucket'),
-    removeBucket: t('移除软件源', 'Remove bucket'),
-    clearCache: t('删除缓存', 'Delete cache'),
-    wingetInstall: t('WinGet 安装', 'WinGet install'),
-    wingetUpgrade: t('WinGet 升级', 'WinGet upgrade'),
-    wingetUninstall: t('WinGet 卸载', 'WinGet uninstall'),
-    wingetPin: t('WinGet 锁定版本', 'WinGet pin'),
-    wingetUnpin: t('WinGet 解除锁定', 'WinGet unpin'),
-    wingetSync: t('更新 WinGet 源', 'Update WinGet source'),
-    installMdm: t('安装 MDM', 'Install MDM'),
-  }[kind]
+    sync: t('同步软件源', 'Sync sources'),
+  }[action]
 }
 export function targetName(req: Request, t: Translate) {
-  if (req.kind === 'wingetSync') return 'WinGet'
   if ('id' in req)
     return (
       req.id.replace(/@global$/, t(' (全局)', ' (global)')) +
@@ -92,81 +88,28 @@ export function targetName(req: Request, t: Translate) {
       bytes(req.files.reduce((sum, f) => sum + f.size, 0))
     )
   if (req.kind === 'installMdm') return 'Mister Download Manager'
-  return 'Scoop'
+  return owner(req).name
 }
-export function command(req: Request): string {
-  if (req.kind === 'addBucket') return ['scoop bucket add', req.name, req.url].filter(Boolean).join(' ')
-  if (req.kind === 'removeBucket') return `scoop bucket rm ${req.name}`
-  if (req.kind === 'sync') return 'scoop update'
-  if (req.kind === 'wingetSync') return 'winget source update --name winget --disable-interactivity'
-  if (req.kind === 'wingetPin' || req.kind === 'wingetUnpin') {
-    const pin = req.kind === 'wingetPin'
-    return `winget pin ${pin ? 'add' : 'remove'} --id ${req.id} --exact --source winget --disable-interactivity${pin ? ' --blocking' : ''}`
-  }
-  if (req.kind === 'installMdm')
-    return command({ kind: 'wingetInstall', id: 'AhmedNefzaoui.MisterDownloadManager' })
-  if (req.kind === 'wingetInstall' || req.kind === 'wingetUpgrade' || req.kind === 'wingetUninstall') {
-    const action = req.kind.slice(6).toLowerCase()
-    return [
-      'winget',
-      action,
-      '--id',
-      req.id,
-      '--exact --source winget --disable-interactivity',
-      action === 'install' ? '--no-upgrade' : '',
-      action === 'uninstall' ? '' : '--silent --accept-package-agreements --accept-source-agreements',
-    ]
-      .filter(Boolean)
-      .join(' ')
-  }
-  if (req.kind === 'clearCache') return ''
-  const global = req.id.endsWith('@global')
-  const id = req.id.replace(/@global$/, '')
-  const name = req.kind === 'install' || req.kind === 'download' ? id : id.split('/').pop()
-  return [
-    'scoop',
-    req.kind,
-    name + (req.kind === 'reset' && req.version ? `@${req.version}` : ''),
-    global && req.kind !== 'reset' && req.kind !== 'download' ? '--global' : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+export function command(req: Request) {
+  return operation(req).command
 }
 export function active(task: Task) {
   return ['queued', 'running', 'downloading', 'cancelling'].includes(task.phase)
 }
-export function eligible(item: Package, catalog: Catalog) {
-  return statusOf(item) === 'update' && (!item.installed?.global || catalog.environment.admin)
-}
-export function conflictingInstall(items: Package[], catalog: Catalog) {
-  const destinations = new Set(
-    catalog.packages.filter((p) => p.installed && !p.installed.global).map((p) => p.name.toLowerCase()),
-  )
-  for (const item of items) {
-    const name = item.name.toLowerCase()
-    if (destinations.has(name)) return item.name
-    destinations.add(name)
-  }
-  return null
-}
 export function isPackages(page: Page) {
   return page === 'packages' || page === 'updates' || page === 'discover'
 }
-export function packageRows(catalog: Catalog): Row[] {
-  const sizes = new Map<string, number>()
-  for (const file of catalog.cache) {
-    const name = file.app.toLowerCase()
-    sizes.set(name, (sizes.get(name) ?? 0) + file.size)
-  }
-  return catalog.packages.map((item) => ({
+export function packageRows(items: ManagedPackage[]): Row[] {
+  return items.map((item) => ({
     item,
-    status: statusOf(item),
-    updated: item.installed?.updated ?? item.modified,
-    size: sizes.get(item.name.toLowerCase()) ?? 0,
+    status: item.status,
+    updated: item.installed?.updated ?? item.modified ?? 0,
+    size: item.size ?? 0,
     search: [
       item.id,
       item.name,
-      item.bucket,
+      item.manager.name,
+      item.source,
       item.description,
       item.installed?.version,
       item.latest,
@@ -178,30 +121,58 @@ export function packageRows(catalog: Catalog): Row[] {
   }))
 }
 
+const isFilter = (word: string) => /^(manager|source|bucket|arch|is):/i.test(word)
+export function searchText(query: string) {
+  return query
+    .trim()
+    .split(/\s+/)
+    .filter((word) => !isFilter(word))
+    .join(' ')
+}
+
+export function matchesSource(manager: string, source: string, query: string, filters: Filters) {
+  if (filters.manager && manager !== filters.manager) return false
+  if (filters.bucket && filters.bucket !== `${manager}:${source}`) return false
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => {
+      if (word.startsWith('manager:')) return manager === word.slice(8)
+      if (word.startsWith('source:') || word.startsWith('bucket:'))
+        return source.toLowerCase() === word.slice(7)
+      return true
+    })
+}
 export function queryRows(rows: Row[], page: Page, query: string, filters: Filters, stars: Set<string>) {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
   return rows.filter((row) => {
     const { item, status } = row
     if (page === 'packages' && !item.installed) return false
     if (page === 'updates' && !item.updatable) return false
-    if (page === 'discover' && !item.latest) return false
+    if (page === 'discover' && !item.latest && item.status === 'missing') return false
     if (
       (filters.arch && item.arch !== filters.arch) ||
-      (filters.bucket && item.bucket !== filters.bucket)
+      (filters.manager && item.manager.id !== filters.manager) ||
+      (filters.bucket && `${item.manager.id}:${item.source}` !== filters.bucket)
     )
       return false
-    if ((filters.state && status !== filters.state) || (filters.pinned && !stars.has(item.id)))
+    if ((filters.state && status !== filters.state) || (filters.pinned && !stars.has(item.key)))
       return false
     if (filters.scope && (!item.installed || item.installed.global !== (filters.scope === 'global')))
       return false
     return tokens.every((token) => {
-      if (token.startsWith('bucket:')) return item.bucket.toLowerCase() === token.slice(7)
+      if (token.startsWith('manager:')) return item.manager.id === token.slice(8)
+      if (token.startsWith('source:') || token.startsWith('bucket:'))
+        return item.source.toLowerCase() === token.slice(7)
       if (token.startsWith('arch:'))
-        return item.arch === token.slice(5) || archLabel(item.arch).toLowerCase() === token.slice(5)
+        return (
+          item.arch?.toLowerCase() === token.slice(5) ||
+          archLabel(item.arch ?? '').toLowerCase() === token.slice(5)
+        )
       if (token.startsWith('is:')) {
         const type = token.slice(3)
         if (type === 'installed') return !!item.installed
-        if (type === 'starred') return stars.has(item.id)
+        if (type === 'starred') return stars.has(item.key)
         if (type === 'global') return !!item.installed?.global
         return status === type
       }
@@ -214,12 +185,12 @@ export function sortRows(rows: Row[], sort: Sort, desc: boolean, query = '') {
     .toLowerCase()
     .trim()
     .split(/\s+/)
-    .filter((word) => word && !/^(bucket|arch|is):/.test(word))
+    .filter((word) => word && !isFilter(word))
   // On a default search, prefer an exact package name to a description match.
   // Explicit sorting by versions, cache size, etc. still has priority.
   const rank = (r: Row) => {
     const name = r.item.name.toLowerCase()
-    if (words.includes(name) || words.includes(r.item.id)) return 0
+    if (words.includes(name) || words.includes(r.item.id.toLowerCase())) return 0
     if (words.some((word) => name.startsWith(word))) return 1
     return words.some((word) => name.includes(word)) ? 2 : 3
   }
@@ -236,11 +207,13 @@ export function sortRows(rows: Row[], sort: Sort, desc: boolean, query = '') {
           ? order.indexOf(a.status) - order.indexOf(b.status)
           : sort === 'installed'
             ? collator.compare(a.item.installed?.version ?? '', b.item.installed?.version ?? '')
-            : collator.compare(a.item[sort] ?? '', b.item[sort] ?? '')
+            : sort === 'bucket'
+              ? collator.compare(sourceLabel(a.item), sourceLabel(b.item))
+              : collator.compare(a.item[sort] ?? '', b.item[sort] ?? '')
     return (
       (desc ? -cmp : cmp) ||
       collator.compare(a.item.name, b.item.name) ||
-      collator.compare(a.item.id, b.item.id)
+      collator.compare(a.item.key, b.item.key)
     )
   })
 }
@@ -248,7 +221,14 @@ export type RowGroup = { key: string; entries: Row[] }
 export function groupRows(rows: Row[], group: Group): RowGroup[] {
   const map = new Map<string, Row[]>()
   for (const row of rows) {
-    const key = group === 'bucket' ? row.item.bucket : group === 'status' ? row.status : ''
+    const key =
+      group === 'manager'
+        ? row.item.manager.name
+        : group === 'bucket'
+          ? sourceLabel(row.item)
+          : group === 'status'
+            ? row.status
+            : ''
     const entries = map.get(key)
     if (entries) entries.push(row)
     else map.set(key, [row])

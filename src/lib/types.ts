@@ -1,7 +1,7 @@
 export type Language = 'zh-CN' | 'en-US'
 export type Translate = (zh: string, en: string) => string
 export type Page =
-  'packages' | 'discover' | 'updates' | 'tasks' | 'buckets' | 'cache' | 'settings' | 'about' | 'winget'
+  'packages' | 'discover' | 'updates' | 'tasks' | 'buckets' | 'cache' | 'settings' | 'about'
 // Keep the original Ctrl+1 … Ctrl+8 shortcuts stable.
 export const shortcuts: Page[] = [
   'packages',
@@ -12,9 +12,8 @@ export const shortcuts: Page[] = [
   'cache',
   'settings',
   'about',
-  'winget',
 ]
-export const pages: Page[] = [...shortcuts.slice(0, 3), 'winget', ...shortcuts.slice(3, 8)]
+export const pages: Page[] = shortcuts
 export type Mode = { demo: boolean; version: string; mica: boolean }
 
 export type Settings = {
@@ -28,6 +27,7 @@ export type Settings = {
   metrics: boolean
   minimizeToTray: boolean
   refreshMinutes: number
+  disabledManagers: string[]
   root: string | null
   backend: 'auto' | 'scoop' | 'mdm'
   mode: 'cli' | 'ipc'

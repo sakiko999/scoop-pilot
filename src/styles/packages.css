@@ -203,7 +203,7 @@
   grid-template-columns: 32px var(--cols);
   width: 100%;
   align-items: center;
-  --cols: minmax(142px, 1.65fr) minmax(79px, 1fr) minmax(79px, 1fr) minmax(68px, 0.78fr)
+  --cols: minmax(155px, 1.9fr) minmax(78px, 0.94fr) minmax(78px, 0.94fr) minmax(120px, 1.24fr)
     minmax(80px, 0.85fr) minmax(100px, 1fr) minmax(75px, 0.8fr);
   padding: 0 5px 0 4px;
   white-space: nowrap;
@@ -702,7 +702,7 @@
 }
 @container (max-width: 850px) {
   .table-grid {
-    --cols: minmax(140px, 1.6fr) minmax(74px, 0.95fr) minmax(74px, 0.95fr) minmax(68px, 0.8fr)
+    --cols: minmax(130px, 1.6fr) minmax(74px, 0.95fr) minmax(74px, 0.95fr) minmax(113px, 1.18fr)
       minmax(78px, 0.84fr) minmax(72px, 0.75fr);
   }
   .table-grid .col-updated {
@@ -711,7 +711,7 @@
 }
 @container (max-width: 680px) {
   .table-grid {
-    --cols: minmax(114px, 1.5fr) minmax(70px, 1fr) minmax(70px, 1fr) minmax(62px, 0.8fr)
+    --cols: minmax(116px, 1.6fr) minmax(70px, 1fr) minmax(70px, 1fr) minmax(100px, 1.18fr)
       minmax(65px, 0.8fr);
   }
   .table-grid .col-size {
@@ -727,9 +727,10 @@
 }
 @container (max-width: 560px) {
   .table-grid {
-    --cols: minmax(110px, 1.6fr) minmax(66px, 1fr) minmax(66px, 1fr) minmax(66px, 0.86fr);
+    --cols: minmax(114px, 1.75fr) minmax(66px, 1fr) minmax(66px, 1fr) minmax(65px, 0.9fr);
   }
-  .table-grid .col-bucket {
+  .table-grid .col-status,
+  .table-grid .source-name {
     display: none;
   }
   .header-grid button,
@@ -743,7 +744,7 @@
 }
 @container (max-width: 420px) {
   .table-grid {
-    --cols: minmax(92px, 1.5fr) minmax(63px, 1fr) minmax(58px, 0.87fr);
+    --cols: minmax(72px, 1.5fr) minmax(46px, 1fr) minmax(46px, 1fr) 61px;
   }
   .table-grid .col-status {
     display: none;

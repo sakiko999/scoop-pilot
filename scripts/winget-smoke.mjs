@@ -63,7 +63,7 @@ async function mirror(rejectSecond) {
   return { hits, base: `http://127.0.0.1:${server.address().port}/gh/`, close: () => server.close() }
 }
 
-export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots }) {
+export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots, scoopId }) {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.ok(snapshot.environment.winget, 'Expected App Installer')
   const exe = snapshot.environment.winget
@@ -97,8 +97,9 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   const button = (name) => page.getByRole('button', { name, exact: true })
   const action = (kind, label) =>
     run(kind, async () => {
+      if (kind === 'wingetPin') await button('软件包操作').click()
       await page
-        .locator('.wing-panel')
+        .locator(kind === 'wingetPin' ? '.popup' : '.package-inspector')
         .getByRole('button', { name: label, exact: true })
         .click({ timeout: 100000 })
       const dialog = page.getByRole('dialog')
@@ -149,34 +150,35 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     console.log('WinGet previous version', pkg(older), older.warning)
     assert.equal(pkg(older)?.version, '0.15.0')
     assert.ok(pkg(older).available)
-    await page.locator('nav [data-page="winget"]').click()
-    await page.locator('button.wing-cols').first().waitFor({ timeout: 100000 })
-    await page.screenshot({ path: join(screenshots, 'winget-list.png'), animations: 'disabled' })
+    await page.locator('nav [data-page="packages"]').click()
+    await page.keyboard.press('F5')
+    await page.locator('.library-notice .spin').waitFor({ state: 'hidden', timeout: 100000 })
+    await page.screenshot({ path: join(screenshots, 'unified-list.png'), animations: 'disabled' })
     const search = page.locator('#search')
     await search.fill(id)
     await button(id).click({ timeout: 100000 })
-    await page.screenshot({ path: join(screenshots, 'winget.png'), animations: 'disabled' })
+    await page.screenshot({ path: join(screenshots, 'package-detail.png'), animations: 'disabled' })
     await button('查看详情与许可').click()
-    await page.locator('dialog .wing-info').waitFor({ timeout: 80000 })
-    assert.ok((await page.locator('dialog .wing-info').textContent()).includes(id))
+    await page.locator('dialog pre').filter({ hasText: id }).waitFor({ timeout: 80000 })
     await page.keyboard.press('Escape')
+    const upgradeLabel = `更新至 ${pkg(older).available}`
+    await button(upgradeLabel).waitFor({ timeout: 100000 })
     const lock = await action('wingetPin', '锁定版本')
     assert.ok(lock.logs.some((line) => line.includes('--blocking')))
     await button('解除锁定').waitFor({ timeout: 100000 })
     assert.ok((await button(id).innerText()).includes('已锁定'))
-    assert.equal(
-      await page.locator('.wing-panel').getByRole('button', { name: '升级', exact: true }).count(),
-      0,
-    )
+    assert.equal(await button(upgradeLabel).count(), 0)
     await action('wingetUnpin', '解除锁定')
-    await button('锁定版本').waitFor({ timeout: 100000 })
+    await button(upgradeLabel).waitFor({ timeout: 100000 })
     console.log('Verified WinGet blocking pin, exclusion and unpin in WebView2')
-    const upgrade = await action('wingetUpgrade', '升级')
+    const upgrade = await action('wingetUpgrade', upgradeLabel)
     verified(upgrade)
     assert.equal(pkg(await query())?.version, pkg(result).version)
     await action('wingetUninstall', '卸载')
     await button(id).waitFor({ state: 'hidden', timeout: 100000 })
     assert.equal(pkg(await query()), undefined)
+    await page.locator('nav [data-page="discover"]').click()
+    await search.fill(id)
     await search.press('Enter')
     await button(id).click({ timeout: 80000 })
     const installed = await action('wingetInstall', '安装')
@@ -186,8 +188,40 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
       console.log('Rejected bad GHProxy bytes and recovered through WinGet')
     } else verified(installed)
     assert.equal(pkg(await query())?.version, pkg(result).version)
-    await action('wingetUninstall', '卸载')
+    await button('卸载').waitFor({ timeout: 100000 })
+    // Exercise one mixed, atomic confirmation and both native handlers.
+    // Only the two disposable fixtures are checked, never any runner software.
+    await page.locator('nav [data-page="packages"]').click()
+    for (const key of [scoopId, id]) {
+      await search.fill(key)
+      const row = page.locator('.package-row').filter({ has: button(key) })
+      await row.getByRole('checkbox').check({ timeout: 100000 })
+    }
+    await search.fill('')
+    await run('wingetUninstall', async () => {
+      await button('批量卸载').click()
+      const dialog = page.getByRole('dialog')
+      await dialog.waitFor()
+      assert.deepEqual((await dialog.locator('code').allTextContents()).sort(), [
+        'scoop uninstall pilot-fixture',
+        'winget uninstall --id sharkdp.hexyl --exact --source winget --disable-interactivity',
+      ])
+      await page.screenshot({
+        path: join(screenshots, 'mixed-confirmation.png'),
+        animations: 'disabled',
+      })
+      await dialog.getByRole('button', { name: '确认', exact: true }).click()
+    })
+    const removed = await waitFor(
+      async () =>
+        (await invoke('tasks')).find(
+          (job) => job.request.kind === 'uninstall' && job.request.id === scoopId && job.finished,
+        ),
+      'Scoop batch result',
+    )
+    assert.equal(removed.phase, 'succeeded', removed.error)
     assert.equal(pkg(await query()), undefined)
+    console.log('Verified one mixed Scoop and WinGet batch in WebView2')
     assert.equal(proxy.hits.length, 2)
     console.log('Verified WinGet install, upgrade and uninstall with GHProxy checks')
     console.log('Verified WinGet and GHProxy controls in WebView2')

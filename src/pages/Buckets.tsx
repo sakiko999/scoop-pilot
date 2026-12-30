@@ -2,8 +2,9 @@ import { CloudSync, Copy, Database, FolderOpen, PackageSearch, Plus, Trash2 } fr
 import { useState } from 'react'
 import { Button, Empty, Modal, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
-import { active, shortDate } from '../lib/catalog.ts'
+import { shortDate } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
+import type { Source } from '../lib/managers/model.ts'
 
 function repositoryValid(value: string) {
   if (!value) return true
@@ -22,24 +23,26 @@ function repositoryValid(value: string) {
   }
 }
 
+const sourceKey = (b: Source) => `${b.manager.id}:${b.name}`
 export function Buckets() {
-  const { t, query, go, catalog, submit, client, open, copy, jobs } = usePilot()
+  const { t, query, go, catalog, submit, client, open, copy, library } = usePilot()
   const [adding, add] = useState(false)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [selected, select] = useState('')
-  const list = catalog.buckets.filter((b) =>
-    [b.name, b.source].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  const list = library.sources.filter((b) =>
+    [b.name, b.source, b.manager.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const item = list.find((b) => b.name === selected) ?? list[0]
-  const installed = catalog.packages.filter((p) => p.installed)
+  const item = list.find((b) => sourceKey(b) === selected) ?? list[0]
+  const installed = library.installed
   const exists = (s: string) => catalog.buckets.some((b) => b.name.toLowerCase() === s.toLowerCase())
   const valid =
     /^[a-z0-9_][\w.+-]{0,149}$/i.test(name.trim()) &&
     !name.trim().endsWith('.') &&
     repositoryValid(url.trim()) &&
     !exists(name.trim())
-  const syncing = jobs.some((j) => j.request.kind === 'sync' && active(j))
+  const canAdd = library.isReady('scoop')
+  const sync = library.sync.find((request) => request.kind === item?.manager.sync?.kind)
   const suggested = ['main', 'extras', 'versions', 'java', 'games', 'nerd-fonts', 'nonportable'].filter(
     (b) => !exists(b),
   )
@@ -58,15 +61,10 @@ export function Buckets() {
   return (
     <>
       <Nav>
-        <Button
-          icon={CloudSync}
-          busy={syncing}
-          disabled={!catalog.environment.scoop}
-          onClick={() => submit([{ kind: 'sync' }])}
-        >
-          {t('同步软件源', 'Sync buckets')}
+        <Button icon={CloudSync} disabled={!library.sync.length} onClick={() => submit(library.sync)}>
+          {t('同步软件源', 'Sync sources')}
         </Button>
-        <Button icon={Plus} kind="primary" disabled={!catalog.environment.scoop} onClick={showAdd}>
+        <Button icon={Plus} kind="primary" disabled={!canAdd} onClick={showAdd}>
           {t('添加软件源', 'Add bucket')}
         </Button>
       </Nav>
@@ -74,10 +72,11 @@ export function Buckets() {
         <div className="bucket-list">
           <div className="page-head">
             <h2>
-              {list.length} {t('个软件源', 'buckets')}
+              {list.length} {t('个软件源', 'sources')}
             </h2>
             <small>
-              · {list.reduce((n, b) => n + b.count, 0).toLocaleString()} {t('个清单', 'manifests')}
+              · {list.reduce((n, b) => n + (b.count ?? 0), 0).toLocaleString()}{' '}
+              {t('个本地清单', 'local manifests')}
             </small>
           </div>
           {list.length ? (
@@ -91,11 +90,11 @@ export function Buckets() {
               <div className="scroller">
                 {list.map((b, n) => (
                   <button
-                    key={b.name}
+                    key={sourceKey(b)}
                     type="button"
                     className={`bucket-grid bucket-entry${item === b ? ' selected' : ''}`}
-                    onClick={() => select(b.name)}
-                    onDoubleClick={() => go('discover', { bucket: b.name })}
+                    onClick={() => select(sourceKey(b))}
+                    onDoubleClick={() => go('discover', { bucket: sourceKey(b) })}
                   >
                     <span>
                       <span
@@ -104,13 +103,20 @@ export function Buckets() {
                         <Database size={17} />
                       </span>
                       <span>
-                        <b>{b.name}</b>
+                        <b>
+                          {b.name}{' '}
+                          <span className="manager-tag" data-manager={b.manager.id}>
+                            {b.manager.name}
+                          </span>
+                        </b>
                         <small title={b.source ?? b.path}>{b.source ?? b.path}</small>
                       </span>
                     </span>
-                    <span>{b.count.toLocaleString()}</span>
-                    <span>{installed.filter((p) => p.bucket === b.name).length}</span>
-                    <span>{shortDate(b.updated)}</span>
+                    <span>{b.count?.toLocaleString() ?? t('在线', 'Online')}</span>
+                    <span>
+                      {installed.filter((p) => p.manager === b.manager && p.source === b.name).length}
+                    </span>
+                    <span>{shortDate(b.updated ?? 0)}</span>
                   </button>
                 ))}
               </div>
@@ -119,7 +125,9 @@ export function Buckets() {
             <Empty
               icon={Database}
               title={query ? t('没有匹配的软件源', 'No matches') : t('尚未添加软件源', 'No buckets yet')}
-              action={!query && <Button onClick={showAdd}>{t('添加软件源', 'Add a bucket')}</Button>}
+              action={
+                canAdd && !query && <Button onClick={showAdd}>{t('添加软件源', 'Add a bucket')}</Button>
+              }
             />
           )}
         </div>
@@ -129,22 +137,32 @@ export function Buckets() {
               <Database size={25} />
               <h2>{item.name}</h2>
               <span className="flex-gap" />
-              <Tool
-                icon={Trash2}
-                kind="quiet"
-                label={t('移除软件源', 'Remove bucket')}
-                onClick={() => submit([{ kind: 'removeBucket', name: item.name }])}
-              />
+              {item.remove && (
+                <Tool
+                  disabled={!canAdd}
+                  icon={Trash2}
+                  kind="quiet"
+                  label={t('移除软件源', 'Remove bucket')}
+                  onClick={() => item.remove && submit([item.remove])}
+                />
+              )}
             </div>
             <div className="primary-actions">
               <Button
                 icon={PackageSearch}
                 kind="primary"
-                onClick={() => go('discover', { bucket: item.name })}
+                onClick={() => go('discover', { bucket: sourceKey(item) })}
               >
                 {t('浏览软件包', 'Browse packages')}
               </Button>
-              {!client.mode.demo && (
+              {sync && (
+                <Tool
+                  label={t(`同步 ${item.manager.name} 软件源`, `Sync ${item.manager.name} sources`)}
+                  icon={CloudSync}
+                  onClick={() => submit([sync])}
+                />
+              )}
+              {item.path && !client.mode.demo && (
                 <Tool
                   icon={FolderOpen}
                   label={t('打开目录', 'Open directory')}
@@ -154,8 +172,9 @@ export function Buckets() {
             </div>
             {(
               [
-                [t('仓库地址', 'Repository'), item.source],
-                [t('本地目录', 'Local folder'), item.path],
+                [t('包管理器', 'Package manager'), item.manager.name],
+                [t('来源地址', 'Source URL'), item.source],
+                ...(item.path ? [[t('本地目录', 'Local folder'), item.path]] : []),
               ] as [string, string | null][]
             ).map(([title, value]) => (
               <div key={title} className="details-block">
@@ -176,9 +195,9 @@ export function Buckets() {
               </div>
               <div className="dependencies">
                 {installed
-                  .filter((p) => p.bucket === item.name)
+                  .filter((p) => p.manager === item.manager && p.source === item.name)
                   .map((p) => (
-                    <Button key={p.id} onClick={() => go('packages', { packageId: p.id })}>
+                    <Button key={p.key} onClick={() => go('packages', { packageId: p.key })}>
                       {p.name}
                     </Button>
                   ))}
@@ -191,7 +210,7 @@ export function Buckets() {
         <Modal
           onClose={close}
           icon={Database}
-          title={t('添加软件源', 'Add bucket')}
+          title={t('添加 Scoop 软件源', 'Add Scoop bucket')}
           actions={
             <>
               <Button onClick={close}>{t('取消', 'Cancel')}</Button>

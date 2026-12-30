@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { useId, useMemo, useState } from 'react'
-import { active, bytes, daySeries, eligible, shortDate } from '../lib/catalog.ts'
+import { active, bytes, daySeries, shortDate } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
 
 function Curve({
@@ -90,9 +90,8 @@ function Curve({
 }
 
 export function Metrics() {
-  const { catalog, jobs, t, go, speeds } = usePilot()
-  const installed = useMemo(() => catalog.packages.filter((p) => p.installed), [catalog])
-  const updatable = useMemo(() => installed.filter((p) => eligible(p, catalog)), [installed, catalog])
+  const { catalog, jobs, t, go, speeds, library } = usePilot()
+  const { installed, updates: updatable } = library
   const held = installed.filter((p) => p.installed?.held).length
   const activeTasks = jobs.filter(active)
   const speed = activeTasks.reduce((sum, task) => sum + (task.progress?.speed || 0), 0)
@@ -109,7 +108,7 @@ export function Metrics() {
       )
     return [
       series(installed.map((p) => p.installed?.updated ?? 0)),
-      series(updatable.map((p) => p.modified)),
+      series(updatable.map((p) => p.modified ?? 0)),
       series(catalog.packages.filter((p) => p.latest).map((p) => p.modified)),
       daySeries(
         catalog.cache.map((f) => ({ stamp: f.modified, value: f.size })),
@@ -117,7 +116,6 @@ export function Metrics() {
       ),
     ]
   }, [catalog, installed, updatable])
-  const count = catalog.buckets.reduce((sum, b) => sum + b.count, 0)
   const metrics = [
     {
       label: t('已安装', 'Installed'),
@@ -133,24 +131,30 @@ export function Metrics() {
       label: t('可更新', 'Updates'),
       value: updatable.length,
       unit: '',
-      meta: updatable.length ? t('查看可用更新', 'Review updates') : t('暂无可用更新', 'Up to date'),
+      meta: library.loading
+        ? t('正在检查…', 'Checking…')
+        : library.connected.some((c) => c.error)
+          ? t('列表不完整', 'Partial results')
+          : updatable.length
+            ? t('查看可用更新', 'Review updates')
+            : t('暂无可用更新', 'Up to date'),
       color: 'purple',
       values: updateHistory,
       click: () => go('updates'),
       hint: t('可更新清单的修改日期分布，近 30 天', 'Outdated manifests by last edit, last 30 days'),
     },
     {
-      label: t('软件源', 'Buckets'),
-      value: catalog.buckets.length,
+      label: t('软件源', 'Sources'),
+      value: library.sources.length,
       unit: '',
-      meta: t(`共 ${count.toLocaleString()} 个软件包`, `${count.toLocaleString()} packages`),
+      meta: t(`${library.connected.length} 个包管理器`, `${library.connected.length} managers`),
       color: 'amber',
       values: bucketHistory,
       click: () => go('buckets'),
       hint: t('近 30 天本地清单的变更数', 'Local manifest edits per day, last 30 days'),
     },
     {
-      label: t('缓存占用', 'Cache'),
+      label: t('Scoop 缓存', 'Scoop cache'),
       value: cacheSize,
       unit,
       meta: t(`${catalog.cache.length} 个文件`, `${catalog.cache.length} files`),

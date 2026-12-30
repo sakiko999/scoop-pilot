@@ -31,6 +31,31 @@ pub enum Request {
 }
 
 impl Request {
+    pub(crate) fn manager(&self) -> &'static str {
+        use Request::*;
+        match self {
+            Install { .. }
+            | Update { .. }
+            | Download { .. }
+            | Uninstall { .. }
+            | Hold { .. }
+            | Unhold { .. }
+            | Reset { .. }
+            | Cleanup { .. }
+            | AddBucket { .. }
+            | RemoveBucket { .. }
+            | Sync
+            | ClearCache { .. } => "scoop",
+            WingetInstall { .. }
+            | WingetUpgrade { .. }
+            | WingetUninstall { .. }
+            | WingetPin { .. }
+            | WingetUnpin { .. }
+            | WingetSync
+            | InstallMdm => "winget",
+        }
+    }
+
     pub fn package_id(&self) -> Option<&str> {
         use Request::*;
         match self {
@@ -208,6 +233,7 @@ impl Request {
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(Event),
     ) -> Result<(), String> {
+        settings.require_manager(self.manager())?;
         self.validate(catalog)?;
         process::checked(cancel)?;
         let env = &catalog.environment;

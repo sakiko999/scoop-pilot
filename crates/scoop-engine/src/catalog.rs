@@ -392,6 +392,25 @@ impl Scanner {
         Ok(&slot.manifest)
     }
 
+    pub(crate) fn discover(&mut self, settings: &crate::Settings) -> Catalog {
+        let environment = Environment::discover(settings);
+        if settings.enabled("scoop") {
+            return self.scan(environment);
+        }
+        // Keep environment detection available so the user can re-enable Scoop
+        // without enumerating its manifests, installations, or cache.
+        self.parsed.clear();
+        Catalog {
+            environment,
+            packages: Vec::new(),
+            buckets: Vec::new(),
+            cache: Vec::new(),
+            warnings: Vec::new(),
+            scanned_at: now(),
+            elapsed_ms: 0,
+        }
+    }
+
     pub fn scan(&mut self, environment: Environment) -> Catalog {
         let started = Instant::now();
         self.generation += 1;

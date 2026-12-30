@@ -1,7 +1,7 @@
 @import "./controls.css";
 @import "./packages.css";
 @import "./pages.css";
-@import "./winget.css";
+@import "./managers.css";
 
 :root {
   color-scheme: light;

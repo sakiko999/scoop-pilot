@@ -1,7 +1,6 @@
 import {
   Activity,
   Check,
-  ChevronRight,
   CloudDownload,
   CodeXml,
   Download,
@@ -288,13 +287,27 @@ function GitHubAcceleration() {
     </>
   )
 }
-export function Preferences({ section }: { section?: 'github-acceleration' }) {
+export function Preferences({ section }: { section?: 'github-acceleration' | 'package-managers' }) {
   useLayoutEffect(() => {
     if (section) document.getElementById(section)?.scrollIntoView({ block: 'center' })
   }, [section])
-  const { prefs, t, configure, catalog, client, submit, importList, exportList, help, open, go } =
-    usePilot()
+  const {
+    prefs,
+    t,
+    configure,
+    catalog,
+    client,
+    submit,
+    importList,
+    exportList,
+    help,
+    open,
+    library,
+    refresh,
+    refreshing,
+  } = usePilot()
   const env = catalog.environment
+  const [savingManager, setSavingManager] = useState(false)
   const toggles: [
     keyof Pick<
       Settings,
@@ -382,16 +395,76 @@ export function Preferences({ section }: { section?: 'github-acceleration' }) {
                 </Setting>
               ))}
           </div>
+          <h2 className="section-heading" id="package-managers">
+            <Monitor size={18} />
+            {t('包管理器', 'Package managers')}
+          </h2>
+          <div className="surface settings-group manager-settings">
+            {library.connections.map(
+              ({ manager, path, ready, enabled, busy, inventory, error, pending }) => (
+                <Setting
+                  key={manager.id}
+                  label={[
+                    manager.name,
+                    !enabled
+                      ? t('已关闭', 'Off')
+                      : !path
+                        ? t('未检测到', 'Not detected')
+                        : !ready
+                          ? t('需要配置', 'Setup required')
+                          : pending
+                            ? t('正在扫描', 'Scanning')
+                            : error
+                              ? t('读取失败', 'Read failed')
+                              : inventory?.version || t('已连接', 'Connected'),
+                  ].join(' · ')}
+                  detail={[manager.describe(t), error || path].filter(Boolean).join(' · ')}
+                >
+                  <div className="button-row">
+                    {!path && (
+                      <Button icon={ExternalLink} onClick={() => open(manager.guide)}>
+                        {t('安装说明', 'Setup guide')}
+                      </Button>
+                    )}
+                    <Switch
+                      label={t(`启用 ${manager.name}`, `Enable ${manager.name}`)}
+                      value={enabled}
+                      disabled={busy || savingManager || refreshing}
+                      onChange={async (next) => {
+                        setSavingManager(true)
+                        const disabledManagers = next
+                          ? prefs.disabledManagers.filter((id) => id !== manager.id)
+                          : [...prefs.disabledManagers, manager.id]
+                        await configure({ disabledManagers })
+                        setSavingManager(false)
+                      }}
+                    />
+                  </div>
+                </Setting>
+              ),
+            )}
+            <Setting
+              label={t('重新检测', 'Detect managers')}
+              detail={t(
+                '按 F5 刷新已启用的管理器。部分管理器可能需要联网。',
+                'Press F5 to refresh enabled managers. Some may access the network.',
+              )}
+            >
+              <Button onClick={refresh} busy={refreshing || library.loading}>
+                {t('立即刷新', 'Refresh now')}
+              </Button>
+            </Setting>
+          </div>
           <h2 className="section-heading">
             <Settings2 size={18} />
             {t('软件包管理', 'Package management')}
           </h2>
           <div className="surface settings-group">
             <Setting
-              label={t('自动刷新本地列表', 'Refresh local catalog')}
+              label={t('自动刷新软件包列表', 'Refresh packages')}
               detail={t(
-                '只读取本机文件，不联网同步或安装更新。',
-                'Checks local files only. No network access or automatic updates.',
+                '定时查询已启用的管理器，可能联网。不会自动安装更新。',
+                'Check enabled managers on a schedule. May use the network. Updates are never installed automatically.',
               )}
             >
               <Select
@@ -408,18 +481,18 @@ export function Preferences({ section }: { section?: 'github-acceleration' }) {
               />
             </Setting>
             <Setting
-              label={t('从清单补装软件', 'Restore missing apps')}
+              label={t('从 Scoop 清单补装软件', 'Restore Scoop apps')}
               detail={t(
                 '预览清单，选择从本地软件源补装的软件。',
                 'Review a list and install missing packages from local buckets.',
               )}
             >
-              <Button icon={FileUp} onClick={importList} disabled={!env.scoop || !env.powershell}>
+              <Button icon={FileUp} onClick={importList} disabled={!library.isReady('scoop')}>
                 {t('导入 Scoopfile', 'Import Scoopfile')}
               </Button>
             </Setting>
             <Setting
-              label={t('导出软件清单', 'Export package list')}
+              label={t('导出 Scoop 清单', 'Export Scoop apps')}
               detail={t(
                 '导出软件源、版本、架构和锁定状态，不包含本机配置。',
                 'Export buckets, versions, architecture and holds. Local settings are omitted.',
@@ -428,36 +501,9 @@ export function Preferences({ section }: { section?: 'github-acceleration' }) {
               <Button
                 icon={FileDown}
                 onClick={exportList}
-                disabled={!catalog.packages.some((p) => p.installed)}
+                disabled={!library.isEnabled('scoop') || !catalog.packages.some((p) => p.installed)}
               >
                 {t('导出 Scoopfile', 'Export Scoopfile')}
-              </Button>
-            </Setting>
-          </div>
-          <h2 className="section-heading">
-            <Monitor size={18} />
-            WinGet
-          </h2>
-          <div className="surface settings-group">
-            <Setting
-              label={
-                env.winget
-                  ? t('已检测到 WinGet', 'WinGet detected')
-                  : t('未检测到 WinGet', 'WinGet unavailable')
-              }
-              detail={
-                env.winget ??
-                t(
-                  '安装或更新 Microsoft 应用安装程序后刷新。',
-                  'Install or update Microsoft App Installer, then refresh.',
-                )
-              }
-            >
-              <Button
-                icon={env.winget ? ChevronRight : ExternalLink}
-                onClick={() => (env.winget ? go('winget') : open({ kind: 'winget' }))}
-              >
-                {env.winget ? t('管理软件', 'Manage apps') : t('安装说明', 'Setup guide')}
               </Button>
             </Setting>
           </div>
@@ -514,7 +560,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' }) {
               label="Mister Download Manager"
               detail={`CLI · ${env.mdm ? t('已检测到', 'Detected') : t('未检测到', 'Missing')}     IPC · ${env.ipc ? t('已连接', 'Connected') : t('未连接', 'Offline')}`}
             >
-              {!env.mdm && env.winget ? (
+              {!env.mdm && library.isReady('winget') ? (
                 <Button icon={Download} onClick={() => submit([{ kind: 'installMdm' }])}>
                   {t('通过 WinGet 安装', 'Install via WinGet')}
                 </Button>

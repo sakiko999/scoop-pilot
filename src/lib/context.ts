@@ -1,7 +1,16 @@
 import { createContext, useContext } from 'react'
-import type { Catalog, Client, Page, Request, Settings, Target, Task, Translate } from './types.ts'
+import type { Filters } from './catalog.ts'
+import type { ManagedPackage } from './managers/model.ts'
 
+import type { Connection, Library } from './managers/useLibrary.ts'
+import type { Catalog, Client, Page, Request, Settings, Target, Task, Translate } from './types.ts'
 export type Pilot = {
+  library: Library
+  searchOnline: () => void
+  scope: Connection[]
+  online: Connection[]
+  filters: Filters
+  setFilters: (value: Filters) => void
   t: Translate
   page: Page
   query: string
@@ -19,7 +28,7 @@ export type Pilot = {
       bucket?: string
       packageId?: string
       taskId?: number
-      section?: 'github-acceleration'
+      section?: 'github-acceleration' | 'package-managers'
     },
   ) => void
   configure: (change: Partial<Settings>) => Promise<boolean>
@@ -30,7 +39,7 @@ export type Pilot = {
   toast: (message: string, error?: boolean) => void
   fail: (error: unknown) => void
   cancel: (task: Task) => void
-  manifest: (id: string) => void
+  details: (item: ManagedPackage) => void
   help: () => void
   importList: () => void
   exportList: () => void

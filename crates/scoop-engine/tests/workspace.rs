@@ -164,3 +164,47 @@ fn arm_emulation_and_arch_specific_manifests_use_scoop_architectures() {
     assert!(["32bit", "64bit"].contains(&catalog.package("main/portable").unwrap().arch.as_str()));
     assert!(!catalog.package("main/missing").unwrap().supported);
 }
+
+#[test]
+fn disabled_adapters_skip_scans_and_reject_direct_invocations() {
+    use scoop_engine::{Engine, Request};
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        "buckets/main/bucket/native.json",
+        r#"{"version":"1","url":"https://example.org/tool.zip"}"#,
+    );
+    let mut settings = Settings::default();
+    assert!(settings.disabled_managers.is_empty());
+    put(dir.path(), "apps/scoop/current/bin/scoop.ps1", "# fixture");
+    settings.root = Some(dir.path().to_owned());
+    settings.disabled_managers = vec!["scoop".into(), "winget".into()];
+    settings.save(dir.path()).unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!(settings.disabled_managers, loaded.disabled_managers);
+    let engine = Engine::new(dir.path().to_owned(), loaded, |_| {}).unwrap();
+    assert!(engine.catalog().packages.is_empty());
+    assert!(engine.catalog().buckets.is_empty());
+    assert!(engine.winget_list().unwrap_err().contains("disabled"));
+    assert!(
+        engine
+            .winget_search("git")
+            .unwrap_err()
+            .contains("disabled")
+    );
+    assert!(
+        engine
+            .winget_show("Git.Git")
+            .unwrap_err()
+            .contains("disabled")
+    );
+    for request in [Request::Sync, Request::WingetSync, Request::InstallMdm] {
+        assert!(
+            engine
+                .enqueue(vec![request])
+                .unwrap_err()
+                .contains("disabled")
+        );
+    }
+    assert!(engine.tasks().is_empty());
+}

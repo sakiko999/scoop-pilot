@@ -1,4 +1,5 @@
 import { active, command } from '../lib/catalog.ts'
+import { owner } from '../lib/managers/index.ts'
 import type { Client, Mode, Notice, Request, Settings, Task } from '../lib/types.ts'
 import { baseSettings, demoCatalog } from './catalog.ts'
 import { winGetDemo } from './winget.ts'
@@ -186,6 +187,8 @@ export function previewClient(mode: Mode): Client {
     testGhproxy: async () => null,
     settings: async () => ({ ...settings }),
     configure: async (value: Settings) => {
+      if (jobs.some((j) => active(j) && value.disabledManagers.includes(owner(j.request).id)))
+        throw Error('Pending tasks')
       settings = { ...value }
       try {
         localStorage.setItem('pilot-preview-settings', JSON.stringify(settings))
@@ -199,6 +202,8 @@ export function previewClient(mode: Mode): Client {
       changed()
     },
     enqueue: async (requests) => {
+      if (requests.some((r) => settings.disabledManagers.includes(owner(r).id)))
+        throw Error('Package manager disabled')
       const ids: number[] = []
       for (const request of requests) {
         const id = ++sequence

@@ -131,7 +131,7 @@
 .wing-panel .wing-actions {
   margin-bottom: 15px;
 }
-.wing-actions .button {
+.wing-actions .button:not(.tool) {
   flex: 1;
 }
 .wing-panel .tip-box {

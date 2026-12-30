@@ -108,6 +108,7 @@ export type WinGetItem = {
   version: string
   available: string | null
   multiple: boolean
+  pin: string | null
 }
 export type WinGetCatalog = {
   version: string
@@ -115,9 +116,11 @@ export type WinGetCatalog = {
   ignored: number
   warning: string | null
   checkedAt: number
+  supportsPins: boolean
 }
 export type WinGetSearch = { packages: WinGetItem[]; ignored: number; limited: boolean }
-export type WinGetAction = 'wingetInstall' | 'wingetUpgrade' | 'wingetUninstall'
+export type WinGetAction =
+  'wingetInstall' | 'wingetUpgrade' | 'wingetUninstall' | 'wingetPin' | 'wingetUnpin'
 export type PackageAction =
   'install' | 'update' | 'download' | 'uninstall' | 'hold' | 'unhold' | 'reset' | 'cleanup'
 export type Request =

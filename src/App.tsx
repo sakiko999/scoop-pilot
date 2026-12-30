@@ -51,7 +51,7 @@ type Toast = { message: string; error: boolean; link?: number }
 const needsConfirmation = (req: Request) =>
   ['uninstall', 'cleanup', 'removeBucket', 'clearCache', 'addBucket', 'installMdm'].includes(req.kind) ||
   (req.kind === 'reset' && !!req.version) ||
-  ['wingetInstall', 'wingetUpgrade', 'wingetUninstall'].includes(req.kind)
+  ['wingetInstall', 'wingetUpgrade', 'wingetUninstall', 'wingetPin', 'wingetUnpin'].includes(req.kind)
 
 function description(req: Request, t: Translate) {
   switch (req.kind) {
@@ -79,6 +79,16 @@ function description(req: Request, t: Translate) {
       return t(
         '已安装的软件会保留。重新添加此源之前，相关软件可能无法获得更新。',
         'Installed apps remain. Updates may be unavailable until this bucket is added again.',
+      )
+    case 'wingetPin':
+      return t(
+        '将在 WinGet 中锁定当前版本，阻止单独和批量升级。软件自身的自动更新仍可能生效。',
+        'This blocking pin prevents individual and bulk upgrades through WinGet. Apps may still update themselves.',
+      )
+    case 'wingetUnpin':
+      return t(
+        '将移除此软件在 WinGet 中的锁定规则，包括已有的版本范围。解除后不会立即升级。',
+        'This removes the WinGet pin, including any version constraint. The app will stay at its current version.',
       )
     case 'wingetUninstall':
       return t(

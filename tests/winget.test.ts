@@ -18,6 +18,14 @@ test('WinGet confirmation previews the entire exact command and separates provid
     command({ kind: 'wingetUninstall', id: 'Git.Git' }),
     'winget uninstall --id Git.Git --exact --source winget --disable-interactivity',
   )
+  assert.equal(
+    command({ kind: 'wingetPin', id: 'Git.Git' }),
+    'winget pin add --id Git.Git --exact --source winget --disable-interactivity --blocking',
+  )
+  assert.equal(
+    command({ kind: 'wingetUnpin', id: 'Git.Git' }),
+    'winget pin remove --id Git.Git --exact --source winget --disable-interactivity',
+  )
   assert.equal(command({ kind: 'install', id: 'main/git' }), 'scoop install main/git')
   assert.equal(
     command({ kind: 'wingetSync' }),
@@ -31,11 +39,13 @@ test('only WinGet upgrade eligibility can authorize an upgrade in the view', () 
     version: '1',
     available: null,
     multiple: false,
+    pin: null,
   }
   const installed = [
     sample,
     { ...sample, id: 'A.Second', available: '3' },
     { ...sample, id: 'A.Third', multiple: true },
+    { ...sample, id: 'A.Pinned', available: '2', pin: 'Blocking' },
   ]
   const results = [
     { ...sample, id: 'a.first', version: '2' },

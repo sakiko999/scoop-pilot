@@ -232,3 +232,68 @@ test('same package name in two buckets requires an explicit choice before instal
   await page.keyboard.press('Control+4')
   await expect(page.locator('.task-tile')).toHaveCount(0)
 })
+
+test('WinGet drops late results and refreshes only a submitted online query', async ({ page }) => {
+  await fixture(
+    page,
+    `
+    window.terms = []
+    client.wingetSearch = async term => {
+      const n = window.terms.push(term)
+      if (term === 'older') await new Promise(resolve => {window.releaseOlder = resolve})
+      return { ignored: 0, limited: false, packages: [
+        {id:'Example.'+term,name:term,version:'1.'+n,available:null,multiple:false},
+      ] }
+    }
+  `,
+  )
+  await page.keyboard.press('Control+9')
+  const q = page.locator('#search')
+  await q.fill('older')
+  await q.press('Enter')
+  await expect(page.getByText('正在搜索 WinGet…')).toBeVisible()
+  await q.fill('current')
+  await q.press('Enter')
+  const row = page.getByRole('button', { name: 'Example.current', exact: true })
+  await expect(row).toContainText('1.2')
+  await page.evaluate('window.releaseOlder()')
+  await page.keyboard.press('F5')
+  await expect(row).toContainText('1.3')
+  await q.fill('new draft')
+  await page.keyboard.press('F5')
+  await expect(page.getByText('搜索 WinGet 社区源', { exact: true })).toBeVisible()
+  await expect(page.locator('.wing-tabs .spin')).toHaveCount(0)
+  expect(await page.evaluate('window.terms')).toEqual(['older', 'current', 'current'])
+})
+
+test('WinGet can recover after detection and read errors without Scoop', async ({ page }) => {
+  await fixture(
+    page,
+    `
+    let detected = false
+    const refresh = client.refresh
+    client.refresh = async () => { detected = true; await refresh() }
+    client.catalog = async () => ({...catalog,packages:[],buckets:[],environment:{
+      ...catalog.environment,scoop:null,winget:detected ? catalog.environment.winget : null,
+    }})
+    let first = true
+    const list = client.wingetList
+    client.wingetList = async () => {
+      if (first) { first=false; throw Error('Source data missing') }
+      return list()
+    }
+    client.wingetShow = async () => ''
+  `,
+  )
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.keyboard.press('Control+9')
+  await expect(button('查看安装说明')).toBeVisible()
+  await button('重新检测').click()
+  await expect(page.locator('.wing-notice')).toContainText('Source data missing')
+  await button('重试').click()
+  await button('Microsoft.PowerToys').click()
+  await button('查看详情与许可').click()
+  await expect(page.getByRole('dialog')).toContainText('未读取到软件详情')
+  await page.keyboard.press('Escape')
+  await expect(button('升级')).toBeEnabled()
+})

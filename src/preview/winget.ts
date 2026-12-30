@@ -37,8 +37,10 @@ export function winGetDemo() {
     version,
     available: null,
     multiple: false,
+    pin: null,
   }))
   const installed = new Map(examples.map(([id, , , current]) => [id, current]))
+  const pins = new Map<string, string>()
   const api: Pick<Client, 'wingetList' | 'wingetSearch' | 'wingetShow'> = {
     wingetList: async () => {
       await wait()
@@ -46,9 +48,21 @@ export function winGetDemo() {
       for (const item of all) {
         const version = installed.get(item.id)
         if (version)
-          packages.push({ ...item, version, available: version !== item.version ? item.version : null })
+          packages.push({
+            ...item,
+            version,
+            pin: pins.get(item.id) ?? null,
+            available: !pins.has(item.id) && version !== item.version ? item.version : null,
+          })
       }
-      return { version: 'v1.12.350', checkedAt: Date.now(), packages, ignored: 0, warning: null }
+      return {
+        version: 'v1.12.350',
+        supportsPins: true,
+        checkedAt: Date.now(),
+        packages,
+        ignored: 0,
+        warning: null,
+      }
     },
     wingetSearch: async (query) => {
       await wait()
@@ -73,7 +87,9 @@ export function winGetDemo() {
       if (!('id' in req)) return
       const item = all.find((p) => p.id === req.id)
       if (!item) throw Error('Unknown WinGet ID')
-      if (req.kind === 'wingetUninstall') installed.delete(item.id)
+      if (req.kind === 'wingetPin') pins.set(item.id, 'Blocking')
+      else if (req.kind === 'wingetUnpin') pins.delete(item.id)
+      else if (req.kind === 'wingetUninstall') installed.delete(item.id)
       else installed.set(item.id, item.version)
     },
   }

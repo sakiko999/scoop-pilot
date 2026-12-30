@@ -11,7 +11,7 @@ const exact = ['--id', id, '--exact', '--source', 'winget', '--disable-interacti
 
 // The fixture only allows the portable hexyl archive. WinGet's selected
 // installer hash must match both before staging and in the official CLI.
-async function mirror() {
+async function mirror(rejectSecond) {
   const hits = []
   const server = createServer(async (req, res) => {
     const url = req.url.slice('/gh/'.length)
@@ -26,6 +26,12 @@ async function mirror() {
       return
     }
     try {
+      if (rejectSecond && hits.length === 1) {
+        // A 200 response is not proof of integrity. This must not reach the installer.
+        hits.push(url)
+        res.writeHead(200, { 'content-type': 'application/zip' }).end('fixture: incorrect checksum')
+        return
+      }
       const response = await fetch(url, { signal: AbortSignal.timeout(35000) })
       if (!response.ok) throw Error(`GitHub ${response.status}`)
       const data = Buffer.from(await response.arrayBuffer())
@@ -66,8 +72,13 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   const detail = await invoke('winget_show', { id })
   assert.ok(detail.includes('https://github.com/sharkdp/hexyl/releases/download/'))
   console.log('Verified WinGet search and exact show', id, pkg(result).version)
-  const settings = await invoke('settings')
-  const proxy = await mirror()
+  const rejectSecond = process.env.RUNNER_ARCH === 'X64'
+  const proxy = await mirror(rejectSecond)
+  const verified = (task) => {
+    assert.ok(task.logs.some((line) => line.includes('SHA-256 verified')))
+    assert.ok(!task.logs.some((line) => /Downloading https:\/\/github\.com\//i.test(line)))
+    assert.ok(!task.logs.some((line) => line.includes('GHProxy → WinGet')))
+  }
   const button = (name) => page.getByRole('button', { name, exact: true })
   const action = (kind, label) =>
     run(kind, async () => {
@@ -119,8 +130,19 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     await page.locator('dialog .wing-info').waitFor({ timeout: 80000 })
     assert.ok((await page.locator('dialog .wing-info').textContent()).includes(id))
     await page.keyboard.press('Escape')
+    const lock = await action('wingetPin', '锁定版本')
+    assert.ok(lock.logs.some((line) => line.includes('--blocking')))
+    await button('解除锁定').waitFor({ timeout: 100000 })
+    assert.ok((await button(id).innerText()).includes('已锁定'))
+    assert.equal(
+      await page.locator('.wing-panel').getByRole('button', { name: '升级', exact: true }).count(),
+      0,
+    )
+    await action('wingetUnpin', '解除锁定')
+    await button('锁定版本').waitFor({ timeout: 100000 })
+    console.log('Verified WinGet blocking pin, exclusion and unpin in WebView2')
     const upgrade = await action('wingetUpgrade', '升级')
-    assert.ok(upgrade.logs.some((line) => line.includes('SHA-256 verified')))
+    verified(upgrade)
     assert.equal(pkg(await query())?.version, pkg(result).version)
     await action('wingetUninstall', '卸载')
     await button(id).waitFor({ state: 'hidden', timeout: 100000 })
@@ -128,18 +150,21 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     await search.press('Enter')
     await button(id).click({ timeout: 80000 })
     const installed = await action('wingetInstall', '安装')
-    assert.ok(installed.logs.some((line) => line.includes('SHA-256 verified')))
+    if (rejectSecond) {
+      assert.ok(installed.logs.some((line) => line.includes('GHProxy → WinGet · Checksum mismatch')))
+      assert.ok(!installed.logs.some((line) => line.includes('SHA-256 verified')))
+      console.log('Rejected bad GHProxy bytes and recovered through WinGet')
+    } else verified(installed)
     assert.equal(pkg(await query())?.version, pkg(result).version)
     await action('wingetUninstall', '卸载')
     assert.equal(pkg(await query()), undefined)
     assert.equal(proxy.hits.length, 2)
-    console.log('Verified WinGet install, upgrade and uninstall with two GHProxy SHA-256 checks')
+    console.log('Verified WinGet install, upgrade and uninstall with GHProxy checks')
     console.log('Verified WinGet and GHProxy controls in WebView2')
   } catch (error) {
     if (error.stdout || error.stderr) console.error(error.stdout, error.stderr)
     throw error
   } finally {
     proxy.close()
-    await invoke('configure', { settings })
   }
 }

@@ -31,6 +31,7 @@ pub struct WinGetItem {
     pub version: String,
     pub available: Option<String>,
     pub multiple: bool,
+    pub pin: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +42,7 @@ pub struct WinGetCatalog {
     pub ignored: usize,
     pub warning: Option<String>,
     pub checked_at: u64,
+    pub supports_pins: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -60,6 +62,8 @@ pub(crate) enum Action {
     Install,
     Upgrade,
     Uninstall,
+    Pin,
+    Unpin,
     Sync,
 }
 
@@ -69,6 +73,8 @@ impl Request {
             Self::WingetInstall { id } => Some((Action::Install, id)),
             Self::WingetUpgrade { id } => Some((Action::Upgrade, id)),
             Self::WingetUninstall { id } => Some((Action::Uninstall, id)),
+            Self::WingetPin { id } => Some((Action::Pin, id)),
+            Self::WingetUnpin { id } => Some((Action::Unpin, id)),
             Self::WingetSync => Some((Action::Sync, "")),
             Self::InstallMdm => Some((Action::Install, MDM_ID)),
             _ => None,
@@ -78,16 +84,18 @@ impl Request {
 
 #[derive(Default)]
 pub(crate) struct Index {
-    installed: HashMap<String, (bool, bool)>,
+    installed: HashMap<String, WinGetItem>,
+    supports_pins: bool,
     results: HashSet<String>,
 }
 
 impl Index {
     pub fn update(&mut self, catalog: &WinGetCatalog) {
+        self.supports_pins = catalog.supports_pins;
         self.installed = catalog
             .packages
             .iter()
-            .map(|p| (p.id.clone(), (p.available.is_some(), p.multiple)))
+            .map(|p| (p.id.clone(), p.clone()))
             .collect()
     }
     pub fn remember(&mut self, search: &WinGetSearch) {
@@ -113,13 +121,13 @@ impl Index {
         if matches!(req, Request::InstallMdm | Request::WingetSync) {
             return Ok(());
         }
+        let single = self.installed.get(id).filter(|item| !item.multiple);
         let allowed = match action {
             Action::Install => self.results.contains(id) && !self.installed.contains_key(id),
-            Action::Upgrade => self.installed.get(id) == Some(&(true, false)),
-            Action::Uninstall => self
-                .installed
-                .get(id)
-                .is_some_and(|(_, multiple)| !*multiple),
+            Action::Upgrade => single.is_some_and(|p| p.available.is_some() && p.pin.is_none()),
+            Action::Uninstall => single.is_some(),
+            Action::Pin => self.supports_pins && single.is_some_and(|p| p.pin.is_none()),
+            Action::Unpin => self.supports_pins && single.is_some_and(|p| p.pin.is_some()),
             Action::Sync => true,
         };
         if allowed && valid_id(id) {
@@ -338,6 +346,7 @@ fn table(text: &str, upgrades: bool) -> Result<WinGetSearch, String> {
             name: name.to_owned(),
             version: version.to_owned(),
             available: new.map(str::to_owned),
+            pin: None,
             multiple: false,
         });
     }
@@ -411,6 +420,7 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
                 name: id.into(),
                 version: version.into(),
                 available: None,
+                pin: None,
                 multiple: false,
             })
         } else {
@@ -418,6 +428,53 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
         }
     }
     Ok(())
+}
+
+// WinGet prints Name, ID, Version, Source, Pin type and optional Gated
+// version. Accept only rules for the community source and never reconstruct
+// truncated identifiers. Existing external gates are kept until an explicit
+// removal. The pin types stay in the CLI's own display format.
+fn apply_pins(packages: &mut [WinGetItem], text: &str) -> bool {
+    let mut lines = text.lines();
+    let mut previous = "";
+    let mut fields = None;
+    for line in lines.by_ref() {
+        if line.len() >= 8 && line.bytes().all(|c| c == b'-') {
+            fields = Some(columns(previous));
+            break;
+        }
+        previous = line;
+    }
+    let Some(fields) = fields else {
+        // With no pins WinGet succeeds and only prints a localized message.
+        return true;
+    };
+    if fields.len() < 4 {
+        return false;
+    }
+    let mut by_id: HashMap<_, _> = packages
+        .iter_mut()
+        .map(|item| (item.id.to_ascii_lowercase(), item))
+        .collect();
+    for line in lines {
+        let id = cell(line, fields[1], Some(fields[2]));
+        let source_and_pin = cell(line, fields[3], None);
+        let mut words = source_and_pin.split_whitespace();
+        if !words
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("winget"))
+        {
+            continue;
+        }
+        let pin = words.collect::<Vec<_>>().join(" ");
+        if !pin.is_empty()
+            && let Some(item) = by_id.get_mut(&id.to_ascii_lowercase())
+        {
+            item.pin = Some(pin);
+            item.available = None;
+        }
+    }
+    true
 }
 
 pub(crate) fn inventory(exe: &Path) -> Result<WinGetCatalog, String> {
@@ -450,8 +507,11 @@ pub(crate) fn inventory(exe: &Path) -> Result<WinGetCatalog, String> {
         }
         Err(e) => Some(e),
     };
+    let supports_pins = !list.packages.is_empty()
+        && read(exe, &["pin", "list"], &stop).is_ok_and(|raw| apply_pins(&mut list.packages, &raw));
     Ok(WinGetCatalog {
         version,
+        supports_pins,
         packages: list.packages,
         warning,
         ignored: list.ignored,
@@ -499,25 +559,29 @@ fn arguments(action: Action, id: &str) -> Result<Vec<&str>, String> {
     if !valid_id(id) {
         return Err("Invalid WinGet ID".into());
     }
-    let verb = match action {
-        Action::Install => "install",
-        Action::Upgrade => "upgrade",
-        Action::Uninstall => "uninstall",
+    let mut args = match action {
+        Action::Install => vec!["install"],
+        Action::Upgrade => vec!["upgrade"],
+        Action::Uninstall => vec!["uninstall"],
+        Action::Pin => vec!["pin", "add"],
+        Action::Unpin => vec!["pin", "remove"],
         Action::Sync => unreachable!(),
     };
-    let mut args = vec![
-        verb,
+    args.extend([
         "--id",
         id,
         "--exact",
         "--source",
         "winget",
         "--disable-interactivity",
-    ];
+    ]);
+    if action == Action::Pin {
+        args.push("--blocking")
+    }
     if action == Action::Install {
         args.push("--no-upgrade")
     }
-    if action != Action::Uninstall {
+    if matches!(action, Action::Install | Action::Upgrade) {
         args.extend([
             "--silent",
             "--accept-package-agreements",
@@ -739,6 +803,7 @@ mod tests {
             name: "Example".into(),
             version: "1.0".into(),
             multiple: false,
+            pin: None,
             available: None,
         };
         index.remember(&WinGetSearch {
@@ -755,6 +820,7 @@ mod tests {
             ignored: 0,
             warning: None,
             checked_at: 0,
+            supports_pins: true,
         };
         index.update(&state);
         assert!(index.authorize(&req).is_err());
@@ -767,6 +833,78 @@ mod tests {
                 .authorize(&Request::WingetUninstall { id: id.into() })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn community_pins_are_scoped_and_never_bypassed_by_bulk_updates() {
+        let text = "Name                 Id                      Version  Source      Pin type   Gated version\n----------------------------------------------------------------------------------------------\n\
+                    Utility              Vendor.Tool             1.0      winget      Blocking\n\
+                    Other                Vendor.Other            1.0      private     Pinning\n\
+                    Gate                 Vendor.Gated            2.1      winget      Gating     2.1.*\n";
+        let mut packages = table(text, false).unwrap().packages;
+        for p in &mut packages {
+            p.available = Some("3.0".into());
+        }
+        assert!(apply_pins(&mut packages, text));
+        assert_eq!(packages[0].pin.as_deref(), Some("Blocking"));
+        assert_eq!(packages[0].available, None);
+        assert_eq!(packages[1].pin, None);
+        assert_eq!(packages[1].available.as_deref(), Some("3.0"));
+        assert_eq!(packages[2].pin.as_deref(), Some("Gating 2.1.*"));
+        let mut index = Index::default();
+        let mut state = WinGetCatalog {
+            version: "1".into(),
+            packages,
+            checked_at: 0,
+            supports_pins: true,
+            ignored: 0,
+            warning: None,
+        };
+        index.update(&state);
+        let id = "Vendor.Tool".to_owned();
+        let pin = Request::WingetPin { id: id.clone() };
+        let release = Request::WingetUnpin { id: id.clone() };
+        assert!(index.authorize(&pin).is_err());
+        index.authorize(&release).unwrap();
+        assert!(
+            index
+                .authorize(&Request::WingetUpgrade { id: id.clone() })
+                .is_err()
+        );
+        assert_eq!(
+            arguments(Action::Pin, &id).unwrap(),
+            [
+                "pin",
+                "add",
+                "--id",
+                &id,
+                "--exact",
+                "--source",
+                "winget",
+                "--disable-interactivity",
+                "--blocking"
+            ]
+        );
+        assert_eq!(
+            arguments(Action::Unpin, &id).unwrap(),
+            [
+                "pin",
+                "remove",
+                "--id",
+                &id,
+                "--exact",
+                "--source",
+                "winget",
+                "--disable-interactivity"
+            ]
+        );
+        state.packages[0].pin = None;
+        index.update(&state);
+        index.authorize(&pin).unwrap();
+        assert!(index.authorize(&release).is_err());
+        state.supports_pins = false;
+        index.update(&state);
+        assert!(index.authorize(&pin).is_err());
     }
 
     #[test]

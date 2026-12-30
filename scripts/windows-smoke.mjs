@@ -351,6 +351,12 @@ try {
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots })
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
+  // The runner is disposable. Toggle the mirror back through the UI as well,
+  // keeping native and view preferences in sync through the final theme save.
+  const toggle = page.getByRole('switch', { name: '启用 GHProxy' })
+  assert.ok(await toggle.isChecked())
+  await toggle.click()
+  await waitFor(async () => !(await invoke('settings')).ghproxyEnabled, 'Disable GHProxy')
   await button('深色').click()
   await page.locator('html[data-theme=dark]').waitFor()
   assert.equal((await invoke('settings')).theme, 'dark')

@@ -25,6 +25,8 @@ pub enum Request {
     WingetInstall { id: String },
     WingetUpgrade { id: String },
     WingetUninstall { id: String },
+    WingetPin { id: String },
+    WingetUnpin { id: String },
     WingetSync,
 }
 
@@ -52,6 +54,8 @@ impl Request {
             Self::InstallMdm => "Mister Download Manager".into(),
             Self::WingetInstall { id }
             | Self::WingetUpgrade { id }
+            | Self::WingetPin { id }
+            | Self::WingetUnpin { id }
             | Self::WingetUninstall { id } => format!("WinGet · {id}"),
             Self::WingetSync => "WinGet".into(),
             _ => self.package_id().unwrap_or_default().to_owned(),
@@ -126,6 +130,8 @@ impl Request {
             | InstallMdm
             | WingetInstall { .. }
             | WingetUpgrade { .. }
+            | WingetPin { .. }
+            | WingetUnpin { .. }
             | WingetUninstall { .. }
             | WingetSync => Err("No Scoop command for this task".into()),
             _ => {

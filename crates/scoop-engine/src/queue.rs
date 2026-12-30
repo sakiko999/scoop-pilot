@@ -92,6 +92,7 @@ struct State {
     stops: HashMap<u64, Arc<AtomicBool>>,
     refreshing: bool,
     winget: winget::Index,
+    winget_revision: u64,
 }
 
 struct Shared {
@@ -168,6 +169,9 @@ impl Shared {
         let result = result.and_then(|()| request.verify(&before, &after));
         let mut state = self.lock();
         state.catalog = after;
+        if request.winget_action().is_some() {
+            state.winget_revision += 1;
+        }
         state.stops.remove(&id);
         if let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) {
             task.finished = Some(now());
@@ -198,7 +202,7 @@ impl Shared {
     }
 }
 
-/// One worker owns the catalog cache and serializes Scoop mutations. The UI
+/// One worker owns the catalog cache and serializes Scoop and WinGet mutations. The UI
 /// can inspect or cancel pending work without acquiring that worker's lock.
 #[derive(Clone)]
 pub struct Engine {
@@ -226,6 +230,7 @@ impl Engine {
             stops: HashMap::new(),
             refreshing: false,
             winget: winget::Index::default(),
+            winget_revision: 0,
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -268,9 +273,18 @@ impl Engine {
 
     // Never hold the operation lock during a potentially slow CLI call.
     pub fn winget_list(&self) -> Result<WinGetCatalog, String> {
-        let snapshot = self.catalog();
+        // F5, navigation and completed mutations can overlap. A late CLI
+        // result must not replace the action permissions of a newer list.
+        let (snapshot, revision) = {
+            let mut state = self.shared.lock();
+            state.winget_revision += 1;
+            (state.catalog.clone(), state.winget_revision)
+        };
         let list = winget::inventory(winget::executable(&snapshot.environment)?)?;
-        self.shared.lock().winget.update(&list);
+        let mut state = self.shared.lock();
+        if state.winget_revision == revision {
+            state.winget.update(&list);
+        }
         Ok(list)
     }
     pub fn winget_search(&self, query: &str) -> Result<WinGetSearch, String> {

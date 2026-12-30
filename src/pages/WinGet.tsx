@@ -11,6 +11,8 @@ import {
   Globe,
   Info,
   LoaderCircle,
+  LockKeyhole,
+  LockKeyholeOpen,
   Monitor,
   PackageSearch,
   RefreshCw,
@@ -51,14 +53,15 @@ function WinGetPanel({
     item && action
       ? { kind: action, id: item.id }
       : item?.current && !item.multiple
-        ? { kind: 'wingetUninstall', id: item.id }
+        ? { kind: item.pin ? 'wingetUnpin' : 'wingetUninstall', id: item.id }
         : null
   const inspect = async (id: string) => {
     const current = ++generation.current
     show({})
     try {
       const text = await client.wingetShow(id)
-      if (generation.current === current) show({ text })
+      if (generation.current === current)
+        show(text.trim() ? { text } : { error: t('未读取到软件详情。', 'No package details returned.') })
     } catch (e) {
       if (generation.current === current) show({ error: String(e) })
     }
@@ -101,6 +104,14 @@ function WinGetPanel({
                   {item.update ? t('升级', 'Upgrade') : t('安装', 'Install')}
                 </Button>
               )}
+              {item.current && inventory?.supportsPins && (
+                <Tool
+                  icon={item.pin ? LockKeyholeOpen : LockKeyhole}
+                  label={item.pin ? t('解除锁定', 'Unpin') : t('锁定版本', 'Pin version')}
+                  disabled={disabled}
+                  onClick={() => submit([{ kind: item.pin ? 'wingetUnpin' : 'wingetPin', id: item.id }])}
+                />
+              )}
               {item.current && (
                 <Button
                   icon={Trash2}
@@ -126,6 +137,12 @@ function WinGetPanel({
                 <dt>{t('可用版本', 'Available')}</dt>
                 <dd className={item.update ? 'accent' : ''}>{item.latest ?? '—'}</dd>
               </div>
+              {item.pin && (
+                <div>
+                  <dt>{t('锁定规则', 'Pin rule')}</dt>
+                  <dd>{item.pin}</dd>
+                </div>
+              )}
               <div>
                 <dt>{t('软件源', 'Source')}</dt>
                 <dd>winget</dd>
@@ -366,9 +383,13 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
     },
     [exe, client, clear, t],
   )
+  const submitted = useRef<typeof search>(undefined)
   useEffect(() => {
-    if (search) void find(search.term)
-  }, [search, find])
+    if (exe && search && submitted.current !== search) {
+      submitted.current = search
+      void find(search.term)
+    }
+  }, [search, exe, find])
   const previousQuery = useRef(query)
   useEffect(() => {
     if (query !== previousQuery.current) clear()
@@ -376,6 +397,19 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
   }, [clear, query])
   const queryOnline = view === 'search'
   const displayed = queryOnline && online?.term === query.trim() ? online : null
+  // F5 and a completed source update may repeat the last submitted search.
+  // Never send partially edited input or queries from a different tab.
+  const synced = jobsForWinGet.find(
+    (job) => job.request.kind === 'wingetSync' && job.phase === 'succeeded',
+  )?.id
+  const lastRefresh = useRef({ refreshId, synced })
+  const submittedTerm = displayed?.term
+  useEffect(() => {
+    const previous = lastRefresh.current
+    lastRefresh.current = { refreshId, synced }
+    if (submittedTerm && (refreshId !== previous.refreshId || (synced && synced !== previous.synced)))
+      void find(submittedTerm)
+  }, [refreshId, synced, submittedTerm, find])
   const searching = !!displayed && !displayed.data && !displayed.error
   const rows = useMemo(
     () =>
@@ -406,6 +440,7 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
   }
   const checkedAction = queryOnline ? 'wingetInstall' : 'wingetUpgrade'
   const batch = rows.filter((row) => rowAction(row) === checkedAction && !busyIds.has(row.id))
+  const eligible = new Set(batch)
   const checked = batch.filter((row) => marked.has(row.id))
   const all = checked.length > 0 && checked.length === batch.length
   const selectAll = () => mark(new Set(all ? [] : batch.map((row) => row.id)))
@@ -417,7 +452,7 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
       return next
     })
   const disabled = !inventory || loading || !!error
-  const upgraded = inventory?.packages.filter((p) => p.available).length ?? 0
+  const upgraded = inventory?.packages.filter((p) => !p.pin && !p.multiple && p.available).length ?? 0
   const ignored = queryOnline ? displayed?.data?.ignored : inventory?.ignored
   const keyboard = (e: KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing || e.target !== e.currentTarget || !rows.length) return
@@ -430,8 +465,8 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
     } else if (e.key === 'Home') pick(0)
     else if (e.key === 'End') pick(rows.length - 1)
     else if (e.key === 'Escape') clear()
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') selectAll()
-    else if (e.key === ' ' && item && batch.includes(item)) check(item.id)
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !disabled) selectAll()
+    else if (e.key === ' ' && item && !disabled && eligible.has(item)) check(item.id)
     else if (e.key === 'Enter') pick(i)
     else if (e.key === 'Delete' && item?.current && !item.multiple && !busyIds.has(item.id) && !disabled)
       submit([{ kind: 'wingetUninstall', id: item.id }])
@@ -588,14 +623,15 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
                   render={(row, i) => {
                     const selected = row.id === item?.id
                     const waiting = busyIds.has(row.id)
+                    const selectedAction = marked.has(row.id) && eligible.has(row)
                     return (
                       <div
-                        className={`wing-grid package-row${selected ? ' selected' : ''}${marked.has(row.id) ? ' marked' : ''}`}
+                        className={`wing-grid package-row${selected ? ' selected' : ''}${selectedAction ? ' marked' : ''}`}
                       >
                         <CheckBox
                           label={`${t('选择', 'Select')} ${row.id}`}
-                          checked={marked.has(row.id) && batch.includes(row)}
-                          disabled={disabled || !batch.includes(row)}
+                          checked={selectedAction}
+                          disabled={disabled || !eligible.has(row)}
                           toggle={() => check(row.id)}
                         />
                         <button
@@ -605,7 +641,7 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
                           aria-label={row.id}
                           onClick={(e) => {
                             if (e.ctrlKey || e.metaKey) {
-                              if (!disabled && batch.includes(row)) check(row.id)
+                              if (!disabled && eligible.has(row)) check(row.id)
                               return
                             }
                             if (selected) clear()
@@ -640,6 +676,11 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
                                 <TriangleAlert size={14} />
                                 {t('多版本', 'Multiple')}
                               </>
+                            ) : row.pin ? (
+                              <>
+                                <LockKeyhole size={13} />
+                                {t('已锁定', 'Pinned')}
+                              </>
                             ) : row.update ? (
                               <>
                                 <ArrowUpCircle size={14} />
@@ -663,6 +704,15 @@ export function WinGet({ search, refreshId }: { search?: { term: string }; refre
                   }}
                 />
               </>
+            ) : pending && !inventory && !queryOnline ? (
+              <Empty
+                icon={LoaderCircle}
+                title={t('正在执行 WinGet 任务…', 'A WinGet task is in progress…')}
+                note={t(
+                  '任务结束后自动读取软件列表。',
+                  'The list will refresh when the queue finishes.',
+                )}
+              />
             ) : (loading && !inventory && !queryOnline) || searching ? (
               <Empty
                 icon={PackageSearch}

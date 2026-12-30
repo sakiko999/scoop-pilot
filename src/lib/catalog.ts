@@ -70,6 +70,8 @@ export function requestName(kind: Request['kind'], t: Translate) {
     wingetInstall: t('WinGet 安装', 'WinGet install'),
     wingetUpgrade: t('WinGet 升级', 'WinGet upgrade'),
     wingetUninstall: t('WinGet 卸载', 'WinGet uninstall'),
+    wingetPin: t('WinGet 锁定版本', 'WinGet pin'),
+    wingetUnpin: t('WinGet 解除锁定', 'WinGet unpin'),
     wingetSync: t('更新 WinGet 源', 'Update WinGet source'),
     installMdm: t('安装 MDM', 'Install MDM'),
   }[kind]
@@ -97,6 +99,10 @@ export function command(req: Request): string {
   if (req.kind === 'removeBucket') return `scoop bucket rm ${req.name}`
   if (req.kind === 'sync') return 'scoop update'
   if (req.kind === 'wingetSync') return 'winget source update --name winget --disable-interactivity'
+  if (req.kind === 'wingetPin' || req.kind === 'wingetUnpin') {
+    const pin = req.kind === 'wingetPin'
+    return `winget pin ${pin ? 'add' : 'remove'} --id ${req.id} --exact --source winget --disable-interactivity${pin ? ' --blocking' : ''}`
+  }
   if (req.kind === 'installMdm')
     return command({ kind: 'wingetInstall', id: 'AhmedNefzaoui.MisterDownloadManager' })
   if (req.kind === 'wingetInstall' || req.kind === 'wingetUpgrade' || req.kind === 'wingetUninstall') {

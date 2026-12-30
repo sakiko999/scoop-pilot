@@ -108,3 +108,34 @@ test('Scoop discovery can hand off a missing query to WinGet and source sync is 
   await page.keyboard.press('Control+4')
   await expect(page.locator('.terminal')).toContainText('winget source update --name winget')
 })
+
+test('blocking a WinGet upgrade excludes it everywhere until the pin is explicitly removed', async ({
+  page,
+}) => {
+  await open(page)
+  const id = 'Microsoft.PowerToys'
+  await button(page, id).click()
+  await button(page, '锁定版本').click()
+  const confirm = page.getByRole('dialog')
+  await expect(confirm).toContainText(
+    'winget pin add --id Microsoft.PowerToys --exact --source winget --disable-interactivity --blocking',
+  )
+  await button(page, '确认').click()
+  await expect(button(page, id)).toContainText('已锁定')
+  await expect(page.locator('.wing-panel')).toContainText('Blocking')
+  await expect(button(page, '升级')).toHaveCount(0)
+  await page.locator('.wing-batch').click()
+  await expect(confirm.locator('.confirm-list code')).toHaveCount(2)
+  await expect(confirm).not.toContainText(id)
+  await page.keyboard.press('Escape')
+  const q = page.locator('#search')
+  await q.fill(id)
+  await q.press('Enter')
+  await button(page, id).click()
+  await expect(button(page, '升级')).toHaveCount(0)
+  await button(page, '解除锁定').click()
+  await expect(confirm).toContainText('winget pin remove --id Microsoft.PowerToys')
+  await button(page, '确认').click()
+  await expect(button(page, '升级')).toBeEnabled()
+  await expect(page.locator('.wing-panel')).toContainText('0.98.0')
+})

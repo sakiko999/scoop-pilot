@@ -1,5 +1,7 @@
 use crate::{Session, window};
-use scoop_engine::{Catalog, Engine, Request, Settings, Task, web_address};
+use scoop_engine::{
+    Catalog, Engine, Request, Settings, Task, WinGetCatalog, WinGetSearch, web_address,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -81,6 +83,33 @@ pub async fn catalog(session: State<'_, Session>) -> Result<Arc<Catalog>, String
 }
 
 #[tauri::command]
+pub async fn winget_list(session: State<'_, Session>) -> Result<WinGetCatalog, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.winget_list())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn winget_search(
+    session: State<'_, Session>,
+    query: String,
+) -> Result<WinGetSearch, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.winget_search(&query))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn winget_show(session: State<'_, Session>, id: String) -> Result<String, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.winget_show(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn tasks(session: State<'_, Session>) -> Result<VecDeque<Task>, String> {
     Ok(session.engine()?.tasks())
 }
@@ -118,6 +147,7 @@ pub enum Target {
     Repo,
     Scoop,
     Powershell,
+    Winget,
     Mdm,
     Guide,
     Argus,
@@ -139,6 +169,7 @@ pub fn open_target(
     match target {
         Repo => return open("https://github.com/sakiko999/scoop-pilot"),
         Scoop => return open("https://scoop.sh/"),
+        Winget => return open("https://learn.microsoft.com/windows/package-manager/winget/"),
         Powershell => {
             return open(
                 "https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows",

@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { promisify } from 'node:util'
+
+const exec = promisify(execFile)
+const id = 'sharkdp.hexyl'
+const exact = ['--id', id, '--exact', '--source', 'winget', '--disable-interactivity']
+
+// The fixture only allows the portable hexyl archive. WinGet's selected
+// installer hash must match both before staging and in the official CLI.
+async function mirror() {
+  const hits = []
+  const server = createServer(async (req, res) => {
+    const url = req.url.slice('/gh/'.length)
+    if (
+      req.method !== 'GET' ||
+      !req.url.startsWith('/gh/') ||
+      !/^https:\/\/github\.com\/sharkdp\/hexyl\/releases\/download\/v[0-9.]+\/hexyl-v[0-9.]+-[\w-]+\.zip$/.test(
+        url,
+      )
+    ) {
+      res.writeHead(400).end()
+      return
+    }
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(35000) })
+      if (!response.ok) throw Error(`GitHub ${response.status}`)
+      const data = Buffer.from(await response.arrayBuffer())
+      hits.push(url)
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-length': data.length })
+      res.end(data)
+    } catch (error) {
+      console.error('Fixture could not fetch installer', error.message)
+      res.writeHead(502).end()
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return { hits, base: `http://127.0.0.1:${server.address().port}/gh/`, close: () => server.close() }
+}
+
+export async function verifyWinGet({ invoke, run, snapshot }) {
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.ok(snapshot.environment.winget, 'Expected App Installer')
+  const exe = snapshot.environment.winget
+  const query = () => invoke('winget_list')
+  const pkg = (list) => list.packages.find((p) => p.id === id)
+  const first = await query()
+  console.log(
+    'WinGet',
+    first.version,
+    first.packages.length,
+    'community packages',
+    first.ignored,
+    'unresolved rows',
+    first.warning,
+  )
+  assert.equal(pkg(first), undefined, 'Refusing to touch a preinstalled package')
+  await assert.rejects(invoke('enqueue', { requests: [{ kind: 'wingetInstall', id }] }))
+  await assert.rejects(invoke('winget_search', { query: '--all' }))
+  const result = await invoke('winget_search', { query: id })
+  assert.ok(pkg(result), JSON.stringify(result))
+  const detail = await invoke('winget_show', { id })
+  assert.ok(detail.includes('https://github.com/sharkdp/hexyl/releases/download/'))
+  console.log('Verified WinGet search and exact show', id, pkg(result).version)
+  const settings = await invoke('settings')
+  const proxy = await mirror()
+  const action = (kind) => run(kind, () => invoke('enqueue', { requests: [{ kind, id }] }))
+  try {
+    await invoke('configure', {
+      settings: { ...settings, ghproxyEnabled: true, ghproxyUrl: proxy.base },
+    })
+    // Start with an older, non-executed portable so an upgrade is available.
+    await exec(
+      exe,
+      [
+        'install',
+        ...exact,
+        '--version',
+        '0.15.0',
+        '--no-upgrade',
+        '--silent',
+        '--accept-package-agreements',
+        '--accept-source-agreements',
+      ],
+      { timeout: 120000 },
+    )
+    const older = await query()
+    console.log('WinGet previous version', pkg(older), older.warning)
+    assert.equal(pkg(older)?.version, '0.15.0')
+    assert.ok(pkg(older).available)
+    const upgrade = await action('wingetUpgrade')
+    assert.ok(upgrade.logs.some((line) => line.includes('SHA-256 verified')))
+    assert.equal(pkg(await query())?.version, pkg(result).version)
+    await action('wingetUninstall')
+    assert.equal(pkg(await query()), undefined)
+    const installed = await action('wingetInstall')
+    assert.ok(installed.logs.some((line) => line.includes('SHA-256 verified')))
+    assert.equal(pkg(await query())?.version, pkg(result).version)
+    await action('wingetUninstall')
+    assert.equal(pkg(await query()), undefined)
+    assert.equal(proxy.hits.length, 2)
+    console.log('Verified WinGet install, upgrade and uninstall with two GHProxy SHA-256 checks')
+  } catch (error) {
+    if (error.stdout || error.stderr) console.error(error.stdout, error.stderr)
+    throw error
+  } finally {
+    proxy.close()
+    await invoke('configure', { settings })
+  }
+}

@@ -1,7 +1,7 @@
 use crate::Environment;
 use std::{
     io::{BufRead, BufReader, Read},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
@@ -95,11 +95,30 @@ pub(crate) fn checked(stop: &AtomicBool) -> Result<(), String> {
 
 /// Drain both pipes while polling for cancellation, including silent children.
 pub(crate) fn run(
+    cmd: Command,
+    stop: &AtomicBool,
+    line: impl FnMut(&str, bool),
+) -> Result<(), String> {
+    let label = cmd.get_program().to_string_lossy().into_owned();
+    let status = monitor(cmd, stop, None, line, || {})?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{label}: {status}"))
+    }
+}
+
+/// WinGet exposes HRESULTs as process exit codes. Keep the raw status for
+/// callers that can distinguish "no matches" from a broken package source.
+pub(crate) fn monitor(
     mut cmd: Command,
     stop: &AtomicBool,
+    timeout: Option<Duration>,
     mut line: impl FnMut(&str, bool),
-) -> Result<(), String> {
+    mut tick: impl FnMut(),
+) -> Result<ExitStatus, String> {
     checked(stop)?;
+    let started = Instant::now();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -123,14 +142,20 @@ pub(crate) fn run(
     let interval = Duration::from_millis(60);
     let mut disconnected = false;
     loop {
-        if stop.load(Ordering::Acquire) {
+        let timed_out = timeout.is_some_and(|limit| started.elapsed() >= limit);
+        if stop.load(Ordering::Acquire) || timed_out {
             #[cfg(windows)]
             if let Some(job) = &group {
                 job.terminate();
             }
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Cancelled".into());
+            return Err(if timed_out {
+                "Command timed out"
+            } else {
+                "Cancelled"
+            }
+            .into());
         }
         if disconnected {
             thread::sleep(interval);
@@ -141,6 +166,7 @@ pub(crate) fn run(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
+        tick();
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             // Detached helpers can keep an inherited pipe open.
             let until = Instant::now() + Duration::from_secs(2);
@@ -150,11 +176,7 @@ pub(crate) fn run(
                 };
                 line(&s, err);
             }
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(format!("{}: {status}", cmd.get_program().to_string_lossy()))
-            };
+            return Ok(status);
         }
     }
 }

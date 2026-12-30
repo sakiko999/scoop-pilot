@@ -143,7 +143,14 @@ impl Environment {
             .unwrap_or_else(|| root.join("cache"));
         let mut system = Self::from_paths(root, global, cache, config, &values);
         system.mdm = find_mdm(&system.root, &system.global, settings);
-        system.winget = on_path("winget.exe");
+        system.winget = on_path("winget.exe").or_else(|| {
+            let alias = env_path("LOCALAPPDATA")?.join("Microsoft/WindowsApps/winget.exe");
+            // App Installer uses a Windows execution alias (a reparse point).
+            alias
+                .symlink_metadata()
+                .is_ok_and(|m| !m.is_dir())
+                .then_some(alias)
+        });
         system.ipc = crate::mdm::ipc_available(&system);
         system
     }

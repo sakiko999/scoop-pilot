@@ -170,10 +170,10 @@ fn digest<D: Digest + Default>(path: &Path, stop: &AtomicBool) -> Result<String,
         .collect())
 }
 
-fn verify(path: &Path, checksum: &str, stop: &AtomicBool) -> Result<(), String> {
+pub(crate) fn verify(path: &Path, checksum: &str, stop: &AtomicBool) -> Result<(), String> {
     let (algorithm, expected) = checksum.split_once(':').ok_or("Missing checksum")?;
     if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err("MDM output missing".into());
+        return Err("Download output missing".into());
     }
     let actual = match algorithm {
         "sha256" => digest::<Sha256>(path, stop)?,
@@ -329,56 +329,42 @@ impl Transfer<'_> {
     }
 }
 
-pub(crate) fn prefetch(
+/// An attempt owns its staging directory. Retrying a rejected mirror must
+/// never resume the previous bytes, even for the same nominal filename.
+pub(crate) fn fetch_verified(
     env: &Environment,
     settings: &Settings,
-    package: &Package,
+    url: &str,
+    target: &Path,
+    checksum: &str,
     stop: &AtomicBool,
     emit: &mut dyn FnMut(Event),
 ) -> Result<(), String> {
-    if package.downloads.is_empty() || package.latest.as_deref() == Some("nightly") {
-        return Err("No static, checksummed downloads".into());
-    }
-    let version = package.latest.as_deref().ok_or("Missing version")?;
-    fs::create_dir_all(&env.cache).map_err(|e| e.to_string())?;
-    for (index, (raw, hash)) in package.downloads.iter().enumerate() {
-        process::checked(stop)?;
-        let target = cache::destination(&env.cache, &package.name, version, raw)?;
-        let checksum = checksum(hash).ok_or("Unsupported or missing checksum")?;
-        if target.exists() {
-            verify(&target, &checksum, stop)?;
-            emit(Event::Log(format!(
-                "MDM · verified cache · {}",
-                target.display()
-            )));
-            continue;
-        }
-        if settings.mode == Mode::Cli && env.mdm.is_none() {
-            return Err("MDM CLI unavailable".into());
-        }
-        let url = raw.split('#').next().ok_or("Missing URL")?;
-        web_address(url).ok_or("Unsupported download URL")?;
-        // Use an isolated sibling directory. No partial or unverified bytes
-        // are visible under the filename Scoop will use.
-        let temp = tempfile::Builder::new()
-            .prefix(".pilot-")
-            .tempdir_in(&env.cache)
-            .map_err(|e| e.to_string())?;
-        let file = temp
-            .path()
-            .join(target.file_name().ok_or("Missing cache name")?);
-        let transfer = Transfer {
-            url,
-            file: &file,
-            checksum: &checksum,
-            stop,
-        };
-        emit(Event::Log(format!(
-            "MDM · {}/{} · {}",
-            index + 1,
-            package.downloads.len(),
-            package.name
-        )));
+    use crate::Backend;
+    process::checked(stop)?;
+    let parent = target.parent().ok_or("Missing download directory")?;
+    let temp = tempfile::Builder::new()
+        .prefix(".pilot-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    let file = temp
+        .path()
+        .join(target.file_name().ok_or("Missing cache name")?);
+    let transfer = Transfer {
+        url,
+        file: &file,
+        checksum,
+        stop,
+    };
+    let native = settings.backend == Backend::Scoop
+        || (settings.backend == Backend::Auto
+            && match settings.mode {
+                Mode::Cli => env.mdm.is_none(),
+                Mode::Ipc => !env.ipc,
+            });
+    if native {
+        crate::ghproxy::download(url, &file, stop, emit)?;
+    } else {
         match settings.mode {
             Mode::Cli => transfer.cli(
                 env.mdm.as_deref().ok_or("MDM CLI unavailable")?,
@@ -389,15 +375,98 @@ pub(crate) fn prefetch(
                 transfer.ipc(&Endpoint::discover(env).ok_or("MDM IPC unavailable")?, emit)?
             }
         }
-        verify(&file, &checksum, stop)?;
-        process::checked(stop)?;
-        if target.exists() {
-            verify(&target, &checksum, stop)?;
-        } else {
-            fs::rename(&file, &target).map_err(|e| e.to_string())?;
-        }
+    }
+    verify(&file, checksum, stop)?;
+    process::checked(stop)?;
+    if target.exists() {
+        verify(target, checksum, stop)?;
+    } else {
+        fs::rename(&file, target).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+pub(crate) fn prefetch(
+    env: &Environment,
+    settings: &Settings,
+    package: &Package,
+    stop: &AtomicBool,
+    emit: &mut dyn FnMut(Event),
+) -> Result<(), String> {
+    use crate::{Backend, ghproxy};
+    if package.downloads.is_empty() || package.latest.as_deref() == Some("nightly") {
+        return Err("No static, checksummed downloads".into());
+    }
+    let version = package.latest.as_deref().ok_or("Missing version")?;
+    fs::create_dir_all(&env.cache).map_err(|e| e.to_string())?;
+    let mdm = settings.backend != Backend::Scoop
+        && (settings.backend == Backend::Mdm
+            || match settings.mode {
+                Mode::Cli => env.mdm.is_some(),
+                Mode::Ipc => env.ipc,
+            });
+    let mut native_needed = false;
+    for (index, (raw, hash)) in package.downloads.iter().enumerate() {
+        process::checked(stop)?;
+        let Some(checksum) = checksum(hash) else {
+            if settings.backend == Backend::Mdm {
+                return Err("Unsupported or missing checksum".into());
+            }
+            native_needed = true;
+            continue;
+        };
+        let mirror = ghproxy::mirror(settings, raw, &checksum);
+        if mirror.is_none() && !mdm {
+            native_needed = true;
+            continue;
+        }
+        // Scoop derives the cache key from the entire original URL, including
+        // any #/rename.ext fragment. Only the network request uses the mirror.
+        let target = cache::destination(&env.cache, &package.name, version, raw)?;
+        if target.exists() {
+            verify(&target, &checksum, stop)?;
+            emit(Event::Log(format!("Verified cache · {}", target.display())));
+            continue;
+        }
+        let url = raw.split('#').next().ok_or("Missing URL")?;
+        web_address(url).ok_or("Unsupported download URL")?;
+        let label = format!(
+            "{}/{} · {}",
+            index + 1,
+            package.downloads.len(),
+            package.name
+        );
+        if let Some(proxy) = mirror {
+            emit(Event::Log(format!(
+                "GHProxy · {} · {label}",
+                ghproxy::origin(&proxy)
+            )));
+            match fetch_verified(env, settings, &proxy, &target, &checksum, stop, emit) {
+                Ok(()) => {
+                    emit(Event::Log("GHProxy · checksum verified".into()));
+                    continue;
+                }
+                Err(err) => {
+                    process::checked(stop)?;
+                    emit(Event::Log(format!(
+                        "GHProxy → {} · {err}",
+                        if mdm { "MDM" } else { "Scoop" }
+                    )));
+                }
+            }
+        }
+        if mdm {
+            emit(Event::Log(format!("MDM · {label}")));
+            fetch_verified(env, settings, url, &target, &checksum, stop, emit)?;
+        } else {
+            native_needed = true;
+        }
+    }
+    if native_needed {
+        Err("Use Scoop for remaining files".into())
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

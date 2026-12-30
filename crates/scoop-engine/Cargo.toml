@@ -16,6 +16,7 @@ sha2 = "0.10"
 sha1 = "0.10"
 md-5 = "0.10"
 time = { version = "0.3", features = ["local-offset"] }
+unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.1"

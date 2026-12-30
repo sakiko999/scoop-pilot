@@ -2,6 +2,7 @@
 //! and the operation queue stay on the trusted side of the window boundary.
 
 mod cache;
+mod ghproxy;
 mod mdm;
 mod operation;
 mod queue;
@@ -13,6 +14,8 @@ mod paths;
 mod process;
 mod settings;
 mod version;
+mod winget;
+pub use winget::{WinGetCatalog, WinGetItem, WinGetSearch};
 
 pub use cache::CacheFile;
 pub use catalog::{Bucket, Catalog, Installed, Package, Scanner};

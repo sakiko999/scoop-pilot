@@ -68,6 +68,8 @@ pub struct Settings {
     pub root: Option<PathBuf>,
     #[serde(alias = "download_backend")]
     pub backend: Backend,
+    pub ghproxy_enabled: bool,
+    pub ghproxy_url: Option<String>,
     #[serde(alias = "mdm_mode")]
     pub mode: Mode,
     #[serde(alias = "mdm_connections")]
@@ -97,6 +99,8 @@ impl Default for Settings {
             refresh_minutes: 0,
             root: None,
             backend: Backend::Auto,
+            ghproxy_enabled: false,
+            ghproxy_url: None,
             mode: Mode::Cli,
             connections: 16,
             cli: None,
@@ -147,6 +151,9 @@ impl Settings {
     }
 
     pub(crate) fn validate_network(&self) -> Result<(), String> {
+        if self.ghproxy_enabled || self.ghproxy_url.is_some() {
+            crate::ghproxy::base(self.ghproxy_url.as_deref().unwrap_or_default())?;
+        }
         if !(1..=128).contains(&self.connections) {
             return Err("MDM connections must be between 1 and 128".into());
         }

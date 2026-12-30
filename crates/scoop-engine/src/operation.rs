@@ -1,10 +1,10 @@
 use crate::{
     Backend, CacheFile, Catalog, Package, Settings, cache,
     mdm::{self, Event},
-    process, valid_name, web_address,
+    process, valid_name, web_address, winget,
 };
 use serde::{Deserialize, Serialize};
-use std::{process::Command, sync::atomic::AtomicBool};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -22,6 +22,10 @@ pub enum Request {
     Sync,
     ClearCache { files: Vec<CacheFile> },
     InstallMdm,
+    WingetInstall { id: String },
+    WingetUpgrade { id: String },
+    WingetUninstall { id: String },
+    WingetSync,
 }
 
 impl Request {
@@ -46,15 +50,24 @@ impl Request {
             Self::AddBucket { name, .. } | Self::RemoveBucket { name } => name.clone(),
             Self::ClearCache { files } => format!("{} × cache", files.len()),
             Self::InstallMdm => "Mister Download Manager".into(),
+            Self::WingetInstall { id }
+            | Self::WingetUpgrade { id }
+            | Self::WingetUninstall { id } => format!("WinGet · {id}"),
+            Self::WingetSync => "WinGet".into(),
             _ => self.package_id().unwrap_or_default().to_owned(),
         }
     }
 
     pub(crate) fn validate(&self, catalog: &Catalog) -> Result<(), String> {
         let env = &catalog.environment;
+        if let Some((action, id)) = self.winget_action() {
+            winget::executable(env)?;
+            if action != winget::Action::Sync && !winget::valid_id(id) {
+                return Err("Invalid WinGet ID".into());
+            }
+            return Ok(());
+        }
         match self {
-            Self::InstallMdm if env.windows && env.winget.is_some() => Ok(()),
-            Self::InstallMdm => Err("WinGet is unavailable".into()),
             Self::ClearCache { files }
                 if env.windows
                     && env.scoop.is_some()
@@ -109,7 +122,12 @@ impl Request {
             AddBucket { .. } | RemoveBucket { .. } => {
                 Err("Invalid, duplicate or missing bucket".into())
             }
-            ClearCache { .. } | InstallMdm => Err("No Scoop command for this task".into()),
+            ClearCache { .. }
+            | InstallMdm
+            | WingetInstall { .. }
+            | WingetUpgrade { .. }
+            | WingetUninstall { .. }
+            | WingetSync => Err("No Scoop command for this task".into()),
             _ => {
                 let package = self.package(catalog)?;
                 let name = &package.name;
@@ -187,37 +205,24 @@ impl Request {
         self.validate(catalog)?;
         process::checked(cancel)?;
         let env = &catalog.environment;
+        if let Some((action, id)) = self.winget_action() {
+            return winget::run(env, action, id, settings, cancel, emit);
+        }
         let cmd = match self {
             Self::ClearCache { files } => return cache::remove(&env.cache, files),
-            Self::InstallMdm => {
-                let mut cmd = Command::new(env.winget.as_ref().ok_or("WinGet unavailable")?);
-                cmd.args([
-                    "install",
-                    "--id",
-                    "AhmedNefzaoui.MisterDownloadManager",
-                    "--exact",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ]);
-                emit(Event::Log(
-                    "> winget install --id AhmedNefzaoui.MisterDownloadManager --exact".to_string(),
-                ));
-                cmd
-            }
             _ => {
                 if matches!(
                     self,
                     Self::Install { .. } | Self::Update { .. } | Self::Download { .. }
-                ) && settings.backend != Backend::Scoop
+                ) && (settings.backend != Backend::Scoop || settings.ghproxy_enabled)
                 {
                     let package = self.package(catalog)?;
                     match mdm::prefetch(env, settings, package, cancel, emit) {
                         Ok(()) if matches!(self, Self::Download { .. }) => return Ok(()),
                         Ok(()) => {}
-                        Err(e) if settings.backend == Backend::Auto => {
+                        Err(e) if settings.backend != Backend::Mdm => {
                             process::checked(cancel)?;
-                            emit(Event::Log(format!("MDM → Scoop · {e}")));
+                            emit(Event::Log(format!("Scoop · {e}")));
                         }
                         Err(e) => return Err(e),
                     }

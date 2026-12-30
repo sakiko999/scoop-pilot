@@ -1,5 +1,5 @@
 // Windows CI only. A private Scoop installation in RUNNER_TEMP uses a
-// disposable, locally served text file. No user packages or network buckets.
+// disposable, locally served text file. WinGet tests only a portable fixture.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
+import { verifyWinGet } from './winget-smoke.mjs'
 
 if (process.platform !== 'win32' || !process.env.RUNNER_TEMP || !process.env.GITHUB_ACTIONS)
   throw Error('Run in an isolated Windows CI job')
@@ -38,9 +39,14 @@ await writeFile(
 )
 const payload = 'Scoop Pilot integration test\n'
 const hash = createHash('sha256').update(payload).digest('hex')
+const publicAsset = 'https://github.com/sakiko999/scoop-pilot/releases/download/v0.0.0/pilot.txt'
 let transfers = 0
+let mirrored = 0
 const server = createServer((req, res) => {
-  if (req.method === 'GET') transfers++
+  if (req.method === 'GET') {
+    transfers++
+    if (req.url === `/gh/${publicAsset}`) mirrored++
+  }
   res.writeHead(200, { 'content-length': Buffer.byteLength(payload), 'content-type': 'text/plain' })
   res.end(payload)
 })
@@ -52,7 +58,7 @@ const fixture = async (version) => {
     description: '本地安装测试',
     homepage: 'https://scoop.sh/',
     license: 'MIT',
-    url: `http://127.0.0.1:${server.address().port}/pilot.txt`,
+    url: engineOnly ? `http://127.0.0.1:${server.address().port}/pilot.txt` : publicAsset,
     hash,
   }
   await writeFile(join(manifests, `${app}.json`), JSON.stringify(manifest))
@@ -256,16 +262,23 @@ try {
   const run = async (kind, click) => {
     const before = (await invoke('tasks'))[0]?.id ?? 0
     await click()
-    const task = await waitFor(async () => {
-      const current = (await invoke('tasks')).find((job) => job.id > before && job.request.kind === kind)
-      return ['failed', 'succeeded', 'cancelled'].includes(current?.phase) ? current : null
-    }, kind)
+    const task = await waitFor(
+      async () => {
+        const current = (await invoke('tasks')).find(
+          (job) => job.id > before && job.request.kind === kind,
+        )
+        return ['failed', 'succeeded', 'cancelled'].includes(current?.phase) ? current : null
+      },
+      kind,
+      kind.startsWith('winget') ? 150000 : 45000,
+    )
     console.log(kind, task.phase, task.logs.join('\n'))
     assert.equal(task.phase, 'succeeded', task.error ?? kind)
     assert.ok(
-      !task.logs.some((line) => line.startsWith('[stderr]')),
+      kind.startsWith('winget') || !task.logs.some((line) => line.startsWith('[stderr]')),
       `Unexpected Scoop diagnostics for ${kind}`,
     )
+    return task
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
   const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
@@ -275,7 +288,11 @@ try {
   // Scoop must then use these exact bytes without a second transfer.
   const cli = process.env.PILOT_MDM
   assert.ok(cli)
-  const settings = await invoke('settings')
+  const settings = {
+    ...(await invoke('settings')),
+    ghproxyEnabled: true,
+    ghproxyUrl: `http://127.0.0.1:${server.address().port}/gh/`,
+  }
   await invoke('configure', { settings: { ...settings, backend: 'mdm', proxy: 'none', cli } })
   await waitFor(async () => (await state()).environment.mdm === cli, 'MDM discovery')
   await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
@@ -284,6 +301,7 @@ try {
   assert.equal(downloads.length, 1)
   assert.equal(await readFile(join(root, 'cache', downloads[0].file), 'utf8'), payload)
   assert.ok(transfers > 0)
+  assert.equal(mirrored, transfers, 'MDM CLI must use the GHProxy prefix')
   const count = transfers
   await run('install', () => button('安装').click())
   assert.equal(transfers, count, 'Scoop did not reuse the MDM download')
@@ -307,6 +325,7 @@ try {
     await waitFor(async () => (await state()).environment.ipc, 'portable MDM discovery')
     await run('update', () => button('更新至 2.0.0').click())
     assert.ok(transfers > before, 'Missing MDM IPC download')
+    assert.equal(mirrored, transfers, 'MDM IPC must use the GHProxy prefix')
     assert.equal(await readFile(join(root, 'apps', app, 'current', 'pilot.txt'), 'utf8'), payload)
     console.log('Verified running MDM app → IPC → Scoop update')
   })
@@ -329,6 +348,7 @@ try {
     await button('确认').click()
   })
   assert.equal(await installed(), null)
+  await verifyWinGet({ invoke, run, snapshot })
   await page.locator('nav button').nth(6).click()
   await button('深色').click()
   await page.locator('html[data-theme=dark]').waitFor()

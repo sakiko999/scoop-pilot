@@ -1,7 +1,7 @@
 use crate::{
-    Catalog, Environment, Request, Scanner, Settings,
+    Catalog, Environment, Request, Scanner, Settings, WinGetCatalog, WinGetSearch,
     mdm::{Event, Progress},
-    now,
+    now, winget,
 };
 use serde::Serialize;
 use std::{
@@ -91,6 +91,7 @@ struct State {
     tasks: VecDeque<Task>,
     stops: HashMap<u64, Arc<AtomicBool>>,
     refreshing: bool,
+    winget: winget::Index,
 }
 
 struct Shared {
@@ -199,6 +200,7 @@ impl Shared {
 
 /// One worker owns the catalog cache and serializes Scoop mutations. The UI
 /// can inspect or cancel pending work without acquiring that worker's lock.
+#[derive(Clone)]
 pub struct Engine {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Work>,
@@ -223,6 +225,7 @@ impl Engine {
             tasks: VecDeque::new(),
             stops: HashMap::new(),
             refreshing: false,
+            winget: winget::Index::default(),
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -263,6 +266,31 @@ impl Engine {
         !self.shared.lock().stops.is_empty()
     }
 
+    // Never hold the operation lock during a potentially slow CLI call.
+    pub fn winget_list(&self) -> Result<WinGetCatalog, String> {
+        let snapshot = self.catalog();
+        let list = winget::inventory(winget::executable(&snapshot.environment)?)?;
+        self.shared.lock().winget.update(&list);
+        Ok(list)
+    }
+    pub fn winget_search(&self, query: &str) -> Result<WinGetSearch, String> {
+        let snapshot = self.catalog();
+        let result = winget::search(winget::executable(&snapshot.environment)?, query)?;
+        self.shared.lock().winget.remember(&result);
+        Ok(result)
+    }
+    pub fn winget_show(&self, id: &str) -> Result<String, String> {
+        if !self.shared.lock().winget.contains(id) {
+            return Err("Unknown WinGet ID".into());
+        }
+        let snapshot = self.catalog();
+        winget::show(
+            winget::executable(&snapshot.environment)?,
+            id,
+            &AtomicBool::new(false),
+        )
+    }
+
     pub fn refresh(&self) -> Result<(), String> {
         let mut state = self.shared.lock();
         if !state.refreshing {
@@ -298,6 +326,7 @@ impl Engine {
         // Validate the entire batch before publishing any of it. Two buckets
         // can use the same name, but share one apps/<name> destination.
         let mut destinations = HashSet::new();
+        let mut winget_ids = HashSet::new();
         for request in state
             .tasks
             .iter()
@@ -305,6 +334,11 @@ impl Engine {
             .map(|t| &t.request)
             .chain(requests.iter())
         {
+            if let Some((_, id)) = request.winget_action()
+                && !winget_ids.insert(id.to_ascii_lowercase())
+            {
+                return Err(format!("WinGet task already queued: {id}"));
+            }
             if let Request::Install { id } = request
                 && let Some(p) = state.catalog.package(id)
                 && !destinations.insert(p.name.to_ascii_lowercase())
@@ -314,6 +348,7 @@ impl Engine {
         }
         for (index, req) in requests.iter().enumerate() {
             req.validate(&state.catalog)?;
+            state.winget.authorize(req)?;
             if requests[..index].contains(req)
                 || state
                     .tasks

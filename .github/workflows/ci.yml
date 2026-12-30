@@ -104,6 +104,9 @@ jobs:
             }
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
+      - name: Check WinGet App Installer on the disposable runner
+        shell: pwsh
+        run: ./scripts/winget-fixture.ps1
       - name: Verify and unpack portable MDM for CLI and IPC tests
         shell: pwsh
         run: ./scripts/mdm-fixture.ps1 ${{ matrix.arch }}

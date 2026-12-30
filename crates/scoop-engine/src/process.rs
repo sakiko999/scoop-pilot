@@ -28,6 +28,23 @@ pub(crate) fn scoop(env: &Environment, args: &[String]) -> Result<Command, Strin
     let shell = env.powershell.as_ref().ok_or("PowerShell is unavailable")?;
     let script = env.scoop.as_ref().ok_or("Scoop is unavailable")?;
     let mut cmd = Command::new(shell);
+    // A GUI started from pwsh inherits PS7 modules which the Windows
+    // PowerShell 5.1 child cannot load (e.g. Get-FileHash). Put its built-in
+    // modules first before startup. Leave custom paths and the parent alone.
+    #[cfg(windows)]
+    if shell.ends_with("powershell.exe")
+        && let Some(inherited) = std::env::var_os("PSModulePath")
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        let builtin =
+            std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\Modules");
+        if builtin.is_absolute() && builtin.is_dir() {
+            let mut paths = builtin.into_os_string();
+            paths.push(";");
+            paths.push(inherited);
+            cmd.env("PSModulePath", paths);
+        }
+    }
     cmd.current_dir(&env.root)
         .env("SCOOP", &env.root)
         .env("SCOOP_GLOBAL", &env.global)
@@ -207,7 +224,17 @@ mod tests {
     fn check_arguments(pwsh: &str) {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join("可移植 scoop.ps1");
-        fs::write(&script, "[Console]::WriteLine(($args -join '|')); exit 0").unwrap();
+        fs::write(
+            &script,
+            r#"
+$ErrorActionPreference = 'Stop'
+$hash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+if ($hash.Length -ne 64) { exit 1 }
+[Console]::WriteLine(($args -join '|'))
+exit 0
+"#,
+        )
+        .unwrap();
         let mut env = Environment::at(folder.path());
         env.scoop = Some(script);
         env.powershell = Some(pwsh.into());

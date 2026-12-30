@@ -2,57 +2,40 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - arch: x64
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            target: aarch64-pc-windows-msvc
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Build release binary
-        run: cargo build --release -p scoop-desktop --target ${{ matrix.target }} --bin scoop-pilot
-      - name: Package portable archive
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zip = "dist/scoop-pilot-${{ matrix.arch }}.zip"
-          Compress-Archive -Path "target/${{ matrix.target }}/release/scoop-pilot.exe", "LICENSE", "README.md" -DestinationPath $zip -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: scoop-pilot-${{ matrix.arch }}
-          path: dist/scoop-pilot-${{ matrix.arch }}.zip
+  verify:
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: build
+    needs: verify
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: scoop-pilot-*
           path: artifacts
           merge-multiple: true
-      - name: Generate SHA256SUMS.txt
+      - name: Verify version and compute checksums
         run: |
+          test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
           cd artifacts
-          sha256sum scoop-pilot-*.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/scoop-pilot-*.zip
-            artifacts/SHA256SUMS.txt
+          sha256sum scoop-pilot-x64.zip scoop-pilot-arm64.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Generate versioned Scoop manifest
+        run: node scripts/manifest.mjs
+      - name: Publish the verified portable archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes artifacts/scoop-pilot-*.zip artifacts/SHA256SUMS.txt artifacts/scoop-pilot.json

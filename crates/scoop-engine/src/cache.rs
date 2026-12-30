@@ -1,116 +1,124 @@
-use scoop_view_logic::CacheEntry;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use crate::{millis, valid_name};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
-/// Strips Scoop's `#/rename.ext` URL fragment before handing the URL to an HTTP downloader.
-/// Returns `(clean_download_url, optional_fragment)`.
-pub fn strip_scoop_url_fragment(raw_url: &str) -> (&str, Option<&str>) {
-    match raw_url.split_once('#') {
-        Some((base, frag)) => (base, Some(frag)),
-        None => (raw_url, None),
-    }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheFile {
+    pub file: String,
+    pub app: String,
+    pub version: String,
+    pub size: u64,
+    pub modified: u64,
 }
 
-/// Computes Scoop's exact `cache_path` filename convention from `Scoop/lib/core.ps1`:
-/// `$underscoredUrl = $url -replace '[^\w\.\-]+', '_'`
-/// `"$app#$version#$underscoredUrl"`
-///
-/// Scoop checks this legacy-compatible filename first before hash-shortened names,
-/// so pre-fetching files to this path guarantees a 100% cache hit on `scoop install` / `scoop update`.
-pub fn cache_filename(app: &str, version: &str, raw_url: &str) -> String {
-    let mut sanitized = String::with_capacity(raw_url.len());
-    let mut prev_was_underscore = false;
-
-    for ch in raw_url.chars() {
-        let is_word_or_safe = ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-';
-        if is_word_or_safe {
-            sanitized.push(ch);
-            prev_was_underscore = false;
-        } else if !prev_was_underscore {
-            sanitized.push('_');
-            prev_was_underscore = true;
-        }
-    }
-
-    format!("{app}#{version}#{sanitized}")
-}
-
-pub fn cache_path_for(cache_dir: &Path, app: &str, version: &str, raw_url: &str) -> PathBuf {
-    cache_dir.join(cache_filename(app, version, raw_url))
-}
-
-/// Normalizes a Scoop manifest hash into MDM `--checksum` format (`algo:hex`).
-/// Scoop omits the prefix for SHA-256; MDM accepts `sha256:...`, `sha512:...`, `sha1:...`, `md5:...`.
-pub fn normalize_scoop_checksum(hash: &str) -> Option<String> {
-    let trimmed = hash.trim();
-    if trimmed.is_empty() {
+fn record(entry: fs::DirEntry) -> Option<CacheFile> {
+    if !entry.file_type().ok()?.is_file() {
         return None;
     }
-    if let Some((algo, digest)) = trimmed.split_once(':') {
-        let algo_lower = algo.trim().to_ascii_lowercase();
-        let digest_lower = digest.trim().to_ascii_lowercase();
-        if matches!(algo_lower.as_str(), "sha256" | "sha512" | "sha1" | "md5" | "crc32")
-            && !digest_lower.is_empty()
-        {
-            return Some(format!("{algo_lower}:{digest_lower}"));
-        }
+    let file = entry.file_name().into_string().ok()?;
+    let mut parts = file.splitn(3, '#');
+    let app = parts.next()?.to_owned();
+    let version = parts.next()?.to_owned();
+    let tail = parts.next()?;
+    if !valid_name(&app)
+        || version.is_empty()
+        || tail.is_empty()
+        || [".download", ".aria2", ".mdm.json", ".part"]
+            .iter()
+            .any(|suffix| tail.ends_with(suffix))
+    {
         return None;
     }
-    // Unprefixed Scoop hash defaults to SHA-256 (64 hex chars).
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.len() == 64 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
-        Some(format!("sha256:{lower}"))
-    } else {
-        None
-    }
+    let meta = entry.metadata().ok()?;
+    Some(CacheFile {
+        app,
+        version,
+        file,
+        size: meta.len(),
+        modified: meta.modified().map(millis).unwrap_or_default(),
+    })
 }
 
-pub fn scan_cache(cache_dir: &Path) -> Vec<CacheEntry> {
-    let Ok(rd) = fs::read_dir(cache_dir) else {
-        return Vec::new();
-    };
-    let mut entries = Vec::new();
-    for item in rd.flatten() {
-        let path = item.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Ok(meta) = item.metadata() else {
-            continue;
-        };
-        let file_name = item.file_name().to_string_lossy().into_owned();
-        let mut parts = file_name.splitn(3, '#');
-        let app = parts.next().unwrap_or("unknown").to_owned();
-        let version = parts.next().unwrap_or("-").to_owned();
-        entries.push(CacheEntry {
-            file_name,
-            app,
-            version,
-            size_bytes: meta.len(),
-            full_path: path.to_string_lossy().into_owned(),
-        });
-    }
-    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
-    entries
+pub(crate) fn scan(path: &Path) -> Vec<CacheFile> {
+    let mut files: Vec<_> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(record)
+        .collect();
+    files.sort_unstable_by(|a, b| b.size.cmp(&a.size).then(a.file.cmp(&b.file)));
+    files
 }
 
-pub fn clear_cache(cache_dir: &Path, filter_app: Option<&str>) -> io::Result<(usize, u64)> {
-    let entries = scan_cache(cache_dir);
-    let mut removed_count = 0usize;
-    let mut freed_bytes = 0u64;
-    for entry in entries {
-        if let Some(target_app) = filter_app {
-            if !entry.app.eq_ignore_ascii_case(target_app) {
-                continue;
-            }
-        }
-        if fs::remove_file(&entry.full_path).is_ok() {
-            removed_count += 1;
-            freed_bytes += entry.size_bytes;
+/// Match names to a fresh enumeration. Never append a caller-provided path
+/// or turn a single-file request into a wildcard or an app-wide deletion.
+pub(crate) fn remove(path: &Path, selected: &[CacheFile]) -> Result<(), String> {
+    if selected.is_empty() {
+        return Err("No cache files selected".into());
+    }
+    let names: HashSet<_> = selected.iter().map(|f| f.file.as_str()).collect();
+    let actual = scan(path)
+        .into_iter()
+        .filter(|entry| names.contains(entry.file.as_str()))
+        .collect::<Vec<_>>();
+    if actual.len() != selected.len() || actual.iter().any(|item| !selected.contains(item)) {
+        return Err("Cache changed. Refresh before removing files".into());
+    }
+    for item in actual {
+        fs::remove_file(path.join(&item.file)).map_err(|err| format!("{}: {err}", item.file))?;
+    }
+    Ok(())
+}
+
+/// Scoop checks older sanitized names first, then uses the first seven
+/// lowercase SHA-256 digits of the original URL (including #/rename.ext).
+pub(crate) fn destination(
+    dir: &Path,
+    app: &str,
+    version: &str,
+    url: &str,
+) -> Result<PathBuf, String> {
+    if !valid_name(app)
+        || version.is_empty()
+        || version.len() > 100
+        || version.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '\0'])
+    {
+        return Err("Unsupported cache name".into());
+    }
+    let mut legacy = String::new();
+    let mut separator = false;
+    for ch in url.chars() {
+        if ch.is_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            legacy.push(ch);
+            separator = false;
+        } else if !separator {
+            separator = true;
+            legacy.push('_');
         }
     }
-    Ok((removed_count, freed_bytes))
+    let old = dir.join(format!("{app}#{version}#{legacy}"));
+    if old.is_file() {
+        return Ok(old);
+    }
+    let tail = url.rsplit(['/', '\\']).next().unwrap_or("");
+    let extension = tail
+        .rsplit_once('.')
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(_, s)| format!(".{s}"))
+        .unwrap_or_default();
+    if extension.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0'])
+        || extension.len() > 60
+    {
+        return Err("Scoop must resolve this download name".into());
+    }
+    let digest = format!("{:x}", Sha256::digest(url.as_bytes()));
+    Ok(dir.join(format!("{app}#{version}#{}{extension}", &digest[..7])))
 }
 
 #[cfg(test)]
@@ -118,37 +126,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cache_filename_matches_scoop_core_ps1() {
-        let name = cache_filename(
-            "argus",
-            "0.7.0",
-            "https://github.com/sakiko999/Argus/releases/download/v0.7.0/argus-x64.zip",
-        );
+    fn legacy_cache_hits_and_fragment_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let url = "https://example.org/tool.zip#/dl.7z";
+        let new = destination(dir, "tool", "1", url).unwrap();
         assert_eq!(
-            name,
-            "argus#0.7.0#https_github.com_sakiko999_Argus_releases_download_v0.7.0_argus-x64.zip"
+            new,
+            dir.join(format!(
+                "tool#1#{}.7z",
+                &format!("{:x}", Sha256::digest(url))[..7]
+            ))
         );
+        let old = dir.join("tool#1#https_example.org_tool.zip_dl.7z");
+        fs::write(&old, b"ok").unwrap();
+        assert_eq!(destination(dir, "tool", "1", url).unwrap(), old);
+        assert!(destination(dir, "tool", "../tmp", url).is_err());
     }
 
     #[test]
-    fn strips_scoop_rename_fragment() {
-        let (clean, frag) =
-            strip_scoop_url_fragment("https://example.com/setup.exe#/dl.7z");
-        assert_eq!(clean, "https://example.com/setup.exe");
-        assert_eq!(frag, Some("/dl.7z"));
-    }
-
-    #[test]
-    fn normalizes_scoop_hashes_for_mdm() {
-        let sha256 = "a".repeat(64);
-        assert_eq!(
-            normalize_scoop_checksum(&sha256),
-            Some(format!("sha256:{sha256}"))
-        );
-        assert_eq!(
-            normalize_scoop_checksum("SHA512:ABCDEF"),
-            Some("sha512:abcdef".to_owned())
-        );
-        assert_eq!(normalize_scoop_checksum("bad"), None);
+    fn only_deletes_exact_unchanged_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for name in [
+            "a#1#file.zip",
+            "a#2#file.zip",
+            "other.txt",
+            "b#3#file.zip.aria2",
+        ] {
+            fs::write(dir.join(name), b"test").unwrap();
+        }
+        let files = scan(dir);
+        assert_eq!(files.len(), 2);
+        remove(dir, &files[..1]).unwrap();
+        assert!(dir.join("a#2#file.zip").exists());
+        assert!(dir.join("other.txt").exists());
+        fs::write(dir.join("a#2#file.zip"), b"changed").unwrap();
+        assert!(remove(dir, &files[1..]).is_err());
+        assert!(dir.join("a#2#file.zip").exists());
     }
 }

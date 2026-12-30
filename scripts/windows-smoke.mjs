@@ -1,0 +1,180 @@
+// Windows CI only. A private Scoop installation in RUNNER_TEMP uses a
+// disposable, locally served text file. No user packages or network buckets.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium } from 'playwright'
+
+if (process.platform !== 'win32' || !process.env.RUNNER_TEMP || !process.env.GITHUB_ACTIONS)
+  throw Error('Run in an isolated Windows CI job')
+const exe = resolve(process.argv[2])
+const temp = await mkdtemp(join(process.env.RUNNER_TEMP, 'pilot 试用-'))
+const root = join(temp, 'Scoop')
+const current = join(root, 'apps', 'scoop', 'current')
+const manifests = join(root, 'buckets', 'main', 'bucket')
+const app = 'pilot-fixture'
+const id = `main/${app}`
+const screenshots = resolve('artifacts/windows')
+await Promise.all([
+  mkdir(manifests, { recursive: true }),
+  mkdir(screenshots, { recursive: true }),
+  cp(resolve('target/scoop-upstream'), current, { recursive: true, filter: (p) => !p.endsWith('.git') }),
+])
+await writeFile(
+  join(root, 'config.json'),
+  JSON.stringify({
+    last_update: new Date().toISOString(),
+    aria2_enabled: false,
+    show_update_log: false,
+  }),
+)
+const payload = 'Scoop Pilot integration test\n'
+const hash = createHash('sha256').update(payload).digest('hex')
+const server = createServer((_req, res) => {
+  res.writeHead(200, { 'content-length': Buffer.byteLength(payload), 'content-type': 'text/plain' })
+  res.end(payload)
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const fixture = async (version) => {
+  const manifest = {
+    version,
+    description: '本地安装测试',
+    homepage: 'https://scoop.sh/',
+    license: 'MIT',
+    url: `http://127.0.0.1:${server.address().port}/pilot.txt`,
+    hash,
+  }
+  await writeFile(join(manifests, `${app}.json`), JSON.stringify(manifest))
+}
+await fixture('1.0.0')
+const portPicker = createServer()
+portPicker.listen(0, '127.0.0.1')
+await once(portPicker, 'listening')
+const port = portPicker.address().port
+portPicker.close()
+await once(portPicker, 'close')
+const child = spawn(exe, [], {
+  env: {
+    ...process.env,
+    SCOOP: root,
+    SCOOP_GLOBAL: join(temp, 'global'),
+    SCOOP_CACHE: join(root, 'cache'),
+    XDG_CONFIG_HOME: join(temp, 'config'),
+    WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview'),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
+  },
+  stdio: 'inherit',
+})
+let browser
+let page
+async function waitFor(fn, label, timeout = 45000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (child.exitCode !== null) throw Error(`The desktop application exited with ${child.exitCode}`)
+    const result = await fn()
+    if (result) return result
+    await delay(250)
+  }
+  throw Error(`Timed out waiting for ${label}`)
+}
+try {
+  const endpoint = `http://127.0.0.1:${port}`
+  await waitFor(async () => {
+    try {
+      return (await fetch(`${endpoint}/json/version`)).ok
+    } catch {
+      return false
+    }
+  }, 'WebView2')
+  browser = await chromium.connectOverCDP(endpoint)
+  page = await waitFor(
+    () =>
+      browser
+        .contexts()
+        .flatMap((c) => c.pages())
+        .find((p) => p.url().includes('tauri.localhost')),
+    'Tauri window',
+  )
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', (error) => console.error('Window error', error.message))
+  await page.locator('.app').waitFor()
+  const invoke = (cmd, args = {}) =>
+    page.evaluate(([command, params]) => window.__TAURI_INTERNALS__.invoke(command, params), [cmd, args])
+  assert.equal((await invoke('mode')).demo, false)
+  const state = () => invoke('catalog')
+  const snapshot = await state()
+  console.log('Scoop', snapshot.environment.scoopVersion, '·', snapshot.environment.arch)
+  assert.equal(snapshot.environment.root, root)
+  assert.ok(snapshot.environment.powershell)
+  assert.equal(snapshot.packages.length, 1)
+  const run = async (kind, click) => {
+    const before = (await invoke('tasks'))[0]?.id ?? 0
+    await click()
+    const task = await waitFor(async () => {
+      const current = (await invoke('tasks')).find((job) => job.id > before && job.request.kind === kind)
+      return ['failed', 'succeeded', 'cancelled'].includes(current?.phase) ? current : null
+    }, kind)
+    console.log(kind, task.phase, task.logs.join('\n'))
+    assert.equal(task.phase, 'succeeded', task.error ?? kind)
+  }
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
+  await page.locator('nav button').nth(1).click()
+  await button(id).click()
+  await run('install', () => button('安装').click())
+  assert.equal((await installed()).version, '1.0.0')
+  assert.equal(await readFile(join(root, 'apps', app, 'current', 'pilot.txt'), 'utf8'), payload)
+  await run('hold', () => button('锁定版本').click())
+  assert.equal((await installed()).held, true)
+  await fixture('2.0.0')
+  await invoke('refresh')
+  await waitFor(async () => (await state()).packages[0].updatable, 'catalog refresh')
+  await assert.rejects(invoke('enqueue', { requests: [{ kind: 'update', id }] }))
+  await run('unhold', () => button('解除锁定').click())
+  await run('update', () => button('更新至 2.0.0').click())
+  assert.equal((await installed()).version, '2.0.0')
+  assert.deepEqual((await installed()).previous, ['1.0.0'])
+  await page.screenshot({ path: join(screenshots, 'installed.png') })
+  await run('cleanup', () => invoke('enqueue', { requests: [{ kind: 'cleanup', id }] }))
+  assert.deepEqual((await installed()).previous, [])
+  const cached = (await state()).cache
+  assert.equal(cached.length, 2)
+  await run('clearCache', () =>
+    invoke('enqueue', { requests: [{ kind: 'clearCache', files: [cached[0]] }] }),
+  )
+  assert.deepEqual(
+    (await state()).cache.map((f) => f.file),
+    [cached[1].file],
+  )
+  await run('uninstall', async () => {
+    await button('卸载').click()
+    await button('确认').click()
+  })
+  assert.equal(await installed(), null)
+  await page.locator('nav button').nth(3).click()
+  await page.screenshot({ path: join(screenshots, 'tasks.png') })
+  console.log('Windows UI → Rust queue → PowerShell → Scoop verified.')
+} catch (error) {
+  if (page) {
+    console.error(
+      (
+        await page
+          .locator('body')
+          .innerText({ timeout: 2000 })
+          .catch(() => '')
+      ).slice(0, 3000),
+    )
+    await page.screenshot({ path: join(screenshots, 'failure.png') }).catch(() => {})
+  }
+  throw error
+} finally {
+  await browser?.close().catch(() => {})
+  if (child.exitCode === null) child.kill()
+  server.close()
+}

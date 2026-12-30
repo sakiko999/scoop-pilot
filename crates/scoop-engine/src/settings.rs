@@ -1,0 +1,185 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    #[serde(alias = "System")]
+    System,
+    #[serde(alias = "Light")]
+    Light,
+    #[serde(alias = "Dark")]
+    Dark,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "zh-CN", alias = "ZhCn")]
+    Zh,
+    #[serde(rename = "en-US", alias = "EnUs")]
+    En,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Backend {
+    #[default]
+    #[serde(alias = "AutoMdm")]
+    Auto,
+    #[serde(alias = "ScoopNative")]
+    Scoop,
+    #[serde(alias = "MdmOnly")]
+    Mdm,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    #[serde(alias = "HeadlessCli")]
+    Cli,
+    #[serde(alias = "RunningAppIpc")]
+    Ipc,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub language: Language,
+    pub theme: Theme,
+    #[serde(alias = "opaque_window")]
+    pub opaque: bool,
+    #[serde(alias = "always_on_top")]
+    pub pinned: bool,
+    #[serde(alias = "reduce_motion")]
+    pub reduce_motion: bool,
+    #[serde(alias = "show_detail_pane")]
+    pub inspector: bool,
+    pub compact: bool,
+    pub metrics: bool,
+    pub minimize_to_tray: bool,
+    pub refresh_minutes: u16,
+    #[serde(alias = "scoop_root_override")]
+    pub root: Option<PathBuf>,
+    #[serde(alias = "download_backend")]
+    pub backend: Backend,
+    #[serde(alias = "mdm_mode")]
+    pub mode: Mode,
+    #[serde(alias = "mdm_connections")]
+    pub connections: u16,
+    #[serde(alias = "mdm_cli_override")]
+    pub cli: Option<PathBuf>,
+    #[serde(alias = "mdm_proxy")]
+    pub proxy: Option<String>,
+    #[serde(alias = "mdm_dns")]
+    pub dns: Option<String>,
+    #[serde(alias = "mdm_adapter")]
+    pub adapter: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::Zh,
+            theme: Theme::System,
+            opaque: false,
+            pinned: false,
+            reduce_motion: false,
+            inspector: true,
+            compact: false,
+            metrics: true,
+            minimize_to_tray: false,
+            refresh_minutes: 0,
+            root: None,
+            backend: Backend::Auto,
+            mode: Mode::Cli,
+            connections: 16,
+            cli: None,
+            proxy: None,
+            dns: None,
+            adapter: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn directory() -> io::Result<PathBuf> {
+        dirs::config_dir()
+            .map(|p| p.join("scoop-pilot"))
+            .ok_or_else(|| io::Error::other("User configuration directory unavailable"))
+    }
+
+    pub fn load(dir: &Path) -> io::Result<Self> {
+        let file = dir.join("preferences.json");
+        if !file.exists() {
+            return Ok(Self::default());
+        }
+        let mut settings: Self = serde_json::from_value(crate::read_json(&file)?)?;
+        settings.connections = settings.connections.clamp(1, 128);
+        Ok(settings)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=128).contains(&self.connections) {
+            return Err("MDM connections must be between 1 and 128".into());
+        }
+        if let Some(root) = &self.root
+            && (!root.is_absolute() || !root.join("apps").is_dir())
+        {
+            return Err("Choose an absolute Scoop root containing an apps directory".into());
+        }
+        if let Some(cli) = &self.cli
+            && (!cli.is_absolute()
+                || !cli.is_file()
+                || !cli
+                    .file_name()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("misterdownloadmanager-cli.exe")))
+        {
+            return Err("Choose the full path to misterdownloadmanager-cli.exe".into());
+        }
+        if let Some(proxy) = &self.proxy
+            && !matches!(proxy.as_str(), "system" | "none")
+            && !url::Url::parse(proxy).is_ok_and(|url| {
+                matches!(
+                    url.scheme(),
+                    "https" | "http" | "socks5" | "socks5h" | "socks4" | "socks4a"
+                ) && url.has_host()
+                    && url.password().is_none()
+            })
+        {
+            return Err("Invalid proxy. Use a URL without a password, system or none".into());
+        }
+        for value in [&self.proxy, &self.adapter, &self.dns]
+            .into_iter()
+            .flatten()
+        {
+            if value.starts_with('-') || value.contains(['\n', '\r', '\0']) || value.len() > 1024 {
+                return Err("Invalid network setting".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        self.validate()?;
+        write_json(&dir.join("preferences.json"), self).map_err(|err| err.to_string())
+    }
+}
+
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing parent"))?;
+    fs::create_dir_all(parent)?;
+    let mut file = NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(&mut file, value)?;
+    file.flush()?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}

@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  bytes,
+  command,
+  daySeries,
+  eligible,
+  groupRows,
+  noFilters,
+  outdatedCache,
+  packageRows,
+  queryRows,
+  sortRows,
+  statusOf,
+} from '../src/lib/catalog.ts'
+import { demoCatalog } from '../src/preview/catalog.ts'
+
+const catalog = demoCatalog()
+const rows = packageRows(catalog)
+
+test('queries intersect tokens and filters and preserve bucket and scope', () => {
+  const held = queryRows(rows, 'packages', 'arch:64bit is:held bucket:versions', noFilters, new Set())
+  assert.deepEqual(
+    held.map((r) => r.item.name),
+    ['nodejs18', 'python311'],
+  )
+  assert.equal(
+    queryRows(rows, 'packages', 'is:global', noFilters, new Set())[0].item.installed?.global,
+    true,
+  )
+  const starred = queryRows(
+    rows,
+    'packages',
+    'git',
+    { ...noFilters, pinned: true },
+    new Set(['main/git']),
+  )
+  assert.equal(starred.length, 1)
+  assert.equal(starred[0].item.id, 'main/git')
+  assert.equal(
+    queryRows(rows, 'discover', 'extension GiT', noFilters, new Set())[0].item.name,
+    'git-lfs',
+  )
+})
+test('update all excludes held, broken, missing, protected and already current packages', () => {
+  const updates = rows.filter((r) => eligible(r.item, catalog))
+  assert.equal(updates.length, 4)
+  const origin = updates[0].item
+  assert.ok(origin.installed)
+  const global = { ...origin, installed: { ...origin.installed, global: true } }
+  assert.equal(eligible(global, catalog), false)
+  assert.equal(statusOf({ ...origin, latest: null }), 'missing')
+  assert.equal(statusOf({ ...origin, installed: { ...origin.installed, broken: true } }), 'broken')
+  assert.equal(eligible({ ...origin, installed: { ...origin.installed, held: true } }, catalog), false)
+  assert.equal(eligible({ ...origin, updatable: false }, catalog), false)
+})
+test('grouping and numeric version sorting keep a stable package identity', () => {
+  const installed = queryRows(rows, 'packages', '', noFilters, new Set())
+  const groups = groupRows(sortRows(installed, 'name', false), 'status')
+  assert.deepEqual(
+    groups.map((g) => g.key),
+    ['update', 'current', 'held'],
+  )
+  const first = { ...rows[0], item: { ...rows[0].item, latest: '1.11' } }
+  const second = { ...rows[1], item: { ...rows[1].item, latest: '1.2' } }
+  assert.equal(sortRows([first, second], 'latest', false)[0], second)
+  assert.equal(sortRows([first, second], 'latest', true)[0], first)
+  assert.equal(groups.flatMap((g) => g.entries).length, installed.length)
+})
+test('cache cleanup retains all active versions, candidates and unknown files', () => {
+  const files = [
+    ...catalog.cache,
+    { app: 'git', version: '2.52.0', file: 'git#2.52.0#latest', modified: 0, size: 1 },
+    { app: 'missing', version: '1', file: 'missing#1#old', modified: 0, size: 1 },
+  ]
+  const old = outdatedCache(files, catalog)
+  assert.equal(old.length, 3)
+  assert.ok(old.some((f) => f.app === 'git' && f.version === '2.50.1'))
+  assert.ok(!old.some((f) => f.app === 'missing' || f.version === '2.52.0' || f.version === '2.51.0'))
+})
+test('date series use calendar days and ignore future or expired samples', () => {
+  const noon = new Date(2026, 5, 15, 12).getTime()
+  const day = 24 * 3600000
+  assert.deepEqual(
+    daySeries(
+      [
+        { value: 3, stamp: noon },
+        { value: 5, stamp: noon - day },
+        { value: 99, stamp: noon - 4 * day },
+        { value: 99, stamp: noon + day },
+      ],
+      noon,
+      3,
+    ),
+    [0, 5, 3],
+  )
+  assert.equal(bytes(1024 ** 2 * 1.25, 2), '1.25 MB')
+  assert.equal(bytes(0), '0 B')
+})
+test('command display distinguishes local, global and bucket-qualified actions', () => {
+  assert.equal(command({ kind: 'update', id: 'main/git@global' }), 'scoop update git --global')
+  assert.equal(command({ kind: 'install', id: 'extras/vscode' }), 'scoop install extras/vscode')
+  assert.equal(command({ kind: 'reset', id: 'main/git', version: '1.0' }), 'scoop reset git@1.0')
+})

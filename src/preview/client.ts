@@ -1,0 +1,270 @@
+import { active, command } from '../lib/catalog.ts'
+import type { Client, Mode, Notice, Request, Settings, Task } from '../lib/types.ts'
+import { baseSettings, demoCatalog } from './catalog.ts'
+
+const pause = (delay: number) => new Promise((resolve) => setTimeout(resolve, delay))
+const address: Record<string, string> = {
+  repo: 'https://github.com/sakiko999/scoop-pilot',
+  scoop: 'https://scoop.sh/',
+  mdm: 'https://github.com/anefzaoui/misterdownloadmanager',
+  guide: 'https://github.com/ScoopInstaller/Scoop/wiki',
+  argus: 'https://github.com/Ray-lea/Argus',
+}
+
+export function previewClient(mode: Mode): Client {
+  const data = demoCatalog()
+  let settings = { ...baseSettings }
+  try {
+    settings = { ...settings, ...JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}') }
+  } catch {}
+  const t = (zh: string, en: string) => (settings.language === 'zh-CN' ? zh : en)
+  let jobs: Task[] = []
+  let sequence = 0
+  let running = false
+  let notify = (_notice: Notice) => {}
+  const item = (id: string) => data.packages.find((p) => p.id === id)
+  const changed = () => {
+    data.scannedAt = Date.now()
+    notify('catalog')
+  }
+
+  function apply(req: Request) {
+    if ('id' in req) {
+      const p = item(req.id)
+      if (!p) throw Error(t('软件包已移除', 'Package removed'))
+      const i = p.installed
+      if (req.kind === 'install') {
+        p.installed = {
+          version: p.latest ?? '',
+          updated: Date.now(),
+          held: false,
+          global: false,
+          location: `${data.environment.root}\\apps\\${p.name}\\current`,
+          previous: [],
+          broken: false,
+        }
+      }
+      if (req.kind === 'uninstall') {
+        p.installed = null
+        p.updatable = false
+      }
+      if (i) {
+        if (req.kind === 'hold') i.held = true
+        if (req.kind === 'unhold') i.held = false
+        if (req.kind === 'cleanup') i.previous = []
+        if (req.kind === 'reset' && req.version) {
+          i.previous = [i.version, ...i.previous.filter((v) => v !== req.version)]
+          i.version = req.version
+          p.updatable = i.version !== p.latest
+          i.updated = Date.now()
+        }
+        if (req.kind === 'update' && p.latest && !i.held) {
+          i.previous = [i.version, ...i.previous.filter((v) => v !== p.latest)]
+          i.version = p.latest
+          i.updated = Date.now()
+          p.updatable = false
+        }
+      }
+      if (
+        ['download', 'update', 'install'].includes(req.kind) &&
+        p.latest &&
+        !data.cache.some((f) => f.app === p.name && f.version === p.latest)
+      ) {
+        data.cache.unshift({
+          app: p.name,
+          file: `${p.name}#${p.latest}#b14aa13.zip`,
+          size: 48 * 1048576,
+          version: p.latest,
+          modified: Date.now(),
+        })
+      }
+    } else if (req.kind === 'clearCache') {
+      const names = new Set(req.files.map((file) => file.file))
+      data.cache = data.cache.filter((f) => !names.has(f.file))
+    } else if (req.kind === 'removeBucket') {
+      data.buckets = data.buckets.filter((b) => b.name !== req.name)
+      data.packages = data.packages.filter((p) => p.bucket !== req.name || p.installed)
+      for (const p of data.packages.filter((p) => p.bucket === req.name)) {
+        p.latest = null
+        p.updatable = false
+      }
+    } else if (req.kind === 'addBucket') {
+      if (data.buckets.some((b) => b.name.toLowerCase() === req.name.toLowerCase()))
+        throw Error(t('已添加该软件源', 'Bucket already exists'))
+      const original = demoCatalog().packages.filter((p) => p.bucket === req.name)
+      for (const p of original) {
+        const existing = item(p.id)
+        if (existing) {
+          existing.latest = p.latest
+          existing.updatable = !!existing.installed && existing.installed.version !== p.latest
+        } else data.packages.push({ ...p, installed: null, updatable: false })
+      }
+      data.buckets.push({
+        name: req.name,
+        source: req.url ?? `https://github.com/ScoopInstaller/${req.name}.git`,
+        path: `${data.environment.root}\\buckets\\${req.name}`,
+        count: original.length,
+        updated: Date.now(),
+      })
+    } else if (req.kind === 'sync') {
+      for (const b of data.buckets) b.updated = Date.now()
+    }
+  }
+
+  async function run() {
+    if (running) return
+    running = true
+    for (;;) {
+      const next = jobs.findLast((task) => task.phase === 'queued')
+      if (!next) break
+      const req = next.request
+      next.started = Date.now()
+      next.phase = 'running'
+      next.logs = [
+        t('预览模式 · 不会修改本机', 'Preview · No changes to your system'),
+        `> ${command(req) || 'cache'}`,
+      ]
+      notify('tasks')
+      await pause(260)
+      const cancelled = () => !active(next)
+      if (cancelled()) continue
+      if (['install', 'update', 'download'].includes(req.kind)) {
+        next.phase = 'downloading'
+        for (let step = 0; step <= 12 && !cancelled(); step++) {
+          next.progress = {
+            downloaded: step * 4194304,
+            total: 50331648,
+            speed: (12 + (step % 4)) * 1048576,
+            connections: settings.connections,
+          }
+          notify('tasks')
+          await pause(125)
+        }
+        if (cancelled()) continue
+        if (next.progress) next.progress.speed = 0
+        next.phase = 'running'
+        next.logs.push(t('校验完成', 'Verification complete'))
+        notify('tasks')
+      }
+      await pause(280)
+      if (cancelled()) continue
+      try {
+        apply(req)
+        next.logs.push(t('预览操作已完成', 'Preview operation completed'))
+        next.phase = 'succeeded'
+      } catch (err) {
+        next.error = String(err)
+        next.phase = 'failed'
+      }
+      next.finished = Date.now()
+      changed()
+      notify('tasks')
+    }
+    running = false
+  }
+  return {
+    mode,
+    settings: async () => ({ ...settings }),
+    configure: async (value: Settings) => {
+      settings = { ...value }
+      try {
+        localStorage.setItem('pilot-preview-settings', JSON.stringify(settings))
+      } catch {}
+      return false
+    },
+    catalog: async () => structuredClone(data),
+    tasks: async () => structuredClone(jobs),
+    refresh: async () => {
+      await pause(300)
+      changed()
+    },
+    enqueue: async (requests) => {
+      const ids: number[] = []
+      for (const request of requests) {
+        const id = ++sequence
+        jobs.unshift({
+          id,
+          request,
+          phase: 'queued',
+          created: Date.now(),
+          started: null,
+          finished: null,
+          progress: null,
+          error: null,
+          logs: [],
+        })
+        ids.push(id)
+      }
+      notify('tasks')
+      void run()
+      return ids
+    },
+    cancel: async (id) => {
+      const job = jobs.find((j) => j.id === id)
+      if (job && active(job)) {
+        job.phase = 'cancelled'
+        job.finished = Date.now()
+        if (job.progress) job.progress.speed = 0
+        notify('tasks')
+      }
+    },
+    clearHistory: async () => {
+      jobs = jobs.filter(active)
+      notify('tasks')
+    },
+    open: async (target) => {
+      const url = target.kind === 'homepage' ? item(target.id)?.homepage : address[target.kind]
+      if (url) window.open(url, '_blank', 'noopener,noreferrer')
+      else throw Error(t('预览模式无法访问本机目录', 'Folders are unavailable in preview'))
+    },
+    manifest: async (id) => {
+      const p = item(id)
+      return JSON.stringify(
+        {
+          version: p?.latest,
+          description: p?.description,
+          homepage: p?.homepage,
+          license: p?.license,
+          depends: p?.depends,
+          notes: p?.notes,
+        },
+        null,
+        2,
+      )
+    },
+    exportList: async () => {
+      const list = {
+        buckets: data.buckets.map((b) => ({ Name: b.name, Source: b.source })),
+        apps: data.packages
+          .filter((p) => p.installed)
+          .map((p) => ({
+            Name: p.name,
+            Version: p.installed?.version,
+            Source: p.bucket,
+            Info: [
+              p.arch,
+              p.installed?.held ? 'Held package' : '',
+              p.installed?.global ? 'Global install' : '',
+            ]
+              .filter(Boolean)
+              .join(', '),
+          })),
+      }
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' }),
+      )
+      a.download = 'preview-scoopfile.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      return true
+    },
+    choosePath: async () => null,
+    subscribe: async (listener) => {
+      notify = listener
+      return () => {
+        notify = () => {}
+      }
+    },
+  }
+}

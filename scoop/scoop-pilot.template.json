@@ -1,0 +1,37 @@
+{
+    "version": "$version",
+    "description": "A desktop client for managing Scoop packages, updates, buckets and downloads on Windows",
+    "homepage": "https://github.com/sakiko999/scoop-pilot",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-x64.zip",
+            "hash": "$sha256"
+        },
+        "arm64": {
+            "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-arm64.zip",
+            "hash": "$sha256"
+        }
+    },
+    "bin": "scoop-pilot.exe",
+    "shortcuts": [
+        [
+            "scoop-pilot.exe",
+            "Scoop Pilot"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-x64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-arm64.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
+    }
+}

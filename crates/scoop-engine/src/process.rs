@@ -1,0 +1,249 @@
+use crate::Environment;
+use std::{
+    io::{BufRead, BufReader, Read},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Input never becomes PowerShell text. Splat the JSON argument vector.
+const INVOKE: &str = r#"
+$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$ProgressPreference = 'SilentlyContinue'
+$scriptPath = $env:PILOT_SCOOP_SCRIPT
+$arguments = @(ConvertFrom-Json -InputObject $env:PILOT_SCOOP_ARGS)
+Remove-Item Env:PILOT_SCOOP_ARGS,Env:PILOT_SCOOP_SCRIPT
+& $scriptPath @arguments
+$cmdOk = $?
+if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
+if (-not $cmdOk) { exit 1 }
+"#;
+
+pub(crate) fn scoop(env: &Environment, args: &[String]) -> Result<Command, String> {
+    let shell = env.powershell.as_ref().ok_or("PowerShell is unavailable")?;
+    let script = env.scoop.as_ref().ok_or("Scoop is unavailable")?;
+    let mut cmd = Command::new(shell);
+    cmd.current_dir(&env.root)
+        .env("SCOOP", &env.root)
+        .env("SCOOP_GLOBAL", &env.global)
+        .env("SCOOP_CACHE", &env.cache)
+        .env(
+            "PILOT_SCOOP_ARGS",
+            serde_json::to_string(args).map_err(|e| e.to_string())?,
+        )
+        .env("PILOT_SCOOP_SCRIPT", script)
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            INVOKE,
+        ]);
+    Ok(cmd)
+}
+
+fn drain(stream: impl Read + Send + 'static, stderr: bool, tx: SyncSender<(String, bool)>) {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stream);
+        let mut bytes = Vec::new();
+        loop {
+            bytes.clear();
+            let result = reader
+                .by_ref()
+                .take(64 * 1024)
+                .read_until(b'\n', &mut bytes);
+            if matches!(result, Ok(0) | Err(_)) {
+                break;
+            }
+            let line = String::from_utf8_lossy(&bytes).trim_end().to_owned();
+            if !line.is_empty() && tx.send((line, stderr)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+pub(crate) fn checked(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Acquire) {
+        Err("Cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Drain both pipes while polling for cancellation, including silent children.
+pub(crate) fn run(
+    mut cmd: Command,
+    stop: &AtomicBool,
+    mut line: impl FnMut(&str, bool),
+) -> Result<(), String> {
+    checked(stop)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
+    #[cfg(windows)]
+    let group = win::ProcessGroup::new(&child);
+    let (tx, rx) = mpsc::sync_channel(128);
+    drain(
+        child.stdout.take().expect("piped stdout"),
+        false,
+        tx.clone(),
+    );
+    drain(child.stderr.take().expect("piped stderr"), true, tx);
+    let interval = Duration::from_millis(60);
+    let mut disconnected = false;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            #[cfg(windows)]
+            if let Some(job) = &group {
+                job.terminate();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Cancelled".into());
+        }
+        if disconnected {
+            thread::sleep(interval);
+        } else {
+            match rx.recv_timeout(interval) {
+                Ok((s, err)) => line(&s, err),
+                Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            // Detached helpers can keep an inherited pipe open.
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                let Ok((s, err)) = rx.recv_timeout(interval) else {
+                    break;
+                };
+                line(&s, err);
+            }
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(format!("{}: {status}", cmd.get_program().to_string_lossy()))
+            };
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::{os::windows::io::AsRawHandle, process::Child};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    };
+    pub struct ProcessGroup(HANDLE);
+
+    impl ProcessGroup {
+        pub fn new(child: &Child) -> Option<Self> {
+            // SAFETY: a private unnamed job and the process handle owned by child.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let job = Self(handle);
+                (AssignProcessToJobObject(handle, child.as_raw_handle()) != 0).then_some(job)
+            }
+        }
+        pub fn terminate(&self) {
+            // SAFETY: this job handle stays valid until Drop.
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+    impl Drop for ProcessGroup {
+        fn drop(&mut self) {
+            // SAFETY: exactly one owner for this handle.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn powershell_receives_literal_arguments_and_utf8() {
+        let pwsh = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
+        if Command::new(pwsh).arg("-Version").output().is_err() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("可移植 scoop.ps1");
+        fs::write(&script, "[Console]::WriteLine(($args -join '|')); exit 0").unwrap();
+        let mut env = Environment::at(folder.path());
+        env.scoop = Some(script);
+        env.powershell = Some(pwsh.into());
+        let args = vec![
+            "bucket".to_string(),
+            "add".into(),
+            "中文".into(),
+            "https://example.org/a?x=1&y=$env:HOME;echo 'not-a-command'".into(),
+        ];
+        let mut lines = Vec::new();
+        run(
+            scoop(&env, &args).unwrap(),
+            &AtomicBool::new(false),
+            |s, _| lines.push(s.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(lines, vec![args.join("|")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancels_a_silent_child() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("10");
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Release);
+        });
+        let start = Instant::now();
+        assert!(run(cmd, &stop, |_, _| {}).is_err());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drains_stderr_and_preserves_failure() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "i=0; while [ $i -lt 4000 ]; do echo 'diagnostic 1234567890' >&2; i=$((i+1)); done; echo done; exit 7"]);
+        let mut errors = 0;
+        let mut done = false;
+        let result = run(cmd, &AtomicBool::new(false), |s, err| {
+            if err {
+                errors += 1;
+            } else {
+                done = s == "done";
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(errors, 4000);
+        assert!(done);
+    }
+}

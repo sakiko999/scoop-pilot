@@ -1,582 +1,410 @@
-//! Integration adapter for Mister Download Manager (https://github.com/anefzaoui/misterdownloadmanager).
-//!
-//! Supports two complementary integration modes documented in MDM's `docs/command-line.md`:
-//! 1. **Headless CLI mode** (`misterdownloadmanager-cli --json get` / `resume`):
-//!    Works without the MDM GUI running, streams real-time NDJSON progress every 500ms
-//!    (`downloaded`, `size`, `speed`, `connections`, `segments`), verifies `--checksum`,
-//!    and writes directly into Scoop's `cache\` directory.
-//! 2. **Running App Automation IPC** (`%APPDATA%\misterdownloadmanager\ipc.json`):
-//!    Connects over `127.0.0.1:<port>` with the session `token`, submits silent downloads
-//!    with idempotent `id`s, queries live status, and pauses/resumes/removes tasks.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    time::Duration,
+};
 
-use scoop_view_logic::MdmEnvironmentStatus;
-use serde::{Deserialize, Serialize};
-use std::env;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum MdmError {
-    #[error("misterdownloadmanager-cli not found")]
-    CliNotFound,
-    #[error("misterdownloadmanager ipc.json not found or app not running")]
-    IpcNotAvailable,
-    #[error("MDM IPC denied authentication token")]
-    IpcDenied,
-    #[error("MDM automation API is turned off (run `misterdownloadmanager-cli api on`)")]
-    ApiOff,
-    #[error("MDM reported error: {0}")]
-    RemoteError(String),
-    #[error("download cancelled by user")]
-    Cancelled,
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
+#[derive(Deserialize)]
+struct Endpoint {
+    port: u16,
+    token: String,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct MdmCliOptions {
-    pub connections: u16,
-    pub checksum: Option<String>,
-    pub proxy: Option<String>,
-    pub dns: Option<String>,
-    pub adapter: Option<String>,
-    pub user_agent: Option<String>,
-}
-
-/// NDJSON events emitted by `misterdownloadmanager-cli --json get` / `resume`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MdmCliEvent {
-    Through {
-        service: String,
-    },
-    Progress {
-        downloaded: u64,
-        size: Option<u64>,
-        speed: u64,
-        connections: u16,
-        segments: u16,
-    },
-    Done {
-        path: String,
-        size: u64,
-        seconds: f64,
-        warning: Option<String>,
-    },
-    Paused {
-        state: String,
-    },
-    Error {
-        message: String,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-struct RawCliLine {
-    event: Option<String>,
-    service: Option<String>,
-    downloaded: Option<u64>,
-    size: Option<u64>,
-    speed: Option<u64>,
-    connections: Option<u16>,
-    segments: Option<u16>,
-    path: Option<String>,
-    seconds: Option<f64>,
-    warning: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-pub fn parse_mdm_json_line(line: &str) -> Option<MdmCliEvent> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || !trimmed.starts_with('{') {
-        return None;
-    }
-    let raw: RawCliLine = serde_json::from_str(trimmed).ok()?;
-    if let Some(err) = raw.error {
-        return Some(MdmCliEvent::Error { message: err });
-    }
-    match raw.event.as_deref()? {
-        "through" => Some(MdmCliEvent::Through {
-            service: raw.service.unwrap_or_default(),
-        }),
-        "progress" => Some(MdmCliEvent::Progress {
-            downloaded: raw.downloaded.unwrap_or(0),
-            size: raw.size,
-            speed: raw.speed.unwrap_or(0),
-            connections: raw.connections.unwrap_or(1),
-            segments: raw.segments.unwrap_or(1),
-        }),
-        "done" => Some(MdmCliEvent::Done {
-            path: raw.path.unwrap_or_default(),
-            size: raw.size.unwrap_or(0),
-            seconds: raw.seconds.unwrap_or(0.0),
-            warning: raw.warning,
-        }),
-        "paused" => Some(MdmCliEvent::Paused {
-            state: raw.state.unwrap_or_default(),
-        }),
-        _ => None,
-    }
-}
-
-/// Detects local `misterdownloadmanager-cli` binary and running MDM IPC endpoint.
-pub fn detect_mdm(cli_override: Option<&str>) -> MdmEnvironmentStatus {
-    let cli_path = find_mdm_cli(cli_override);
-    let cli_version = cli_path.as_deref().and_then(probe_cli_version);
-    let ipc_endpoint = find_ipc_endpoint();
-    let ipc_available = ipc_endpoint
-        .as_ref()
-        .map(|ep| TcpStream::connect_timeout(
-            &format!("127.0.0.1:{}", ep.port).parse().unwrap(),
-            Duration::from_millis(250),
-        ).is_ok())
-        .unwrap_or(false);
-
-    MdmEnvironmentStatus {
-        cli_path: cli_path.map(|p| p.to_string_lossy().into_owned()),
-        cli_version,
-        ipc_available,
-        ipc_port: ipc_endpoint.map(|ep| ep.port),
-    }
-}
-
-pub fn find_mdm_cli(cli_override: Option<&str>) -> Option<PathBuf> {
-    if let Some(custom) = cli_override.filter(|s| !s.trim().is_empty()) {
-        let p = PathBuf::from(custom);
-        if p.is_file() {
-            return Some(p);
-        }
+impl Endpoint {
+    fn discover() -> Option<Self> {
+        let path = dirs::data_dir()?.join("misterdownloadmanager/ipc.json");
+        let endpoint: Self = serde_json::from_value(crate::read_json(&path).ok()?).ok()?;
+        (!endpoint.token.is_empty() && endpoint.port != 0).then_some(endpoint)
     }
 
-    let bin_name = if cfg!(windows) {
-        "misterdownloadmanager-cli.exe"
-    } else {
-        "misterdownloadmanager-cli"
-    };
-
-    if let Some(path_var) = env::var_os("PATH") {
-        for dir in env::split_paths(&path_var) {
-            let candidate = dir.join(bin_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-
-    // Standard Windows install & Scoop shim locations.
-    let mut candidates = Vec::new();
-    if let Some(local_app) = env::var_os("LOCALAPPDATA") {
-        let base = PathBuf::from(local_app);
-        candidates.push(base.join("Programs").join("Mister Download Manager").join(bin_name));
-        candidates.push(base.join("Mister Download Manager").join(bin_name));
-    }
-    if let Some(pf) = env::var_os("ProgramFiles") {
-        candidates.push(PathBuf::from(pf).join("Mister Download Manager").join(bin_name));
-    }
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join("scoop").join("shims").join(bin_name));
-    }
-
-    candidates.into_iter().find(|p| p.is_file())
-}
-
-fn probe_cli_version(cli_path: &Path) -> Option<String> {
-    let output = Command::new(cli_path)
-        .arg("--version")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if text.is_empty() { None } else { Some(text) }
-}
-
-/// Runs `misterdownloadmanager-cli --json get <url> -o <target_path>` and streams NDJSON events.
-pub fn run_mdm_cli_download<F>(
-    cli_path: &Path,
-    url: &str,
-    target_path: &Path,
-    opts: &MdmCliOptions,
-    cancel_flag: &Arc<AtomicBool>,
-    mut on_event: F,
-) -> Result<MdmCliEvent, MdmError>
-where
-    F: FnMut(MdmCliEvent),
-{
-    if let Some(parent) = target_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let mut cmd = Command::new(cli_path);
-    cmd.arg("--json")
-        .arg("get")
-        .arg(url)
-        .arg("-o")
-        .arg(target_path)
-        .arg("-c")
-        .arg(opts.connections.clamp(1, 128).to_string());
-
-    if let Some(checksum) = opts.checksum.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--checksum").arg(checksum);
-    }
-    if let Some(proxy) = opts.proxy.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--proxy").arg(proxy);
-    }
-    if let Some(dns) = opts.dns.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--dns").arg(dns);
-    }
-    if let Some(adapter) = opts.adapter.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--adapter").arg(adapter);
-    }
-    if let Some(ua) = opts.user_agent.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--user-agent").arg(ua);
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    run_streaming_mdm_command(cmd, cancel_flag, &mut on_event)
-}
-
-/// Resumes a paused MDM download from its `.mdm.json` state file.
-pub fn run_mdm_cli_resume<F>(
-    cli_path: &Path,
-    state_file: &Path,
-    opts: &MdmCliOptions,
-    cancel_flag: &Arc<AtomicBool>,
-    mut on_event: F,
-) -> Result<MdmCliEvent, MdmError>
-where
-    F: FnMut(MdmCliEvent),
-{
-    let mut cmd = Command::new(cli_path);
-    cmd.arg("--json")
-        .arg("resume")
-        .arg(state_file)
-        .arg("-c")
-        .arg(opts.connections.clamp(1, 128).to_string());
-
-    if let Some(checksum) = opts.checksum.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--checksum").arg(checksum);
-    }
-    if let Some(proxy) = opts.proxy.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--proxy").arg(proxy);
-    }
-    if let Some(dns) = opts.dns.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--dns").arg(dns);
-    }
-    if let Some(adapter) = opts.adapter.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("--adapter").arg(adapter);
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    run_streaming_mdm_command(cmd, cancel_flag, &mut on_event)
-}
-
-fn run_streaming_mdm_command<F>(
-    mut cmd: Command,
-    cancel_flag: &Arc<AtomicBool>,
-    on_event: &mut F,
-) -> Result<MdmCliEvent, MdmError>
-where
-    F: FnMut(MdmCliEvent),
-{
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-
-    let stdout = child.stdout.take().ok_or_else(|| {
-        MdmError::RemoteError("failed to capture misterdownloadmanager-cli stdout".to_owned())
-    })?;
-    let reader = BufReader::new(stdout);
-
-    let mut terminal_event: Option<MdmCliEvent> = None;
-
-    for line_res in reader.lines() {
-        if cancel_flag.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(MdmError::Cancelled);
-        }
-        let line = line_res?;
-        if let Some(ev) = parse_mdm_json_line(&line) {
-            match &ev {
-                MdmCliEvent::Done { .. } | MdmCliEvent::Paused { .. } => {
-                    terminal_event = Some(ev.clone());
-                }
-                MdmCliEvent::Error { message } => {
-                    let msg = message.clone();
-                    on_event(ev);
-                    let _ = child.wait();
-                    return Err(MdmError::RemoteError(msg));
-                }
-                _ => {}
-            }
-            on_event(ev);
-        }
-    }
-
-    let status = child.wait()?;
-    if let Some(ev) = terminal_event {
-        return Ok(ev);
-    }
-    if status.success() {
-        Ok(MdmCliEvent::Done {
-            path: String::new(),
-            size: 0,
-            seconds: 0.0,
-            warning: None,
-        })
-    } else {
-        Err(MdmError::RemoteError(format!(
-            "misterdownloadmanager-cli exited with status {status}"
-        )))
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Running MDM GUI Automation IPC (`ipc.json` over 127.0.0.1 TCP)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct MdmIpcEndpoint {
-    pub port: u16,
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct MdmIpcDownload {
-    pub id: u64,
-    pub file: String,
-    pub url: String,
-    pub path: Option<String>,
-    pub status: String,
-    pub size: Option<u64>,
-    pub downloaded: u64,
-    pub speed: u64,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct MdmIpcListResponse {
-    pub downloads: Vec<MdmIpcDownload>,
-    pub speed: u64,
-    pub free: Option<u64>,
-}
-
-pub fn find_ipc_endpoint() -> Option<MdmIpcEndpoint> {
-    let mut paths = Vec::new();
-    if let Some(appdata) = env::var_os("APPDATA") {
-        paths.push(PathBuf::from(appdata).join("misterdownloadmanager").join("ipc.json"));
-    }
-    if let Some(data_dir) = dirs::data_dir() {
-        paths.push(data_dir.join("misterdownloadmanager").join("ipc.json"));
-    }
-    for path in paths {
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(ep) = serde_json::from_str::<MdmIpcEndpoint>(&text) {
-                return Some(ep);
-            }
-        }
-    }
-    None
-}
-
-#[derive(Debug, Clone)]
-pub struct MdmIpcClient {
-    endpoint: MdmIpcEndpoint,
-}
-
-impl MdmIpcClient {
-    pub fn discover() -> Result<Self, MdmError> {
-        let endpoint = find_ipc_endpoint().ok_or(MdmError::IpcNotAvailable)?;
-        Ok(Self { endpoint })
-    }
-
-    pub fn new(endpoint: MdmIpcEndpoint) -> Self {
-        Self { endpoint }
-    }
-
-    fn send_line(&self, payload: &serde_json::Value) -> Result<String, MdmError> {
-        let addr = format!("127.0.0.1:{}", self.endpoint.port);
-        let mut stream = TcpStream::connect_timeout(
-            &addr.parse().expect("valid loopback addr"),
-            Duration::from_secs(3),
-        )?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-
-        let serialized = serde_json::to_string(payload)?;
-        stream.write_all(serialized.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
-
-        let mut reader = BufReader::new(stream);
+    fn request(&self, mut body: Value) -> Result<Value, String> {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500))
+            .map_err(|e| e.to_string())?;
+        let timeout = Some(Duration::from_secs(3));
+        stream
+            .set_read_timeout(timeout)
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(timeout)
+            .map_err(|e| e.to_string())?;
+        body["token"] = json!(self.token);
+        writeln!(stream, "{body}").map_err(|e| e.to_string())?;
         let mut reply = String::new();
-        reader.read_line(&mut reply)?;
-        let trimmed = reply.trim().to_owned();
-        if trimmed == "denied" {
-            return Err(MdmError::IpcDenied);
-        }
-        if trimmed.starts_with('{') {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&trimmed) {
-                if v.get("code").and_then(|c| c.as_str()) == Some("api-off") {
-                    return Err(MdmError::ApiOff);
+        BufReader::new(stream.take(8 * 1024 * 1024))
+            .read_line(&mut reply)
+            .map_err(|e| e.to_string())?;
+        match reply.trim() {
+            "ok" => Ok(Value::Null),
+            "denied" => Err("MDM rejected the local session".into()),
+            "busy" => Err("MDM is busy".into()),
+            _ => {
+                let answer: Value =
+                    serde_json::from_str(&reply).map_err(|_| "Invalid MDM reply".to_string())?;
+                if let Some(error) = answer["error"].as_str() {
+                    return Err(format!("MDM: {error}"));
                 }
-                if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
-                    return Err(MdmError::RemoteError(err.to_owned()));
-                }
+                Ok(answer)
             }
         }
-        Ok(trimmed)
     }
+}
 
-    /// Adds a silent download to the running MDM GUI (works even when the automation API is off).
-    pub fn add_download(
-        &self,
-        url: &str,
-        dir: &Path,
-        file_name: &str,
-        idempotency_id: Option<&str>,
-    ) -> Result<(), MdmError> {
-        let mut obj = serde_json::json!({
-            "token": self.endpoint.token,
-            "url": url,
-            "dir": dir.to_string_lossy(),
-            "name": file_name,
-            "silent": true
-        });
-        if let Some(id) = idempotency_id {
-            obj["id"] = serde_json::Value::String(id.to_owned());
+pub(crate) fn ipc_available() -> bool {
+    Endpoint::discover().is_some_and(|e| {
+        TcpStream::connect_timeout(
+            &SocketAddr::from((Ipv4Addr::LOCALHOST, e.port)),
+            Duration::from_millis(150),
+        )
+        .is_ok()
+    })
+}
+use crate::{Environment, Package, Settings, cache, process, settings::Mode, web_address};
+use sha2::{Digest, Sha256, Sha512};
+use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool, thread, time::Instant};
+
+#[derive(Clone, Default, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub speed: u64,
+    pub connections: Option<u64>,
+}
+
+impl Progress {
+    fn parse(value: &Value) -> Self {
+        Self {
+            downloaded: value["downloaded"].as_u64().unwrap_or_default(),
+            total: value["size"].as_u64(),
+            speed: value["speed"].as_f64().unwrap_or_default() as u64,
+            connections: value["connections"].as_u64(),
         }
-        let reply = self.send_line(&obj)?;
-        if reply == "ok" {
-            Ok(())
-        } else {
-            Err(MdmError::RemoteError(format!("unexpected IPC reply: {reply}")))
+    }
+}
+
+pub(crate) enum Event {
+    Log(String),
+    Transfer(Progress),
+    Executing,
+}
+
+fn checksum(raw: &str) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let (algorithm, hash) = value.split_once(':').unwrap_or(("sha256", &value));
+    let len = match algorithm {
+        "sha256" => 64,
+        "sha512" => 128,
+        "sha1" => 40,
+        "md5" => 32,
+        _ => return None,
+    };
+    (hash.len() == len && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("{algorithm}:{hash}"))
+}
+
+fn digest<D: Digest + Default>(path: &Path, stop: &AtomicBool) -> Result<String, String> {
+    let mut reader = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut digest = D::new();
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        process::checked(stop)?;
+        let size = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if size == 0 {
+            break;
         }
+        digest.update(&buf[..size]);
     }
+    Ok(digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
 
-    pub fn list_downloads(&self) -> Result<MdmIpcListResponse, MdmError> {
-        let payload = serde_json::json!({
-            "token": self.endpoint.token,
-            "query": "list"
-        });
-        let reply = self.send_line(&payload)?;
-        Ok(serde_json::from_str(&reply)?)
+fn verify(path: &Path, checksum: &str, stop: &AtomicBool) -> Result<(), String> {
+    let (algorithm, expected) = checksum.split_once(':').ok_or("Missing checksum")?;
+    if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err("MDM output missing".into());
     }
-
-    pub fn control_downloads(&self, action: &str, ids: &[u64]) -> Result<(), MdmError> {
-        let payload = serde_json::json!({
-            "token": self.endpoint.token,
-            "action": action,
-            "ids": ids
-        });
-        let _ = self.send_line(&payload)?;
+    let actual = match algorithm {
+        "sha256" => digest::<Sha256>(path, stop)?,
+        "sha512" => digest::<Sha512>(path, stop)?,
+        "sha1" => digest::<sha1::Sha1>(path, stop)?,
+        "md5" => digest::<md5::Md5>(path, stop)?,
+        _ => return Err("Unsupported checksum".into()),
+    };
+    if actual == expected {
         Ok(())
+    } else {
+        Err(format!("Checksum mismatch ({algorithm})"))
     }
+}
+
+struct Transfer<'a> {
+    url: &'a str,
+    file: &'a Path,
+    checksum: &'a str,
+    stop: &'a AtomicBool,
+}
+
+impl Transfer<'_> {
+    fn cli(
+        &self,
+        cli: &Path,
+        settings: &Settings,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<(), String> {
+        let mut cmd = Command::new(cli);
+        cmd.args(["--json", "get", self.url, "-o"])
+            .arg(self.file)
+            .args([
+                "-c",
+                &settings.connections.clamp(1, 128).to_string(),
+                "--checksum",
+                self.checksum,
+            ]);
+        for (option, value) in [
+            ("--proxy", &settings.proxy),
+            ("--dns", &settings.dns),
+            ("--adapter", &settings.adapter),
+        ] {
+            if let Some(value) = value {
+                cmd.arg(option).arg(value);
+            }
+        }
+        let mut error = None;
+        let result = process::run(cmd, self.stop, |line, _| {
+            let Ok(record) = serde_json::from_str::<Value>(line) else {
+                emit(Event::Log(line.into()));
+                return;
+            };
+            match record["event"].as_str() {
+                Some("progress") => emit(Event::Transfer(Progress::parse(&record))),
+                Some("paused") => error = Some("MDM download paused".into()),
+                Some("done") => {
+                    if let Some(size) = record["size"].as_u64() {
+                        emit(Event::Transfer(Progress {
+                            downloaded: size,
+                            total: Some(size),
+                            ..Progress::default()
+                        }));
+                    }
+                }
+                _ => {
+                    if let Some(message) = record["error"]
+                        .as_str()
+                        .or_else(|| record["message"].as_str())
+                    {
+                        error = Some(message.into());
+                    }
+                }
+            }
+        });
+        if let Some(error) = error {
+            Err(error)
+        } else {
+            result
+        }
+    }
+
+    fn ipc(&self, endpoint: &Endpoint, emit: &mut dyn FnMut(Event)) -> Result<(), String> {
+        // Ensure progress is observable before adding anything. Never enable
+        // another application's automation API on the user's behalf.
+        let list = endpoint.request(json!({"query":"list"}))?;
+        if !list["downloads"].is_array() {
+            return Err("MDM automation API unavailable".into());
+        }
+        let name = self
+            .file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("Invalid MDM file name")?;
+        let reply = endpoint.request(json!({
+            "url": self.url, "dir": self.file.parent(), "name": name, "checksum": self.checksum, "silent":true
+        }))?;
+        let mut id = reply["id"].as_u64();
+        let start = Instant::now();
+        let result = loop {
+            if let Err(err) = process::checked(self.stop) {
+                break Err(err);
+            }
+            if start.elapsed() > Duration::from_secs(6 * 60 * 60) {
+                break Err("MDM timeout".into());
+            }
+            let list = match endpoint.request(json!({"query":"list"})) {
+                Ok(list) => list,
+                Err(err) => break Err(err),
+            };
+            let item = list["downloads"].as_array().and_then(|items| {
+                items.iter().find(|item| {
+                    if let Some(id) = id {
+                        return item["id"].as_u64() == Some(id);
+                    }
+                    item["path"]
+                        .as_str()
+                        .is_some_and(|p| Path::new(p) == self.file)
+                })
+            });
+            if let Some(item) = item {
+                id = item["id"].as_u64();
+                emit(Event::Transfer(Progress::parse(item)));
+                match item["status"].as_str() {
+                    Some("Complete") => break Ok(()),
+                    Some("Stopped" | "Error") => {
+                        break Err(item["error"].as_str().unwrap_or("MDM stopped").into());
+                    }
+                    _ => {}
+                }
+            } else if start.elapsed() > Duration::from_secs(15) {
+                break Err("MDM job unavailable".into());
+            }
+            thread::sleep(Duration::from_millis(500));
+        };
+        if result.is_err()
+            && let Some(id) = id
+        {
+            let _ = endpoint.request(json!({"action":"pause","ids":[id]}));
+        }
+        result
+    }
+}
+
+pub(crate) fn prefetch(
+    env: &Environment,
+    settings: &Settings,
+    package: &Package,
+    stop: &AtomicBool,
+    emit: &mut dyn FnMut(Event),
+) -> Result<(), String> {
+    if package.downloads.is_empty() || package.latest.as_deref() == Some("nightly") {
+        return Err("No static, checksummed downloads".into());
+    }
+    let version = package.latest.as_deref().ok_or("Missing version")?;
+    fs::create_dir_all(&env.cache).map_err(|e| e.to_string())?;
+    for (index, (raw, hash)) in package.downloads.iter().enumerate() {
+        process::checked(stop)?;
+        let target = cache::destination(&env.cache, &package.name, version, raw)?;
+        let checksum = checksum(hash).ok_or("Unsupported or missing checksum")?;
+        if target.exists() {
+            verify(&target, &checksum, stop)?;
+            emit(Event::Log(format!(
+                "MDM · verified cache · {}",
+                target.display()
+            )));
+            continue;
+        }
+        let url = raw.split('#').next().ok_or("Missing URL")?;
+        web_address(url).ok_or("Unsupported download URL")?;
+        // Use an isolated sibling directory. No partial or unverified bytes
+        // are visible under the filename Scoop will use.
+        let temp = tempfile::Builder::new()
+            .prefix(".pilot-")
+            .tempdir_in(&env.cache)
+            .map_err(|e| e.to_string())?;
+        let file = temp
+            .path()
+            .join(target.file_name().ok_or("Missing cache name")?);
+        let transfer = Transfer {
+            url,
+            file: &file,
+            checksum: &checksum,
+            stop,
+        };
+        emit(Event::Log(format!(
+            "MDM · {}/{} · {}",
+            index + 1,
+            package.downloads.len(),
+            package.name
+        )));
+        emit(Event::Transfer(Progress::default()));
+        match settings.mode {
+            Mode::Cli => transfer.cli(
+                env.mdm.as_deref().ok_or("MDM CLI unavailable")?,
+                settings,
+                emit,
+            )?,
+            Mode::Ipc => transfer.ipc(&Endpoint::discover().ok_or("MDM IPC unavailable")?, emit)?,
+        }
+        verify(&file, &checksum, stop)?;
+        process::checked(stop)?;
+        if target.exists() {
+            verify(&target, &checksum, stop)?;
+        } else {
+            fs::rename(&file, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::thread;
 
     #[test]
-    fn parses_mdm_cli_ndjson_events() {
-        let prog = parse_mdm_json_line(
-            r#"{"event":"progress","downloaded":4194304,"size":1073741824,"speed":52428800,"connections":16,"segments":16}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            prog,
-            MdmCliEvent::Progress {
-                downloaded: 4_194_304,
-                size: Some(1_073_741_824),
-                speed: 52_428_800,
-                connections: 16,
-                segments: 16,
-            }
-        );
-
-        let done = parse_mdm_json_line(
-            r#"{"event":"done","path":"C:\\Users\\Yalla\\scoop\\cache\\rg.zip","size":2048,"seconds":0.4}"#,
-        )
-        .unwrap();
-        assert!(matches!(done, MdmCliEvent::Done { size: 2048, .. }));
-
-        let err = parse_mdm_json_line(r#"{"error":"checksum mismatch"}"#).unwrap();
-        assert_eq!(
-            err,
-            MdmCliEvent::Error {
-                message: "checksum mismatch".to_owned()
-            }
-        );
+    fn verifies_before_promoting_cache_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("sample");
+        fs::write(&path, b"valid").unwrap();
+        let expected = format!("{:x}", Sha256::digest(b"valid"));
+        let normalized = checksum(&expected).unwrap();
+        assert_eq!(normalized, format!("sha256:{expected}"));
+        assert!(checksum("sha512:0011").is_none());
+        let stop = AtomicBool::new(false);
+        verify(&path, &normalized, &stop).unwrap();
+        fs::write(&path, b"partial").unwrap();
+        assert!(verify(&path, &normalized, &stop).is_err());
     }
 
     #[test]
-    fn ipc_client_talks_to_local_tcp_server() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-
-        let handle = thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(req["token"], "secret-token");
-                if req.get("url").is_some() {
-                    stream.write_all(b"ok\n").unwrap();
-                } else if req.get("query") == Some(&serde_json::json!("list")) {
-                    stream
-                        .write_all(
-                            br#"{"downloads":[{"id":7,"file":"argus.zip","url":"https://example.com/argus.zip","status":"Downloading","size":1000,"downloaded":500,"speed":250}],"speed":250,"free":99999}"#,
-                        )
-                        .unwrap();
-                    stream.write_all(b"\n").unwrap();
-                }
+    fn ipc_waits_for_only_its_own_download() {
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = Endpoint {
+            token: "test".into(),
+            port: server.local_addr().unwrap().port(),
+        };
+        let worker = thread::spawn(move || {
+            for index in 0..4 {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                let value: Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(value["token"], "test");
+                let answer = match index {
+                    0 => json!({"downloads":[]}),
+                    1 => {
+                        assert_eq!(value["name"], "item.zip");
+                        json!({"id":7})
+                    }
+                    2 => {
+                        json!({"downloads":[{"id":6,"status":"Complete"},{"id":7,"status":"Downloading","downloaded":1,"size":4}]})
+                    }
+                    _ => {
+                        json!({"downloads":[{"id":7,"status":"Complete","downloaded":4,"size":4}]})
+                    }
+                };
+                writeln!(stream, "{answer}").unwrap();
             }
         });
-
-        let client = MdmIpcClient::new(MdmIpcEndpoint {
-            port,
-            token: "secret-token".to_owned(),
-        });
-        client
-            .add_download(
-                "https://example.com/argus.zip",
-                Path::new("C:\\scoop\\cache"),
-                "argus#0.7.0#https_example.com_argus.zip",
-                Some("scoop-pilot-1"),
-            )
+        let stop = AtomicBool::new(false);
+        let transfer = Transfer {
+            url: "https://example.org/item",
+            file: Path::new("temp/item.zip"),
+            checksum: "sha256:example",
+            stop: &stop,
+        };
+        let mut seen = Vec::new();
+        transfer
+            .ipc(&endpoint, &mut |e| {
+                if let Event::Transfer(p) = e {
+                    seen.push(p.downloaded);
+                }
+            })
             .unwrap();
-        let list = client.list_downloads().unwrap();
-        assert_eq!(list.downloads.len(), 1);
-        assert_eq!(list.downloads[0].id, 7);
-        assert_eq!(list.speed, 250);
-        handle.join().unwrap();
+        worker.join().unwrap();
+        assert_eq!(seen, [1, 4]);
     }
 }

@@ -1,53 +1,61 @@
 # Scoop Pilot
 
-A fast, **Windows-native Scoop package manager client** written in Rust, designed with Windows 11 **Mica + Fluent Design** principles and accelerated by [**Mister Download Manager (MDM)**](https://github.com/anefzaoui/misterdownloadmanager).
+用一个桌面窗口管理 Windows 上的 [Scoop](https://scoop.sh/) 软件包、软件源和缓存。打开时读取本机文件，安装与更新交给已有的 Scoop 执行。支持 x64、ARM64，界面可切换简体中文和英语。
 
-## Highlights
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark.png">
+  <img src="docs/images/light.png" alt="Scoop Pilot 软件包列表、更新状态、缓存占用和本机配置">
+</picture>
 
-- **Three-Layer Native Architecture** (inspired by the Argus Windows Native Client architecture):
-  - `crates/scoop-view-logic`: Pure Rust UI logic (theme tokens, virtual table filtering/sorting, 8px monotonic numeric column snap & IQR text column width budgeting, preferences, zh-CN/en-US i18n) with **zero Win32/GUI dependencies**.
-  - `crates/scoop-engine`: Direct filesystem Scoop manifest & installed-app scanner (reads thousands of bucket manifests in milliseconds without PowerShell overhead), exact Scoop `cache_path` generator, and **Mister Download Manager** CLI + IPC integration.
-  - `crates/scoop-desktop`: Windows native host (Win11 22H2 Build 22621+ Mica backdrop with Win10 solid fallback, `--opaque-window`, 48 px custom titlebar with 46 × 32 px native-sized buttons, single-instance guard, dedicated `NOTIFYICON_VERSION_4` system tray thread, native `Segoe UI Variable` + `Microsoft YaHei UI` + `Cascadia Mono` typography, and non-blocking background worker runtime).
-- **Mister Download Manager (MDM) Accelerated Downloads**:
-  - **Headless CLI mode (default)**: Automatically discovers `misterdownloadmanager-cli.exe` and runs `misterdownloadmanager-cli --json get <URL> -o <scoop_cache_path> -c <1-128> --checksum <algo:hash>`, streaming real-time NDJSON progress (`downloaded`, `size`, `speed`, `connections`, `segments`) directly into the Downloads view.
-  - **Running App IPC mode**: Connects to a running MDM GUI instance via `%APPDATA%\misterdownloadmanager\ipc.json` over local `127.0.0.1` TCP with token authentication and idempotent command IDs.
-  - **100% Scoop Cache Compatible**: Pre-fetches verified archives straight into Scoop's `cache\` folder using Scoop's exact `$app#$version#$sanitized_url` naming convention, then delegates extraction, shims, `persist` linking, and `pre_install`/`post_install` hooks to `scoop install` / `scoop update`.
-  - **Graceful Fallback**: If MDM is not installed, offers one-click `winget install AhmedNefzaoui.MisterDownloadManager` and seamlessly falls back to Scoop's native downloader.
+[浅色界面](docs/images/light.png) · [深色界面](docs/images/dark.png) · [界面参考 Argus](https://github.com/Ray-lea/Argus)
 
-## Workspace Layout
+## 开始使用
 
-```text
-scoop-pilot/
-├── resources/theme.json          # Light & Dark Fluent Design Tokens
-├── crates/
-│   ├── scoop-view-logic/         # Pure UI logic (compiles & tests on any OS)
-│   ├── scoop-engine/             # Scoop scanner, cache_path, MDM CLI & IPC driver
-│   └── scoop-desktop/            # Windows native Fluent/Mica GUI app
-├── scoop/scoop-pilot.json        # Scoop manifest (checkver + autoupdate)
-└── .github/workflows/            # CI & x64/arm64 portable release workflows
+这是 0.2 重写分支。可从这个分支成功的 [CI 构建](https://github.com/sakiko999/scoop-pilot/actions/workflows/ci.yml) 下载 `scoop-pilot-x64` 或 `scoop-pilot-arm64` 构件，解压到普通用户可写的目录，启动 `scoop-pilot.exe`。GitHub 下载的构件可能还有一层 ZIP。构建产物未做代码签名。
+
+- Windows 10/11 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)、PowerShell 和已有的 [Scoop 安装](https://github.com/ScoopInstaller/Install)。优先使用 `pwsh.exe`，也可使用系统自带的 Windows PowerShell。
+- 首次启动会检测 `SCOOP`、`SCOOP_GLOBAL`、`SCOOP_CACHE`、Scoop 配置和默认安装目录。自定义根目录可以在设置中指定。通常用普通用户运行，只有修改全局安装时需要管理员权限。
+- 先在「软件源」中同步，再到「更新」核对版本。刷新只重新读取本地文件，同步会执行 `scoop update`。批量更新跳过已锁定和权限不足的项目。
+- 「发现」搜索本地软件源。输入 `bucket:main is:update`、`arch:arm64`、`is:starred` 等可组合筛选。点击软件包查看清单、依赖、版本、安装说明和可用操作。使用 Ctrl 或 Shift 选择多个软件包。
+- 任务按顺序执行，可查看输出、取消单项或重试。中断安装可能留下部分文件，请在任务结束后检查安装状态。清理旧版本会移除可回退的版本。删除缓存前可逐项核对文件和大小。
+- 软件源中的清单可能包含有执行权限的脚本。请只添加可信的软件源，安装前可先查看原始清单。导出的 Scoopfile 包含软件和可识别的软件源，不导出本机代理等配置。
+
+按 `Ctrl+F` 搜索，`Ctrl+1` 至 `Ctrl+8` 切换页面，`F5` 刷新，`F1` 查看快捷键。使用 `--opaque-window` 禁用窗口材质，`--demo` 打开交互预览。
+
+## 下载
+
+默认优先尝试 [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) 预下载，无法使用时交给 Scoop。可在设置中指定仅使用 Scoop 或仅使用 MDM 预下载。MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌面端。连接数、代理、DNS 和适配器选项用于 CLI。
+
+引擎按当前架构读取 URL 和哈希，验证临时文件后写入 Scoop 缓存。安装脚本、依赖、解压、链接和持久化目录仍由 Scoop 管理。速度图展示 MDM 最近 60 秒报告的速度，其他曲线按本地文件修改时间统计近 30 天的分布。悬停可查看指标含义。
+
+## 开发与验证
+
+使用 Node.js 24 和稳定版 Rust。Windows 桌面构建还需要 Visual Studio 的 C++ 桌面开发工具与 Windows SDK，参见 [Tauri 环境准备](https://v2.tauri.app/start/prerequisites/)。
+
+```sh
+npm ci
+npm run desktop
 ```
 
-## Building & Running (Windows 10/11)
+`npm run package` 在 `target/release/` 生成便携程序。在 macOS、Linux 或普通浏览器中仅可使用示例数据。运行 `npm run dev` 可在浏览器调试界面，或运行 `npm run build:preview` 后直接打开 `artifacts/Scoop-Pilot-preview.html`。预览中安装、更新和删除等操作均为模拟，截图也使用预览数据。
 
-```powershell
-# Run core unit tests (pure logic + Scoop cache/manifest + MDM NDJSON/IPC)
-cargo test -p scoop-view-logic -p scoop-engine
-
-# Build and run the Windows native client
-cargo run --release -p scoop-desktop --bin scoop-pilot
-
-# Optional: force opaque solid window (disable Mica backdrop)
-cargo run --release -p scoop-desktop --bin scoop-pilot -- --opaque-window
+```sh
+cargo fmt --all --check
+cargo clippy --locked -p scoop-engine --all-targets -- -D warnings
+cargo test --locked -p scoop-engine
+npm run check
+npm test
+npm run build:preview
+npx playwright install chromium --only-shell
+npm run test:ui
 ```
 
-## Installing Mister Download Manager (Optional, Recommended)
+- `crates/scoop-engine` 负责清单和已安装版本索引、命令校验、队列、MDM 与缓存。可用 `cargo run --locked --example inspect -- <Scoop根目录>` 只读检查目录。
+- `src-tauri` 负责桌面窗口、托盘、系统对话框和限定用途的命令接口。
+- `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。
+- Windows CI 在临时目录放置固定版本的 Scoop，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证安装、锁定、升级、清理和卸载。浏览器回归测试独立运行。
+- `scoop/scoop-pilot.template.json` 是构建模板。版本标签工作流对验证后的两个 ZIP 计算 SHA-256，运行 `node scripts/manifest.mjs` 生成随版本发布的 `scoop-pilot.json`。
 
-```powershell
-winget install AhmedNefzaoui.MisterDownloadManager
-```
+## 许可
 
-Once installed, Scoop Pilot automatically detects `misterdownloadmanager-cli.exe` (and any running MDM IPC endpoint) and accelerates package installations and batch updates with up to 128 parallel connections, resume support, proxy/DNS/adapter routing, and hash verification.
-
-## License
-
-MIT — MDM is invoked strictly as an external process / local IPC service (`misterdownloadmanager-cli` / `ipc.json`), keeping licenses cleanly separated.
+[MIT](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.md)

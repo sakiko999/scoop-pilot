@@ -1,24 +1,23 @@
 [workspace]
-resolver = "2"
-members = [
-    "crates/scoop-view-logic",
-    "crates/scoop-engine",
-    "crates/scoop-desktop",
-]
-default-members = [
-    "crates/scoop-view-logic",
-    "crates/scoop-engine",
-]
+resolver = "3"
+members = ["crates/scoop-engine", "src-tauri"]
+default-members = ["crates/scoop-engine"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/sakiko999/scoop-pilot"
 authors = ["sakiko999"]
 
 [workspace.dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-thiserror = "2.0"
-dirs = "6.0"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+dirs = "6"
+url = "2"
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 8

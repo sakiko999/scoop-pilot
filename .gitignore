@@ -1,7 +1,13 @@
 /target/
-Cargo.lock
+/node_modules/
+/dist/
+/artifacts/
+/playwright-report/
+/test-results/
+/src-tauri/gen/
 **/*.rs.bk
 *.pdb
+*.tsbuildinfo
 .DS_Store
 Thumbs.db
 .vscode/

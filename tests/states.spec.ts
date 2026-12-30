@@ -297,3 +297,32 @@ test('WinGet can recover after detection and read errors without Scoop', async (
   await page.keyboard.press('Escape')
   await expect(button('升级')).toBeEnabled()
 })
+
+test('reopening WinGet keeps the previous rows readable until actions are revalidated', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    let calls=0
+    const list=client.wingetList
+    client.wingetList=async()=>{
+      if(++calls===2) await new Promise(resolve=>{window.resolveRefresh=resolve})
+      return list()
+    }
+  `,
+  )
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.keyboard.press('Control+9')
+  await button('Microsoft.PowerToys').click()
+  await expect(button('升级')).toBeEnabled()
+  await page.keyboard.press('Control+1')
+  await expect(page.locator('.wing-list')).toHaveCount(0)
+  await page.keyboard.press('Control+9')
+  await button('Microsoft.PowerToys').click()
+  await expect(button('升级')).toBeDisabled()
+  await expect(button('卸载')).toBeDisabled()
+  await expect(button('锁定版本')).toBeDisabled()
+  await page.evaluate('window.resolveRefresh()')
+  await expect(button('升级')).toBeEnabled()
+})

@@ -1,6 +1,6 @@
 {
     "version": "$version",
-    "description": "A desktop client for managing Scoop packages, updates, buckets and downloads on Windows",
+    "description": "Manage Scoop and WinGet packages, updates and downloads on Windows with optional GHProxy support",
     "homepage": "https://github.com/sakiko999/scoop-pilot",
     "license": "MIT",
     "architecture": {

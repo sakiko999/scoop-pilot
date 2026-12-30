@@ -1,4 +1,5 @@
 import {
+  Activity,
   Check,
   ChevronRight,
   CloudDownload,
@@ -137,12 +138,28 @@ function Paths() {
 }
 
 function GitHubAcceleration() {
-  const { prefs, t, configure, toast } = usePilot()
+  const { prefs, t, configure, toast, client } = usePilot()
   const [address, edit] = useState(prefs.ghproxyUrl ?? publicPrefix)
   const [busy, pending] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const prefix = proxyPrefix(address)
   const changed = prefix !== prefs.ghproxyUrl
+  const [checking, setChecking] = useState(false)
+  const [probe, setProbe] = useState<{ prefix: string; elapsed?: number | null; error?: string } | null>(
+    null,
+  )
+  const test = async () => {
+    if (!prefix || checking) return
+    setChecking(true)
+    setProbe(null)
+    try {
+      setProbe({ prefix, elapsed: await client.testGhproxy(prefix) })
+    } catch (e) {
+      setProbe({ prefix, error: String(e) })
+    } finally {
+      setChecking(false)
+    }
+  }
   const save = async (enabled: boolean, disable = false) => {
     if (!disable && !prefix) {
       input.current?.focus()
@@ -194,11 +211,26 @@ function GitHubAcceleration() {
               value={address}
               aria-invalid={!prefix}
               placeholder="https://proxy.example.org/gh/"
-              onChange={(e) => edit(e.target.value)}
+              onChange={(e) => {
+                setProbe(null)
+                edit(e.target.value)
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && prefix && !busy) void save(prefs.ghproxyEnabled)
               }}
             />
+            <Button
+              disabled={!prefix || busy}
+              busy={checking}
+              icon={Activity}
+              title={t(
+                '通过该地址读取并校验 Scoop Pilot 公开的 174 字节校验文件，不改变设置。',
+                'Check a public 174-byte Scoop Pilot checksum file through this URL without changing settings.',
+              )}
+              onClick={() => void test()}
+            >
+              {t('测试连接', 'Test URL')}
+            </Button>
             <Button
               disabled={!prefix || !changed}
               busy={busy}
@@ -214,7 +246,10 @@ function GitHubAcceleration() {
                 {prefix === publicPrefix
                   ? t('第三方服务示例', 'Third-party example')
                   : t('请求示例', 'Request example')}{' '}
-                <code>{prefix}https://github.com/owner/app/releases/download/v1/app.zip</code>
+                <code>
+                  {prefix}
+                  https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt
+                </code>
               </small>
               {prefs.ghproxyEnabled && changed && (
                 <small>
@@ -228,6 +263,18 @@ function GitHubAcceleration() {
                 '请输入不含账号、查询参数或片段的 HTTPS 地址。仅本机回环地址可用 HTTP。',
                 'Use an HTTPS URL without credentials, a query or a fragment. HTTP is only allowed for loopback.',
               )}
+            </small>
+          )}
+          {probe && probe.prefix === prefix && (
+            <small role="status" className={probe.error ? 'proxy-error' : 'proxy-check'}>
+              {probe.error
+                ? `${t('测试失败', 'Test failed')} · ${probe.error}`
+                : probe.elapsed == null
+                  ? t(
+                      '预览模式不会联网。请在 Windows 版中测试加速地址。',
+                      'Preview is offline. Test this URL in the Windows app.',
+                    )
+                  : `${t('测试文件 SHA-256 校验通过', 'Test file SHA-256 verified')} · ${probe.elapsed} ms`}
             </small>
           )}
           <small>

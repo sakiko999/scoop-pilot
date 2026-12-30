@@ -293,6 +293,20 @@ try {
     ghproxyEnabled: true,
     ghproxyUrl: `http://127.0.0.1:${server.address().port}/gh/`,
   }
+  // With MDM disabled, the inbox curl must also be able to populate the
+  // canonical cache entry. Delete just this fixture before the MDM test.
+  await invoke('configure', { settings: { ...settings, backend: 'scoop' } })
+  const native = await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
+  assert.ok(native.logs.some((line) => line.includes('GHProxy · checksum verified')))
+  assert.equal(mirrored, 1)
+  const nativeCache = (await state()).cache
+  assert.equal(nativeCache.length, 1)
+  assert.equal(await readFile(join(root, 'cache', nativeCache[0].file), 'utf8'), payload)
+  await run('clearCache', () =>
+    invoke('enqueue', { requests: [{ kind: 'clearCache', files: nativeCache }] }),
+  )
+  assert.equal((await state()).cache.length, 0)
+  console.log('Verified GHProxy → system curl → Scoop cache without MDM')
   await invoke('configure', { settings: { ...settings, backend: 'mdm', proxy: 'none', cli } })
   await waitFor(async () => (await state()).environment.mdm === cli, 'MDM discovery')
   await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
@@ -300,7 +314,7 @@ try {
   const downloads = (await state()).cache
   assert.equal(downloads.length, 1)
   assert.equal(await readFile(join(root, 'cache', downloads[0].file), 'utf8'), payload)
-  assert.ok(transfers > 0)
+  assert.ok(transfers > 1)
   assert.equal(mirrored, transfers, 'MDM CLI must use the GHProxy prefix')
   const count = transfers
   await run('install', () => button('安装').click())

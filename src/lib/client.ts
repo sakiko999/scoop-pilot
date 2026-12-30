@@ -16,6 +16,7 @@ export async function createClient(): Promise<Client> {
     settings: () => invoke('settings'),
     configure: (settings) => invoke('configure', { settings }),
     catalog: () => invoke('catalog'),
+    testGhproxy: (prefix) => invoke('test_ghproxy', { prefix }),
     wingetList: () => invoke('winget_list'),
     wingetSearch: (query) => invoke('winget_search', { query }),
     wingetShow: (id) => invoke('winget_show', { id }),

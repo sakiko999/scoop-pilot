@@ -74,6 +74,7 @@ fn main() {
             commands::settings,
             commands::configure,
             commands::catalog,
+            commands::test_ghproxy,
             commands::winget_list,
             commands::winget_search,
             commands::winget_show,

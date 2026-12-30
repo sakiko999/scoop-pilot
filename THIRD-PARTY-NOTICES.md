@@ -4,7 +4,7 @@ Scoop Pilot uses [Tauri](https://tauri.app), React, Lucide and the Rust crates l
 
 Package logos are used for identification and remain the trademarks of their respective owners. The SVG Logos collection by Gil Barbara is distributed under [CC0-1.0](https://github.com/gilbarbara/logos/blob/master/LICENSE.txt).
 
-[Scoop](https://github.com/ScoopInstaller/Scoop) and [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) run externally. [Argus](https://github.com/Ray-lea/Argus) inspired the visual design.
+[Scoop](https://github.com/ScoopInstaller/Scoop), [Windows Package Manager](https://github.com/microsoft/winget-cli), [curl](https://curl.se/) and [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) run externally. The optional [GH-Proxy](https://gh-proxy.com/docs/quick-start) prefix points to a third-party service and can be replaced with a self-hosted endpoint. [Argus](https://github.com/Ray-lea/Argus) inspired the visual design.
 
 ## React and React DOM
 
@@ -99,3 +99,33 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## unicode-width
+
+MIT License
+
+Copyright (c) 2015 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

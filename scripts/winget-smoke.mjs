@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,7 +14,17 @@ const exact = ['--id', id, '--exact', '--source', 'winget', '--disable-interacti
 // installer hash must match both before staging and in the official CLI.
 async function mirror(rejectSecond) {
   const hits = []
+  const sums = (
+    await readFile(new URL('../crates/scoop-engine/tests/data/sums-v0.1.0.txt', import.meta.url), 'utf8')
+  ).replaceAll('\r\n', '\n')
   const server = createServer(async (req, res) => {
+    if (
+      req.method === 'GET' &&
+      req.url === '/gh/https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt'
+    ) {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(sums)
+      return
+    }
     const url = req.url.slice('/gh/'.length)
     if (
       req.method !== 'GET' ||
@@ -93,7 +104,13 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     })
   try {
     const field = page.locator('#proxy-url')
+    const before = await invoke('settings')
     await field.fill(proxy.base)
+    await button('测试连接').click()
+    await page.locator('.proxy-check').waitFor({ timeout: 22000 })
+    assert.ok((await page.locator('.proxy-check').textContent()).includes('SHA-256'))
+    assert.deepEqual(await invoke('settings'), before)
+    console.log('GHProxy address test verified the checksum without changing preferences')
     const toggle = page.getByRole('switch', { name: '启用 GHProxy' })
     if (await toggle.isChecked()) await button('保存地址').click()
     else await toggle.click()

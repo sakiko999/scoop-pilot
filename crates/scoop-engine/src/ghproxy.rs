@@ -108,14 +108,7 @@ fn curl() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Always download to a private file. The caller checks its digest before
-/// it can reach either package manager's installation flow.
-pub(crate) fn download(
-    url: &str,
-    file: &Path,
-    stop: &AtomicBool,
-    emit: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+fn request(url: &str, file: &Path) -> Result<Command, String> {
     let mut cmd = Command::new(curl()?);
     let protocols = if url.starts_with("http://") {
         "=http,https"
@@ -137,17 +130,66 @@ pub(crate) fn download(
         "=https",
         "--connect-timeout",
         "12",
+        "--output",
+    ])
+    .arg(file)
+    .arg("--url")
+    .arg(url);
+    Ok(cmd)
+}
+
+/// A user-initiated check of one fixed, public, 174-byte text file.
+/// Never executes the response, returns its contents or changes settings.
+pub fn test_ghproxy(prefix: &str) -> Result<u64, String> {
+    const FILE: &str =
+        "https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt";
+    const DIGEST: &str = "sha256:c6b5ed20387b8bcfe3ce59f9c817ef4fa6cf8429dc672a6813ee4ac220630b1b";
+    let url = format!("{}{FILE}", base(prefix)?);
+    let dir = tempfile::Builder::new()
+        .prefix("pilot-test-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let file = dir.path().join("sums.txt");
+    let mut cmd = request(&url, &file)?;
+    cmd.args(["--max-time", "15", "--max-filesize", "4096"]);
+    let stop = AtomicBool::new(false);
+    let mut message = None;
+    let started = Instant::now();
+    let status = process::monitor(
+        cmd,
+        &stop,
+        Some(Duration::from_secs(18)),
+        |s, err| {
+            if err {
+                message = Some(s.chars().take(256).collect::<String>())
+            }
+        },
+        || {},
+    )?;
+    if !status.success() {
+        return Err(message.unwrap_or_else(|| format!("curl: {status}")));
+    }
+    crate::mdm::verify(&file, DIGEST, &stop)?;
+    Ok(started.elapsed().as_millis() as u64)
+}
+
+/// Always download to a private file. The caller checks its digest before
+/// it can reach either package manager's installation flow.
+pub(crate) fn download(
+    url: &str,
+    file: &Path,
+    stop: &AtomicBool,
+    emit: &mut dyn FnMut(Event),
+) -> Result<(), String> {
+    let mut cmd = request(url, file)?;
+    cmd.args([
         "--speed-limit",
         "512",
         "--speed-time",
         "40",
         "--max-time",
         "21600",
-        "--output",
-    ])
-    .arg(file)
-    .arg("--url")
-    .arg(url);
+    ]);
     let mut last = Instant::now();
     let mut count = 0;
     let mut message = None;
@@ -265,6 +307,50 @@ mod tests {
         }
     }
 
+    fn mirror_server(asset: &'static str, expected: String) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let prefix = format!("http://{}/gh", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            for body in ["rejected", &expected] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                assert_eq!(
+                    lines.next().unwrap().unwrap(),
+                    format!("GET /gh/{asset} HTTP/1.1")
+                );
+                for h in lines {
+                    if h.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        (prefix, handle)
+    }
+
+    #[test]
+    fn mirror_test_rejects_a_success_page_with_the_wrong_digest() {
+        let expected = include_str!("../tests/data/sums-v0.1.0.txt").replace("\r\n", "\n");
+        let (prefix, handle) = mirror_server(
+            "https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt",
+            expected,
+        );
+        assert!(test_ghproxy("http://not-local.example.org").is_err());
+        assert!(
+            test_ghproxy(&prefix)
+                .unwrap_err()
+                .contains("Checksum mismatch")
+        );
+        test_ghproxy(&prefix).unwrap();
+        handle.join().unwrap();
+    }
+
     #[test]
     fn native_mirror_preserves_original_cache_key_and_rejects_wrong_bytes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -282,29 +368,10 @@ mod tests {
         let catalog = Scanner::default().scan(env.clone());
         let pkg = catalog.package("main/fixture").unwrap();
         let target = cache::destination(&env.cache, "fixture", "1", raw).unwrap();
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let prefix = format!("http://{}/gh", listener.local_addr().unwrap());
-        let handle = thread::spawn(move || {
-            for body in ["rejected", "expected"] {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-                assert_eq!(
-                    lines.next().unwrap().unwrap(),
-                    "GET /gh/https://github.com/Test/Fixture/releases/download/v1/tool.zip HTTP/1.1"
-                );
-                for h in lines {
-                    if h.unwrap().is_empty() {
-                        break;
-                    }
-                }
-                write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-        });
+        let (prefix, handle) = mirror_server(
+            "https://github.com/Test/Fixture/releases/download/v1/tool.zip",
+            "expected".into(),
+        );
         let settings = Settings {
             backend: Backend::Scoop,
             ghproxy_url: Some(prefix),

@@ -27,7 +27,7 @@ import { Cache } from './pages/Cache.tsx'
 import { Packages } from './pages/Packages.tsx'
 import { About, Preferences } from './pages/Preferences.tsx'
 import { Tasks } from './pages/Tasks.tsx'
-import { WinGet } from './pages/WinGet.tsx'
+import { WinGet, type WinGetSnapshot } from './pages/WinGet.tsx'
 
 type Route = {
   page: Page
@@ -129,6 +129,7 @@ export function App({ initial }: { initial: Initial }) {
   const [dialog, show] = useState<Dialog | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [wingetRefresh, refreshWinGet] = useState(0)
+  const [wingetCache, cacheWinGet] = useState<WinGetSnapshot>()
   const [submitting, setSubmitting] = useState(false)
   const [darkSystem, system] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && darkSystem)
@@ -433,7 +434,13 @@ export function App({ initial }: { initial: Initial }) {
         {isPackages(page) ? (
           <Packages key={route.serial} initialBucket={route.bucket} initialItem={route.packageId} />
         ) : page === 'winget' ? (
-          <WinGet key={route.serial} search={route.search} refreshId={wingetRefresh} />
+          <WinGet
+            key={route.serial}
+            search={route.search}
+            refreshId={wingetRefresh}
+            cached={wingetCache}
+            remember={cacheWinGet}
+          />
         ) : page === 'tasks' ? (
           <Tasks key={route.serial} initialTask={route.taskId} />
         ) : page === 'buckets' ? (

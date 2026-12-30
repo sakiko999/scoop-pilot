@@ -83,6 +83,15 @@ pub async fn catalog(session: State<'_, Session>) -> Result<Arc<Catalog>, String
 }
 
 #[tauri::command]
+pub async fn test_ghproxy(session: State<'_, Session>, prefix: String) -> Result<u64, String> {
+    // No network access in demo mode, even if an IPC call is made directly.
+    session.engine()?;
+    tauri::async_runtime::spawn_blocking(move || scoop_engine::test_ghproxy(&prefix))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn winget_list(session: State<'_, Session>) -> Result<WinGetCatalog, String> {
     let engine = session.engine()?.clone();
     tauri::async_runtime::spawn_blocking(move || engine.winget_list())

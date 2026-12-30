@@ -180,6 +180,7 @@ export function previewClient(mode: Mode): Client {
   return {
     mode,
     ...winget.api,
+    testGhproxy: async () => null,
     settings: async () => ({ ...settings }),
     configure: async (value: Settings) => {
       settings = { ...value }

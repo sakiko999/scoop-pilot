@@ -177,6 +177,7 @@ export interface Client {
   settings: () => Promise<Settings>
   configure: (settings: Settings) => Promise<boolean>
   catalog: () => Promise<Catalog>
+  testGhproxy: (prefix: string) => Promise<number | null>
   wingetList: () => Promise<WinGetCatalog>
   wingetSearch: (query: string) => Promise<WinGetSearch>
   wingetShow: (id: string) => Promise<string>

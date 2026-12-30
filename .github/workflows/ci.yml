@@ -3,10 +3,10 @@ name: CI
 on:
   push:
     branches: [main, "rewrite/**"]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -132,3 +132,13 @@ jobs:
           name: scoop-pilot-${{ matrix.arch }}
           path: artifacts/scoop-pilot-${{ matrix.arch }}.zip
           if-no-files-found: error
+
+  release:
+    needs: [core, windows]
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       startsWith(github.event.head_commit.message, 'release: v'))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml

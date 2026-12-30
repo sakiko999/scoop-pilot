@@ -11,7 +11,18 @@
 
 ## 开始使用
 
-这是 0.2 重写分支。可从这个分支成功的 [CI 构建](https://github.com/sakiko999/scoop-pilot/actions/workflows/ci.yml?query=branch%3Arewrite%2Fscoop-pilot-0.2) 下载 `scoop-pilot-x64` 或 `scoop-pilot-arm64` 构件，解压到普通用户可写的目录，启动 `scoop-pilot.exe`。GitHub 下载的构件可能还有一层 ZIP。构建产物未做代码签名。
+从[最新正式版](https://github.com/sakiko999/scoop-pilot/releases/latest)下载适合设备的便携包，解压到普通用户可写的目录，运行 `scoop-pilot.exe`。程序未做代码签名，可用 [SHA256SUMS.txt](https://github.com/sakiko999/scoop-pilot/releases/latest/download/SHA256SUMS.txt) 核对下载文件。
+
+| Windows 设备 | 下载 |
+| --- | --- |
+| Intel 或 AMD 的 64 位电脑 | [scoop-pilot-x64.zip](https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot-x64.zip) |
+| 搭载 ARM64 处理器的电脑 | [scoop-pilot-arm64.zip](https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot-arm64.zip) |
+
+已安装 Scoop 的用户也可以在 PowerShell 中直接安装，Scoop 会根据系统架构选择便携包并校验哈希。
+
+```powershell
+scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot.json
+```
 
 - Windows 10/11 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。两个软件包管理器可单独使用，也可以同时使用。Scoop 功能需要 [Scoop](https://github.com/ScoopInstaller/Install) 和 PowerShell，优先使用 `pwsh.exe`，也支持 Windows PowerShell 5.1。WinGet 功能需要 [应用安装程序](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/#install-winget)。
 - 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。重写版兼容旧版的语言、主题、下载参数和窗口尺寸。
@@ -93,7 +104,7 @@ npm run test:ui
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
 - Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
 - WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 和 ARM64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
-- `scoop/scoop-pilot.template.json` 是构建模板。版本标签工作流对验证后的两个 ZIP 计算 SHA-256，运行 `node scripts/manifest.mjs` 生成随版本发布的 `scoop-pilot.json`。
+- 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流对同一轮测试产出的两个 ZIP 计算 SHA-256，运行 `node scripts/manifest.mjs` 从模板生成 `scoop-pilot.json`，随版本一起发布。
 
 ## 许可
 

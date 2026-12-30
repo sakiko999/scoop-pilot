@@ -59,7 +59,7 @@ impl Request {
                 if env.windows
                     && env.scoop.is_some()
                     && !files.is_empty()
-                    && files.iter().all(|f| catalog.cache.contains(f)) =>
+                    && cache::matches(&catalog.cache, files) =>
             {
                 Ok(())
             }
@@ -185,7 +185,6 @@ impl Request {
         emit: &mut dyn FnMut(Event),
     ) -> Result<(), String> {
         self.validate(catalog)?;
-        settings.validate()?;
         process::checked(cancel)?;
         let env = &catalog.environment;
         let cmd = match self {

@@ -124,16 +124,17 @@ impl Settings {
         Ok(settings)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
-        if !(1..=128).contains(&self.connections) {
-            return Err("MDM connections must be between 1 and 128".into());
-        }
+    fn validate_changes(&self, previous: Option<&Self>) -> Result<(), String> {
+        // A disconnected drive or removed downloader should not prevent
+        // changing the language or switching back to Scoop.
         if let Some(root) = &self.root
-            && (!root.is_absolute() || !root.join("apps").is_dir())
+            && previous.is_none_or(|s| s.root != self.root)
+            && (!root.is_absolute() || !root.join("apps/scoop/current/bin/scoop.ps1").is_file())
         {
-            return Err("Choose an absolute Scoop root containing an apps directory".into());
+            return Err("Choose a Scoop root containing apps/scoop/current/bin/scoop.ps1".into());
         }
         if let Some(cli) = &self.cli
+            && previous.is_none_or(|s| s.cli != self.cli)
             && (!cli.is_absolute()
                 || !cli.is_file()
                 || !cli
@@ -141,6 +142,13 @@ impl Settings {
                     .is_some_and(|v| v.eq_ignore_ascii_case("misterdownloadmanager-cli.exe")))
         {
             return Err("Choose the full path to misterdownloadmanager-cli.exe".into());
+        }
+        self.validate_network()
+    }
+
+    pub(crate) fn validate_network(&self) -> Result<(), String> {
+        if !(1..=128).contains(&self.connections) {
+            return Err("MDM connections must be between 1 and 128".into());
         }
         if let Some(proxy) = &self.proxy
             && !matches!(proxy.as_str(), "system" | "none")
@@ -166,7 +174,11 @@ impl Settings {
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        self.validate()?;
+        self.save_change(dir, None)
+    }
+
+    pub(crate) fn save_change(&self, dir: &Path, previous: Option<&Self>) -> Result<(), String> {
+        self.validate_changes(previous)?;
         write_json(&dir.join("preferences.json"), self).map_err(|err| err.to_string())
     }
 }
@@ -182,4 +194,31 @@ pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> 
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_cli_can_be_replaced_without_blocking_unrelated_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Settings {
+            cli: Some(dir.path().join("missing/misterdownloadmanager-cli.exe")),
+            ..Settings::default()
+        };
+        assert!(old.save(dir.path()).is_err());
+        let changed = Settings {
+            backend: Backend::Scoop,
+            theme: Theme::Dark,
+            ..old.clone()
+        };
+        changed.save_change(dir.path(), Some(&old)).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), changed);
+        let new = Settings {
+            root: Some(dir.path().join("other")),
+            ..changed.clone()
+        };
+        assert!(new.save_change(dir.path(), Some(&changed)).is_err());
+        assert_eq!(Settings::load(dir.path()).unwrap(), changed);
+    }
 }

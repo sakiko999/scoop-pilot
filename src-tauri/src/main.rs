@@ -18,14 +18,27 @@ impl Session {
     }
 }
 
+fn startup(message: &str) {
+    if std::env::args_os().any(|arg| arg == "--diagnostics") {
+        eprintln!("[Scoop Pilot] {message}");
+    }
+}
+
 fn main() {
+    startup("Starting desktop");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             window::show(app)
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .on_page_load(|_, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                startup("WebView content loaded");
+            }
+        })
         .setup(|app| {
+            startup("Window initialized");
             let demo = !cfg!(windows) || std::env::args().any(|arg| arg == "--demo");
             let opaque = std::env::args().any(|arg| arg == "--opaque-window");
             let app_handle = app.handle().clone();
@@ -38,6 +51,7 @@ fn main() {
                     let _ = app_handle.emit("pilot:changed", notice);
                 })?)
             };
+            startup("Catalog initialized");
             let settings = engine.as_ref().map(Engine::settings).unwrap_or_default();
             let view = app
                 .get_webview_window("main")
@@ -50,6 +64,7 @@ fn main() {
             });
             window::tray(app, settings.language)?;
             view.show()?;
+            startup("Window shown");
             Ok(())
         })
         .on_window_event(window::event)

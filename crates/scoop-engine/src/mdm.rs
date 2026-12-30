@@ -157,6 +157,7 @@ impl Transfer<'_> {
         settings: &Settings,
         emit: &mut dyn FnMut(Event),
     ) -> Result<(), String> {
+        settings.validate_network()?;
         let mut cmd = Command::new(cli);
         cmd.args(["--json", "get", self.url, "-o"])
             .arg(self.file)
@@ -357,6 +358,80 @@ mod tests {
         verify(&path, &normalized, &stop).unwrap();
         fs::write(&path, b"partial").unwrap();
         assert!(verify(&path, &normalized, &stop).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_download_uses_selected_arch_and_promotes_only_verified_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Scoop 试用");
+        let bucket = root.join("buckets/main/bucket");
+        fs::create_dir_all(&bucket).unwrap();
+        let cli = root.join("misterdownloadmanager-cli.exe");
+        fs::write(
+            &cli,
+            r#"#!/bin/sh
+set -eu
+test "$1" = "--json"
+test "$2" = "get"
+test "$3" = "https://example.org/arm"
+test "$4" = "-o"
+test "$6" = "-c"
+test "$7" = "11"
+test "$8" = "--checksum"
+test "$9" = "sha256:$(cat "$0.sha256")"
+printf '%s\n' '{"event":"progress","size":4,"downloaded":2,"speed":64,"connections":2}'
+printf '%s' "test" > "$5"
+printf '%s\n' '{"event":"done","size":4}'
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let url = "https://example.org/arm#/tool.zip";
+        let expected = format!("{:x}", Sha256::digest(b"test"));
+        let wrong = format!("{:x}", Sha256::digest(b"unexpected"));
+        let mut env = Environment::at(&root);
+        env.arch = "arm64".into();
+        env.mdm = Some(cli.clone());
+        let settings = Settings {
+            connections: 11,
+            ..Settings::default()
+        };
+        let stop = AtomicBool::new(false);
+        let target = cache::destination(&env.cache, "tool", "1", url).unwrap();
+        for hash in [&wrong, &expected] {
+            fs::write(cli.with_extension("exe.sha256"), hash).unwrap();
+            let data = json!({"version":"1","architecture":{
+                "arm64":{"url":url, "hash":hash},
+                "64bit":{"url":"https://example.org/win64", "hash":expected}
+            }});
+            fs::write(bucket.join("tool.json"), data.to_string()).unwrap();
+            let catalog = crate::Scanner::default().scan(env.clone());
+            let pkg = catalog.package("main/tool").unwrap();
+            let mut speeds = vec![];
+            let result = prefetch(&env, &settings, pkg, &stop, &mut |event| {
+                if let Event::Transfer(p) = event {
+                    speeds.push(p.speed);
+                }
+            });
+            assert_eq!(speeds, [0, 64, 0]);
+            if hash == &wrong {
+                assert!(result.unwrap_err().contains("Checksum mismatch"));
+                assert_eq!(fs::read_dir(&env.cache).unwrap().count(), 0);
+            } else {
+                result.unwrap();
+                assert_eq!(fs::read(&target).unwrap(), b"test");
+                fs::remove_file(&cli).unwrap();
+                prefetch(&env, &settings, pkg, &stop, &mut |_| {}).unwrap();
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                assert_eq!(
+                    prefetch(&env, &settings, pkg, &stop, &mut |_| {}).unwrap_err(),
+                    "Cancelled"
+                );
+                assert_eq!(fs::read(&target).unwrap(), b"test");
+            }
+        }
     }
 
     #[test]

@@ -278,7 +278,7 @@ impl Engine {
         if rescan && (!state.stops.is_empty() || state.refreshing) {
             return Err("Wait for the current operation before changing directories".into());
         }
-        settings.save(&self.dir)?;
+        settings.save_change(&self.dir, Some(&state.settings))?;
         state.settings = settings;
         if rescan {
             self.tx.send(Work::Refresh).map_err(|e| e.to_string())?;

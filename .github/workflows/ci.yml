@@ -86,6 +86,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test -p scoop-engine --locked --target ${{ matrix.target }}
+      - name: Verify real Scoop with the Rust queue
+        id: engine
+        continue-on-error: true
+        run: node scripts/windows-smoke.mjs --engine ${{ matrix.target }}
       - run: cargo build -p scoop-desktop --release --locked --target ${{ matrix.target }}
       - name: Check WebView2 runtime
         shell: pwsh
@@ -101,13 +105,17 @@ jobs:
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
       - name: Exercise the packaged window against a disposable Scoop installation
-        run: node scripts/windows-smoke.mjs target/${{ matrix.target }}/release/scoop-pilot.exe
+        shell: pwsh
+        run: ./scripts/webview-test.ps1 target/${{ matrix.target }}/release/scoop-pilot.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-ui-${{ matrix.arch }}
           path: artifacts/windows/*.png
           if-no-files-found: ignore
+      - name: Check independent engine test
+        if: steps.engine.outcome != 'success'
+        run: throw 'The Rust queue integration failed'
       - name: Package verified executable
         shell: pwsh
         run: |

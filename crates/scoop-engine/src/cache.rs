@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheFile {
     pub file: String,
@@ -56,21 +56,26 @@ pub(crate) fn scan(path: &Path) -> Vec<CacheFile> {
     files
 }
 
+pub(crate) fn matches(actual: &[CacheFile], selected: &[CacheFile]) -> bool {
+    let mut records: HashSet<_> = actual.iter().collect();
+    selected.iter().all(|item| records.remove(item))
+}
+
 /// Match names to a fresh enumeration. Never append a caller-provided path
 /// or turn a single-file request into a wildcard or an app-wide deletion.
 pub(crate) fn remove(path: &Path, selected: &[CacheFile]) -> Result<(), String> {
     if selected.is_empty() {
         return Err("No cache files selected".into());
     }
-    let names: HashSet<_> = selected.iter().map(|f| f.file.as_str()).collect();
-    let actual = scan(path)
-        .into_iter()
-        .filter(|entry| names.contains(entry.file.as_str()))
-        .collect::<Vec<_>>();
-    if actual.len() != selected.len() || actual.iter().any(|item| !selected.contains(item)) {
+    let actual = scan(path);
+    if !matches(&actual, selected) {
         return Err("Cache changed. Refresh before removing files".into());
     }
-    for item in actual {
+    let names: HashSet<_> = selected.iter().map(|item| item.file.as_str()).collect();
+    for item in actual
+        .into_iter()
+        .filter(|item| names.contains(item.file.as_str()))
+    {
         fs::remove_file(path.join(&item.file)).map_err(|err| format!("{}: {err}", item.file))?;
     }
     Ok(())
@@ -158,6 +163,8 @@ mod tests {
         }
         let files = scan(dir);
         assert_eq!(files.len(), 2);
+        assert!(remove(dir, &[files[0].clone(), files[0].clone()]).is_err());
+        assert!(dir.join("a#1#file.zip").exists());
         remove(dir, &files[..1]).unwrap();
         assert!(dir.join("a#2#file.zip").exists());
         assert!(dir.join("other.txt").exists());

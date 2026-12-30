@@ -105,6 +105,7 @@ impl Environment {
         let root = settings
             .root
             .clone()
+            .filter(|p| p.is_absolute())
             .or_else(|| env_path("SCOOP"))
             .or_else(|| config_path(&values, "root_path"))
             .or_else(|| {

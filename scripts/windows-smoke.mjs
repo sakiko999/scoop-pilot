@@ -12,7 +12,7 @@ import { chromium } from 'playwright'
 
 if (process.platform !== 'win32' || !process.env.RUNNER_TEMP || !process.env.GITHUB_ACTIONS)
   throw Error('Run in an isolated Windows CI job')
-const exe = resolve(process.argv[2])
+const engineOnly = process.argv[2] === '--engine'
 const temp = await mkdtemp(join(process.env.RUNNER_TEMP, 'pilot 试用-'))
 const root = join(temp, 'Scoop')
 const current = join(root, 'apps', 'scoop', 'current')
@@ -53,26 +53,73 @@ const fixture = async (version) => {
   await writeFile(join(manifests, `${app}.json`), JSON.stringify(manifest))
 }
 await fixture('1.0.0')
-const portPicker = createServer()
-portPicker.listen(0, '127.0.0.1')
-await once(portPicker, 'listening')
-const port = portPicker.address().port
-portPicker.close()
-await once(portPicker, 'close')
-const child = spawn(exe, [], {
+const environment = {
+  ...process.env,
+  SCOOP: root,
+  SCOOP_GLOBAL: join(temp, 'global'),
+  SCOOP_CACHE: join(root, 'cache'),
+  XDG_CONFIG_HOME: join(temp, 'config'),
+}
+if (engineOnly) {
+  const test = spawn(
+    'cargo',
+    [
+      'test',
+      '-p',
+      'scoop-engine',
+      '--locked',
+      '--target',
+      process.argv[3],
+      '--test',
+      'windows',
+      '--',
+      '--ignored',
+      '--nocapture',
+    ],
+    { env: environment, stdio: 'inherit' },
+  )
+  const [code] = await once(test, 'exit')
+  server.close()
+  process.exit(code ?? 1)
+}
+const exe = resolve(process.argv[2])
+const port = Number(process.env.PILOT_TEST_PORT)
+assert.ok(Number.isInteger(port) && port > 1024 && port <= 65535, 'Run with scripts/webview-test.ps1')
+const child = spawn(exe, ['--diagnostics'], {
   env: {
-    ...process.env,
-    SCOOP: root,
-    SCOOP_GLOBAL: join(temp, 'global'),
-    SCOOP_CACHE: join(root, 'cache'),
-    XDG_CONFIG_HOME: join(temp, 'config'),
-    WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview'),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
+    ...environment,
+    WEBVIEW2_USER_DATA_FOLDER: await mkdtemp(join(process.env.RUNNER_TEMP, 'pilot-webview-')),
   },
   stdio: 'inherit',
 })
+console.log('Started Scoop Pilot', child.pid, 'on', process.arch, 'for local CDP on', port)
 let browser
 let page
+let endpointError
+async function diagnostics() {
+  const probe = spawn(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+   Get-Process -Id ${child.pid} -ErrorAction SilentlyContinue | Select-Object ProcessName, Responding, MainWindowTitle, CPU | Format-List
+   Add-Type -AssemblyName UIAutomationClient
+   $handle=(Get-Process -Id ${child.pid}).MainWindowHandle
+   if ($handle -ne [IntPtr]::Zero) {
+     $win=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+     $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 30 | ForEach-Object { $_.Current.Name }
+   }
+   Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=${child.pid}" | ForEach-Object {
+     [pscustomobject]@{ PID=$_.ProcessId; Runtime=$_.ExecutablePath; Debugger=($_.CommandLine -match 'remote-debugging-port=${port}') }
+   } | Format-List
+ `,
+    ],
+    { stdio: 'inherit' },
+  )
+  await once(probe, 'exit')
+}
 async function waitFor(fn, label, timeout = 45000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
@@ -87,8 +134,11 @@ try {
   const endpoint = `http://127.0.0.1:${port}`
   await waitFor(async () => {
     try {
-      return (await fetch(`${endpoint}/json/version`)).ok
-    } catch {
+      const response = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1500) })
+      if (!response.ok) endpointError = `HTTP ${response.status}`
+      return response.ok
+    } catch (error) {
+      endpointError = error.cause?.code ?? error.message
       return false
     }
   }, 'WebView2')
@@ -161,6 +211,10 @@ try {
   await page.screenshot({ path: join(screenshots, 'tasks.png') })
   console.log('Windows UI → Rust queue → PowerShell → Scoop verified.')
 } catch (error) {
+  if (!page) {
+    console.error('WebView2 connection', endpointError)
+    await diagnostics().catch(() => {})
+  }
   if (page) {
     console.error(
       (

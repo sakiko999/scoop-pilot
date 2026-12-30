@@ -24,20 +24,19 @@ pub fn apply(window: &WebviewWindow, settings: &Settings, force_opaque: bool) ->
     let _ = window.set_always_on_top(settings.pinned);
     if force_opaque || settings.opaque {
         #[cfg(windows)]
-        let _ = window.set_effects(None);
+        let _ = window_vibrancy::clear_mica(window);
         return false;
     }
     #[cfg(windows)]
     {
-        use tauri::window::{Effect, EffectsBuilder};
-        let effect = match settings.theme {
-            Theme::Light => Effect::MicaLight,
-            Theme::Dark => Effect::MicaDark,
-            Theme::System => Effect::Mica,
+        // Tauri's set_effects result only signals whether the call was
+        // scheduled. Use the DWM result before making the WebView translucent.
+        let dark = match settings.theme {
+            Theme::Light => Some(false),
+            Theme::Dark => Some(true),
+            Theme::System => None,
         };
-        window
-            .set_effects(EffectsBuilder::new().effect(effect).build())
-            .is_ok()
+        window_vibrancy::apply_mica(window, dark).is_ok()
     }
     #[cfg(not(windows))]
     false

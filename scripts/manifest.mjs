@@ -11,20 +11,14 @@ assert.match(version, /^\d+\.\d+\.\d+$/)
 assert.equal((await json('src-tauri/tauri.conf.json')).version, version)
 assert.equal((await readFile('Cargo.toml', 'utf8')).match(/^version = "([^"]+)"/m)?.[1], version)
 manifest.version = version
-for (const [arch, target] of [
-  ['64bit', 'x64'],
-  ['arm64', 'arm64'],
-]) {
-  const file = `scoop-pilot-${target}.zip`
-  const content = await readFile(join(dir, file))
-  assert.equal(
-    content.subarray(0, 4).toString('hex'),
-    '504b0304',
-    `Expected a ZIP archive for ${target}`,
-  )
-  const entry = manifest.architecture[arch]
-  entry.url = entry.url.replace('$version', version)
-  assert.equal(entry.url, `${manifest.homepage}/releases/download/v${version}/${file}`)
-  entry.hash = createHash('sha256').update(content).digest('hex')
-}
+const file = 'scoop-pilot-x64.zip'
+const content = await readFile(join(dir, file))
+assert.equal(content.subarray(0, 4).toString('hex'), '504b0304', 'Expected an x64 ZIP archive')
+assert.deepEqual(Object.keys(manifest.architecture), ['64bit'])
+assert.deepEqual(Object.keys(manifest.autoupdate.architecture), ['64bit'])
+const entry = manifest.architecture['64bit']
+assert.equal(entry.url, manifest.autoupdate.architecture['64bit'].url)
+entry.url = entry.url.replace('$version', version)
+assert.equal(entry.url, `${manifest.homepage}/releases/download/v${version}/${file}`)
+entry.hash = createHash('sha256').update(content).digest('hex')
 await writeFile(join(dir, 'scoop-pilot.json'), `${JSON.stringify(manifest, null, 4)}\n`)

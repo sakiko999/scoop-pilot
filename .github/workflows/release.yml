@@ -27,17 +27,16 @@ jobs:
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: scoop-pilot-*
+          name: scoop-pilot-x64
           path: artifacts
-          merge-multiple: true
-      - name: Compute checksums
+      - name: Compute the x64 checksum
         run: |
           cd artifacts
-          sha256sum scoop-pilot-x64.zip scoop-pilot-arm64.zip > SHA256SUMS.txt
+          sha256sum scoop-pilot-x64.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
       - name: Generate versioned Scoop manifest
         run: node scripts/manifest.mjs
-      - name: Publish the verified portable archives
+      - name: Publish the verified x64 archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -55,5 +54,5 @@ jobs:
             notes=(--notes-file "docs/releases/$TAG.md")
           fi
           gh release create "$TAG" --verify-tag --title "Scoop Pilot $TAG" "${notes[@]}" \
-            artifacts/scoop-pilot-x64.zip artifacts/scoop-pilot-arm64.zip \
+            artifacts/scoop-pilot-x64.zip \
             artifacts/SHA256SUMS.txt artifacts/scoop-pilot.json

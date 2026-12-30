@@ -12,7 +12,7 @@ const exact = ['--id', id, '--exact', '--source', 'winget', '--disable-interacti
 
 // The fixture only allows the portable hexyl archive. WinGet's selected
 // installer hash must match both before staging and in the official CLI.
-async function mirror(rejectSecond) {
+async function mirror() {
   const hits = []
   let probes = 0
   const sums = (
@@ -41,7 +41,7 @@ async function mirror(rejectSecond) {
       return
     }
     try {
-      if (rejectSecond && hits.length === 1) {
+      if (hits.length === 1) {
         // A 200 response is not proof of integrity. This must not reach the installer.
         hits.push(url)
         res.writeHead(200, { 'content-type': 'application/zip' }).end('fixture: incorrect checksum')
@@ -87,8 +87,7 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   const detail = await invoke('winget_show', { id })
   assert.ok(detail.includes('https://github.com/sharkdp/hexyl/releases/download/'))
   console.log('Verified WinGet search and exact show', id, pkg(result).version)
-  const rejectSecond = process.env.RUNNER_ARCH === 'X64'
-  const proxy = await mirror(rejectSecond)
+  const proxy = await mirror()
   const verified = (task) => {
     assert.ok(task.logs.some((line) => line.includes('SHA-256 verified')))
     assert.ok(!task.logs.some((line) => /Downloading https:\/\/github\.com\//i.test(line)))
@@ -182,11 +181,9 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     await search.press('Enter')
     await button(id).click({ timeout: 80000 })
     const installed = await action('wingetInstall', '安装')
-    if (rejectSecond) {
-      assert.ok(installed.logs.some((line) => line.includes('GHProxy → WinGet · Checksum mismatch')))
-      assert.ok(!installed.logs.some((line) => line.includes('SHA-256 verified')))
-      console.log('Rejected bad GHProxy bytes and recovered through WinGet')
-    } else verified(installed)
+    assert.ok(installed.logs.some((line) => line.includes('GHProxy → WinGet · Checksum mismatch')))
+    assert.ok(!installed.logs.some((line) => line.includes('SHA-256 verified')))
+    console.log('Rejected bad GHProxy bytes and recovered through WinGet')
     assert.equal(pkg(await query())?.version, pkg(result).version)
     await button('卸载').waitFor({ timeout: 100000 })
     // Exercise one mixed, atomic confirmation and both native handlers.

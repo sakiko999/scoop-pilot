@@ -7,10 +7,6 @@
         "64bit": {
             "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-x64.zip",
             "hash": "$sha256"
-        },
-        "arm64": {
-            "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-arm64.zip",
-            "hash": "$sha256"
         }
     },
     "bin": "scoop-pilot.exe",
@@ -25,9 +21,6 @@
         "architecture": {
             "64bit": {
                 "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-x64.zip"
-            },
-            "arm64": {
-                "url": "https://github.com/sakiko999/scoop-pilot/releases/download/v$version/scoop-pilot-arm64.zip"
             }
         },
         "hash": {

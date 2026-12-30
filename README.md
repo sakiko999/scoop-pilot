@@ -1,6 +1,6 @@
 # Scoop Pilot
 
-一个 Windows 软件包管理界面。已安装的软件、搜索结果和可用更新都汇总在同一套列表中，支持同时管理 [Scoop](https://scoop.sh/) 与 [WinGet](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/)。可以跨管理器选择软件、核对命令、批量执行并跟踪进度。支持简体中文和英语、x64 和 ARM64，可选 GHProxy 加速 GitHub 下载。
+一个 Windows 软件包管理界面。已安装的软件、搜索结果和可用更新都汇总在同一套列表中，支持同时管理 [Scoop](https://scoop.sh/) 与 [WinGet](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/)。可以跨管理器选择软件、核对命令、批量执行并跟踪进度。适用于 Windows x64，支持简体中文和英语，可选 GHProxy 加速 GitHub 下载。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark.png">
@@ -11,20 +11,15 @@
 
 ## 开始使用
 
-从[最新正式版](https://github.com/sakiko999/scoop-pilot/releases/latest)下载适合设备的便携包，解压到普通用户可写的目录，运行 `scoop-pilot.exe`。程序未做代码签名，可用 [SHA256SUMS.txt](https://github.com/sakiko999/scoop-pilot/releases/latest/download/SHA256SUMS.txt) 核对下载文件。
+下载 [Windows x64 便携版](https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot-x64.zip)，解压到普通用户可写的目录，运行 `scoop-pilot.exe`。程序未做代码签名，可用 [SHA256SUMS.txt](https://github.com/sakiko999/scoop-pilot/releases/latest/download/SHA256SUMS.txt) 核对下载文件。[查看更新说明](https://github.com/sakiko999/scoop-pilot/releases/latest)
 
-| Windows 设备 | 下载 |
-| --- | --- |
-| Intel 或 AMD 的 64 位电脑 | [scoop-pilot-x64.zip](https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot-x64.zip) |
-| 搭载 ARM64 处理器的电脑 | [scoop-pilot-arm64.zip](https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot-arm64.zip) |
-
-已安装 Scoop 的用户也可以在 PowerShell 中直接安装，Scoop 会根据系统架构选择便携包并校验哈希。
+已安装 Scoop 的用户也可以在 PowerShell 中直接安装，Scoop 会自动校验下载包。
 
 ```powershell
 scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot.json
 ```
 
-- Windows 10/11 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。两个软件包管理器可单独使用，也可以同时使用。Scoop 功能需要 [Scoop](https://github.com/ScoopInstaller/Install) 和 PowerShell，优先使用 `pwsh.exe`，也支持 Windows PowerShell 5.1。WinGet 功能需要 [应用安装程序](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/#install-winget)。
+- Windows 10/11 x64 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。两个软件包管理器可单独使用，也可以同时使用。Scoop 功能需要 [Scoop](https://github.com/ScoopInstaller/Install) 和 PowerShell，优先使用 `pwsh.exe`，也支持 Windows PowerShell 5.1。WinGet 功能需要 [应用安装程序](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/#install-winget)。
 - 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。重写版兼容旧版的语言、主题、下载参数和窗口尺寸。
 - 按 `Ctrl+F` 搜索，`Ctrl+1` 至 `Ctrl+8` 切换页面，`F5` 刷新，`F1` 查看快捷键。使用 `--opaque-window` 禁用窗口材质，`--demo` 打开交互预览。通过 `--diagnostics` 启动时会向标准错误输出启动进度，适合排查窗口加载问题。
 
@@ -103,8 +98,8 @@ npm run test:ui
 - `src-tauri` 负责桌面窗口、托盘、系统对话框和限定用途的命令接口。
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
 - Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
-- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 和 ARM64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
-- 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流对同一轮测试产出的两个 ZIP 计算 SHA-256，运行 `node scripts/manifest.mjs` 从模板生成 `scoop-pilot.json`，随版本一起发布。
+- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
+- 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。
 
 ## 许可
 

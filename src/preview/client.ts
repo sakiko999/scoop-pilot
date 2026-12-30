@@ -26,7 +26,10 @@ export function previewClient(mode: Mode): Client {
   let jobs: Task[] = []
   let sequence = 0
   let running = false
-  let notify = (_notice: Notice) => {}
+  const subscribers = new Set<(notice: Notice) => void>()
+  const notify = (notice: Notice) => {
+    for (const listener of subscribers) listener(notice)
+  }
   const item = (id: string) => data.packages.find((p) => p.id === id)
   const changed = () => {
     data.scannedAt = Date.now()
@@ -278,9 +281,9 @@ export function previewClient(mode: Mode): Client {
     },
     choosePath: async () => null,
     subscribe: async (listener) => {
-      notify = listener
+      subscribers.add(listener)
       return () => {
-        notify = () => {}
+        subscribers.delete(listener)
       }
     },
   }

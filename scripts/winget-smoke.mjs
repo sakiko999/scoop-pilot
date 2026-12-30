@@ -14,6 +14,7 @@ const exact = ['--id', id, '--exact', '--source', 'winget', '--disable-interacti
 // installer hash must match both before staging and in the official CLI.
 async function mirror(rejectSecond) {
   const hits = []
+  let probes = 0
   const sums = (
     await readFile(new URL('../crates/scoop-engine/tests/data/sums-v0.1.0.txt', import.meta.url), 'utf8')
   ).replaceAll('\r\n', '\n')
@@ -22,7 +23,10 @@ async function mirror(rejectSecond) {
       req.method === 'GET' &&
       req.url === '/gh/https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt'
     ) {
-      res.writeHead(200, { 'content-type': 'text/plain' }).end(sums)
+      probes++
+      res
+        .writeHead(200, { 'content-type': 'text/plain' })
+        .end(probes === 1 ? 'unexpected landing page' : sums)
       return
     }
     const url = req.url.slice('/gh/'.length)
@@ -107,6 +111,10 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     const before = await invoke('settings')
     await field.fill(proxy.base)
     await button('测试连接').click()
+    await page.locator('.proxy-error').waitFor({ timeout: 22000 })
+    assert.match(await page.locator('.proxy-error').textContent(), /Checksum mismatch/)
+    assert.deepEqual(await invoke('settings'), before)
+    await button('测试连接').click()
     await page.locator('.proxy-check').waitFor({ timeout: 22000 })
     assert.ok((await page.locator('.proxy-check').textContent()).includes('SHA-256'))
     assert.deepEqual(await invoke('settings'), before)
@@ -118,7 +126,10 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
       const saved = await invoke('settings')
       return saved.ghproxyEnabled && saved.ghproxyUrl === proxy.base
     }, 'GHProxy preferences')
-    await page.screenshot({ path: join(screenshots, 'ghproxy.png') })
+    await page
+      .locator('.proxy-options')
+      .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.screenshot({ path: join(screenshots, 'ghproxy.png'), animations: 'disabled' })
     // Start with an older, non-executed portable so an upgrade is available.
     await exec(
       exe,
@@ -139,10 +150,12 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     assert.equal(pkg(older)?.version, '0.15.0')
     assert.ok(pkg(older).available)
     await page.locator('nav [data-page="winget"]').click()
+    await page.locator('button.wing-cols').first().waitFor({ timeout: 100000 })
+    await page.screenshot({ path: join(screenshots, 'winget-list.png'), animations: 'disabled' })
     const search = page.locator('#search')
     await search.fill(id)
     await button(id).click({ timeout: 100000 })
-    await page.screenshot({ path: join(screenshots, 'winget.png') })
+    await page.screenshot({ path: join(screenshots, 'winget.png'), animations: 'disabled' })
     await button('查看详情与许可').click()
     await page.locator('dialog .wing-info').waitFor({ timeout: 80000 })
     assert.ok((await page.locator('dialog .wing-info').textContent()).includes(id))

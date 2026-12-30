@@ -10,7 +10,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import logo from '../resources/pilot.svg'
 import { Button, Modal, Tool } from './components/Base.tsx'
 import { Footer, Titlebar } from './components/Chrome.tsx'
@@ -205,62 +205,66 @@ export function App({ initial }: { initial: Initial }) {
     html.dataset.motion = prefs.reduceMotion ? 'reduce' : 'auto'
     html.lang = prefs.language
   }, [dark, prefs, client])
+  // Keep one subscription for the lifetime of the client. Use the latest
+  // display language without interrupting progress events during a switch.
+  const onNotice = useEffectEvent(async (type: Notice, current: () => boolean) => {
+    if (type === 'busy') {
+      tell(
+        t(
+          '有任务正在执行。请等待完成或在任务页取消。',
+          'Tasks are running. Let them finish or cancel in Tasks.',
+        ),
+      )
+      return
+    }
+    const revision = ++updateRef.current[type]
+    if (type === 'catalog') {
+      const next = await client.catalog()
+      if (current() && revision === updateRef.current.catalog) {
+        setCatalog(next)
+        setRefreshing(false)
+      }
+    } else {
+      const next = await client.tasks()
+      if (!current() || revision !== updateRef.current.tasks) return
+      const complete = next.find(
+        (j) => !active(j) && jobsRef.current.some((old) => j.id === old.id && active(old)),
+      )
+      if (complete && (complete.phase === 'failed' || !next.some(active))) {
+        const failed = complete.phase === 'failed'
+        const result = failed
+          ? t('失败', 'failed')
+          : complete.phase === 'cancelled'
+            ? t('已取消', 'cancelled')
+            : t('已完成', 'completed')
+        setToast({
+          message:
+            targetName(complete.request, t) +
+            ' · ' +
+            requestName(complete.request.kind, t) +
+            ' ' +
+            result,
+          error: failed,
+          link: complete.id,
+        })
+      }
+      jobsRef.current = next
+      setJobs(next)
+    }
+  })
   useEffect(() => {
     let live = true
-    const receive = async (type: Notice) => {
-      if (type === 'busy') {
-        tell(
-          t(
-            '有任务正在执行。请等待完成或在任务页取消。',
-            'Tasks are running. Let them finish or cancel in Tasks.',
-          ),
-        )
-        return
-      }
-      const revision = ++updateRef.current[type]
-      if (type === 'catalog') {
-        const next = await client.catalog()
-        if (live && revision === updateRef.current.catalog) {
-          setCatalog(next)
-          setRefreshing(false)
-        }
-      } else {
-        const next = await client.tasks()
-        if (!live || revision !== updateRef.current.tasks) return
-        const complete = next.find(
-          (j) => !active(j) && jobsRef.current.some((old) => j.id === old.id && active(old)),
-        )
-        if (complete && (complete.phase === 'failed' || !next.some(active))) {
-          const failed = complete.phase === 'failed'
-          const result = failed
-            ? t('失败', 'failed')
-            : complete.phase === 'cancelled'
-              ? t('已取消', 'cancelled')
-              : t('已完成', 'completed')
-          setToast({
-            message:
-              targetName(complete.request, t) +
-              ' · ' +
-              requestName(complete.request.kind, t) +
-              ' ' +
-              result,
-            error: failed,
-            link: complete.id,
-          })
-        }
-        jobsRef.current = next
-        setJobs(next)
-      }
+    const current = () => live
+    const receive = (change: Notice) => {
+      if (live) void onNotice(change, current).catch(fail)
     }
-    const off = client.subscribe((change) => {
-      void receive(change).catch(fail)
-    })
+    const off = client.subscribe(receive)
     void off.then(() => receive('tasks')).catch(fail)
     return () => {
       live = false
       void off.then((fn) => fn()).catch(fail)
     }
-  }, [client, t, fail, tell])
+  }, [client, fail])
   useEffect(() => {
     if (!prefs.refreshMinutes) return
     const id = setInterval(() => {

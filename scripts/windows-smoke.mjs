@@ -363,6 +363,11 @@ try {
   })
   assert.equal(await installed(), null)
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
+  // Subsequent WinGet progress must still reach the window after changing
+  // languages, without requiring an application restart.
+  await page.getByRole('combobox', { name: '界面语言' }).selectOption('en-US')
+  await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh-CN')
+  await page.locator('html[lang="zh-CN"]').waitFor()
   await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots })
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   // The runner is disposable. Toggle the mirror back through the UI as well,

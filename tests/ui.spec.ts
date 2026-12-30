@@ -182,3 +182,40 @@ test('theme and language persist and small windows retain working controls', asy
   await page.keyboard.press('F1')
   await expect(page.locator('dialog')).toContainText('Keyboard shortcuts')
 })
+test('import previews version changes and installs only selected local IDs', async ({ page }) => {
+  await nav(page, '设置').click()
+  const input = page.locator('input[type=file]')
+  const choose = async (payload: string) => {
+    const picker = page.waitForEvent('filechooser')
+    await button(page, '导入 Scoopfile').click()
+    await (await picker).setFiles({
+      name: 'scoopfile.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(payload),
+    })
+  }
+  await choose('invalid')
+  await expect(page.getByRole('status')).toContainText('无法读取 Scoopfile')
+  await choose(
+    JSON.stringify({
+      apps: [
+        { Name: 'git', Source: 'main' },
+        { Name: 'bat', Version: '1.0', Source: 'main' },
+        { Name: 'blender', Source: 'extras' },
+        { Name: 'foo', Source: 'http://bad' },
+      ],
+    }),
+  )
+  await expect(page.locator('.import-summary')).toContainText('可安装 2 项 · 跳过 2 项')
+  await expect(page.locator('.import-entry').nth(1)).toContainText('1.0 →')
+  await page.getByRole('checkbox', { name: '选择 extras/blender' }).uncheck()
+  await button(page, '安装所选 (1)').click()
+  await nav(page, '任务').click()
+  await expect(page.locator('.task-tile')).toHaveCount(1)
+  await expect(page.locator('.task-tile')).toContainText('main/bat')
+  await expect(page.locator('.task-detail .phase')).toHaveText('已完成')
+  await expect(input).toHaveValue('')
+  await nav(page, '软件包').click()
+  await search(page).fill('bat')
+  await expect(button(page, 'main/bat')).toBeVisible()
+})

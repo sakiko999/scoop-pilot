@@ -25,6 +25,8 @@ pub struct Environment {
     #[serde(skip)]
     pub(crate) no_junction: bool,
     #[serde(skip)]
+    pub(crate) arm_fallback: &'static str,
+    #[serde(skip)]
     pub(crate) nightly: bool,
     #[serde(skip)]
     pub(crate) force: bool,
@@ -63,6 +65,9 @@ fn read_config(path: &Path) -> Value {
 }
 
 fn architecture() -> &'static str {
+    if env_path("ProgramFiles(Arm)").is_some() {
+        return "arm64";
+    }
     let native = env::var("PROCESSOR_ARCHITEW6432")
         .or_else(|_| env::var("PROCESSOR_ARCHITECTURE"))
         .unwrap_or_else(|_| env::consts::ARCH.into());
@@ -175,12 +180,24 @@ impl Environment {
                 .map(|path| path.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
                 .filter(|p| p.is_file())
         });
-        let arch = match values["default_architecture"].as_str() {
-            Some("64bit" | "x64" | "amd64") => "64bit",
-            Some("32bit" | "x86") => "32bit",
-            Some("arm64") => "arm64",
+        let configured = values["default_architecture"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let arch = match configured.as_str() {
+            "64bit" | "64" | "x64" | "amd64" | "x86_64" | "x86-64" => "64bit",
+            "32bit" | "32" | "x86" | "i386" | "386" | "i686" => "32bit",
+            "arm64" | "arm" | "aarch64" => "arm64",
             _ => architecture(),
         };
+        #[cfg(windows)]
+        let arm_fallback = if windows_version::OsVersion::current().build >= 22000 {
+            "64bit"
+        } else {
+            "32bit"
+        };
+        #[cfg(not(windows))]
+        let arm_fallback = "64bit";
         #[cfg(windows)]
         // SAFETY: IsUserAnAdmin takes no parameters and has no preconditions.
         let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 };
@@ -200,6 +217,7 @@ impl Environment {
             winget: None,
             ipc: false,
             windows: cfg!(windows),
+            arm_fallback,
             no_junction: values["no_junction"].as_bool().unwrap_or(false),
             nightly: values["update_nightly"].as_bool().unwrap_or(false),
             force: values["force_update"].as_bool().unwrap_or(false),

@@ -321,7 +321,7 @@ mod tests {
         for bucket in ["main", "extras"] {
             fs::write(
                 root.join(format!("buckets/{bucket}/bucket/git.json")),
-                r#"{"version":"2.0"}"#,
+                r#"{"version":"2.0","url":"https://example.org/tool.zip"}"#,
             )
             .unwrap();
         }

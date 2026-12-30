@@ -15,7 +15,7 @@ fn scope_and_origin_are_both_part_of_identity() {
         put(
             root,
             &format!("buckets/{origin}/bucket/nested/tool.json"),
-            &format!("{{\"version\":\"{version}\"}}"),
+            &format!("{{\"version\":\"{version}\",\"url\":\"https://example.org/tool.zip\"}}"),
         );
     }
     put(
@@ -137,4 +137,30 @@ fn legacy_preferences_and_network_validation() {
             .unwrap()
             .contains("secret")
     );
+}
+#[test]
+fn arm_emulation_and_arch_specific_manifests_use_scoop_architectures() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, "config.json", r#"{"default_architecture":"AArch64"}"#);
+    put(
+        root,
+        "buckets/main/bucket/native.json",
+        r#"{"version":"1","architecture":{"arm64":{"url":"https://example.org/arm64"}}}"#,
+    );
+    put(
+        root,
+        "buckets/main/bucket/portable.json",
+        r#"{"version":"1","url":"https://example.org/text.txt"}"#,
+    );
+    put(
+        root,
+        "buckets/main/bucket/missing.json",
+        r#"{"version":"1"}"#,
+    );
+    let catalog = Scanner::default().scan(Environment::at(root));
+    assert_eq!(catalog.environment.arch, "arm64");
+    assert_eq!(catalog.package("main/native").unwrap().arch, "arm64");
+    assert!(["32bit", "64bit"].contains(&catalog.package("main/portable").unwrap().arch.as_str()));
+    assert!(!catalog.package("main/missing").unwrap().supported);
 }

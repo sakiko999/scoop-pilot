@@ -25,6 +25,7 @@ export type Pilot = {
   cancel: (task: Task) => void
   manifest: (id: string) => void
   help: () => void
+  importList: () => void
   exportList: () => void
 }
 export const PilotContext = createContext<Pilot | null>(null)

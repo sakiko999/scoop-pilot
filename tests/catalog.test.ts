@@ -102,3 +102,10 @@ test('command display distinguishes local, global and bucket-qualified actions',
   assert.equal(command({ kind: 'install', id: 'extras/vscode' }), 'scoop install extras/vscode')
   assert.equal(command({ kind: 'reset', id: 'main/git', version: '1.0' }), 'scoop reset git@1.0')
 })
+test('names outrank description matches and search accepts display architecture and bucket/name', () => {
+  const results = queryRows(rows, 'discover', 'git arch:x64', noFilters, new Set())
+  const ranked = sortRows(results, 'name', false, 'git arch:x64')
+  assert.equal(ranked[0].item.id, 'main/git')
+  assert.equal(ranked[1].item.id, 'main/git-lfs')
+  assert.equal(queryRows(rows, 'discover', 'main/git-lfs', noFilters, new Set()).length, 1)
+})

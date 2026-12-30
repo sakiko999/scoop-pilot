@@ -98,6 +98,7 @@ pub enum Target {
     Homepage { id: String },
     Repo,
     Scoop,
+    Powershell,
     Mdm,
     Guide,
     Argus,
@@ -119,6 +120,11 @@ pub fn open_target(
     match target {
         Repo => return open("https://github.com/sakiko999/scoop-pilot"),
         Scoop => return open("https://scoop.sh/"),
+        Powershell => {
+            return open(
+                "https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows",
+            );
+        }
         Guide => return open("https://github.com/ScoopInstaller/Scoop/wiki"),
         Mdm => return open("https://github.com/anefzaoui/misterdownloadmanager"),
         Argus => return open("https://github.com/Ray-lea/Argus"),

@@ -13,9 +13,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Modal, Tool } from './components/Base.tsx'
 import { Footer, Titlebar } from './components/Chrome.tsx'
+import { ImportList } from './components/ImportList.tsx'
 import { active, command, isPackages, requestName, targetName } from './lib/catalog.ts'
 import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
+import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
 import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
 import { pages } from './lib/types.ts'
 import { Buckets } from './pages/Buckets.tsx'
@@ -36,6 +38,7 @@ type Dialog =
   | { kind: 'submit'; requests: Request[] }
   | { kind: 'cancel'; task: Task }
   | { kind: 'manifest'; id: string; text: string }
+  | { kind: 'import'; file: Scoopfile; name: string }
   | { kind: 'help' }
   | { kind: 'warnings' }
 type Initial = { client: Client; catalog: Catalog; settings: Settings; tasks: Task[] }
@@ -294,6 +297,31 @@ export function App({ initial }: { initial: Initial }) {
       )
     }
   }
+  const fileInput = useRef<HTMLInputElement>(null)
+  const importFile = async (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      tell(
+        t(
+          'Scoopfile 超过 2 MB，请拆分后重试。',
+          'Scoopfile is larger than 2 MB. Split the list and retry.',
+        ),
+        true,
+      )
+      return
+    }
+    try {
+      const list = readScoopfile(await file.text())
+      show({ kind: 'import', name: file.name, file: list })
+    } catch {
+      tell(
+        t(
+          '无法读取 Scoopfile。请选择包含 1 至 2000 个软件包的 JSON 文件。',
+          'Choose a valid Scoopfile JSON with 1 to 2,000 apps.',
+        ),
+        true,
+      )
+    }
+  }
   const ctx: Pilot = {
     t,
     page,
@@ -322,6 +350,7 @@ export function App({ initial }: { initial: Initial }) {
         .then((text) => show({ kind: 'manifest', id, text }))
         .catch(fail),
     help: () => show({ kind: 'help' }),
+    importList: () => fileInput.current?.click(),
     exportList: () =>
       void client
         .exportList()
@@ -360,6 +389,26 @@ export function App({ initial }: { initial: Initial }) {
         )}
         <Footer showWarnings={() => show({ kind: 'warnings' })} />
       </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          e.currentTarget.value = ''
+          if (file) void importFile(file)
+        }}
+      />
+      {dialog?.kind === 'import' && (
+        <ImportList
+          file={dialog.file}
+          name={dialog.name}
+          close={close}
+          busy={submitting}
+          install={(requests) => void enqueue(requests)}
+        />
+      )}
       {toast && (
         <div className={`toast${toast.error ? ' error' : ''}`} role="status">
           {toast.error ? <CircleAlert size={17} /> : <CheckCircle2 size={17} />}

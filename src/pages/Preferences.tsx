@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FileDown,
+  FileUp,
   FolderOpen,
   HardDrive,
   Keyboard,
@@ -133,7 +134,7 @@ function Paths() {
 }
 
 export function Preferences() {
-  const { prefs, t, configure, catalog, client, submit, exportList, help, open } = usePilot()
+  const { prefs, t, configure, catalog, client, submit, importList, exportList, help, open } = usePilot()
   const env = catalog.environment
   const toggles: [
     keyof Pick<
@@ -248,13 +249,28 @@ export function Preferences() {
               />
             </Setting>
             <Setting
+              label={t('从清单补装软件', 'Restore missing apps')}
+              detail={t(
+                '预览清单，选择从本地软件源补装的软件。',
+                'Review a list and install missing packages from local buckets.',
+              )}
+            >
+              <Button icon={FileUp} onClick={importList} disabled={!env.scoop || !env.powershell}>
+                {t('导入 Scoopfile', 'Import Scoopfile')}
+              </Button>
+            </Setting>
+            <Setting
               label={t('导出软件清单', 'Export package list')}
               detail={t(
                 '导出软件源、版本、架构和锁定状态，不包含本机配置。',
                 'Export buckets, versions, architecture and holds. Local settings are omitted.',
               )}
             >
-              <Button icon={FileDown} onClick={exportList}>
+              <Button
+                icon={FileDown}
+                onClick={exportList}
+                disabled={!catalog.packages.some((p) => p.installed)}
+              >
                 {t('导出 Scoopfile', 'Export Scoopfile')}
               </Button>
             </Setting>

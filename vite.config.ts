@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 
 const logos = createRequire(import.meta.url)('@iconify-json/logos/icons.json')
 const names =
-  'git-icon github-icon gitlab-icon nodejs-icon python go gopher neovim vim visual-studio-code visual-studio firefox chrome docker-icon ffmpeg-icon rust npm-icon deno bun typescript-icon pnpm yarn java kotlin-icon ruby php phpstorm slack-icon discord-icon postman-icon redis mysql-icon postgresql mongodb-icon sqlite obsidian-icon figma sublimetext-icon kubernetes terraform-icon android-icon microsoft-edge microsoft-windows-icon terminal curl intellij-idea jetbrains-icon gradle zoom-icon cloudflare-icon brave blender nginx pycharm webstorm goland grafana spotify-icon dotnet signal swift vivaldi-icon opera ubuntu'.split(
+  'git-icon github-icon gitlab-icon nodejs-icon python go gopher neovim vim visual-studio-code visual-studio firefox chrome docker-icon ffmpeg-icon rust npm-icon deno bun typescript-icon pnpm yarn java kotlin-icon ruby php phpstorm slack-icon discord-icon postman-icon redis mysql-icon postgresql mongodb-icon sqlite obsidian-icon figma sublimetext-icon kubernetes terraform-icon android-icon microsoft-edge microsoft-windows-icon terminal intellij-idea jetbrains-icon gradle zoom-icon cloudflare-icon brave blender nginx pycharm webstorm goland grafana spotify-icon dotnet signal swift vivaldi-icon opera ubuntu'.split(
     ' ',
   )
 const icons = Object.fromEntries(
@@ -25,10 +25,18 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     ...(mode === 'preview'
       ? {
+          // The offline preview deliberately inlines the entire app and icon library.
+          chunkSizeWarningLimit: 650,
           outDir: 'artifacts/web',
           cssCodeSplit: false,
           rolldownOptions: { output: { codeSplitting: false } },
         }
-      : {}),
+      : {
+          rolldownOptions: {
+            output: {
+              codeSplitting: { groups: [{ name: 'brands', test: /[\\/]lib[\\/]brands\.ts$/ }] },
+            },
+          },
+        }),
   },
 }))

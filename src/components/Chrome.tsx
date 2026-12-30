@@ -8,6 +8,7 @@ import {
   Download,
   Ellipsis,
   FileDown,
+  FileUp,
   HelpCircle,
   LoaderCircle,
   Maximize,
@@ -148,8 +149,21 @@ export function Titlebar({ setQuery, dark }: { setQuery: (value: string) => void
 }
 
 export function Nav({ children }: { children?: ReactNode }) {
-  const { page, go, t, catalog, prefs, configure, jobs, submit, help, exportList, refresh, refreshing } =
-    usePilot()
+  const {
+    page,
+    go,
+    t,
+    catalog,
+    prefs,
+    configure,
+    jobs,
+    submit,
+    help,
+    importList,
+    exportList,
+    refresh,
+    refreshing,
+  } = usePilot()
   const labels: Record<Page, string> = {
     packages: t('软件包', 'Packages'),
     discover: t('发现', 'Discover'),
@@ -232,6 +246,16 @@ export function Nav({ children }: { children?: ReactNode }) {
                 }}
               >
                 {t('同步软件源', 'Sync buckets')}
+              </MenuItem>
+              <MenuItem
+                icon={FileUp}
+                disabled={!catalog.environment.scoop || !catalog.environment.powershell}
+                onClick={() => {
+                  close()
+                  importList()
+                }}
+              >
+                {t('导入 Scoopfile', 'Import Scoopfile')}
               </MenuItem>
               <MenuItem
                 icon={FileDown}

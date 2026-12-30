@@ -22,6 +22,7 @@ const id = `main/${app}`
 const screenshots = resolve('artifacts/windows')
 await Promise.all([
   mkdir(manifests, { recursive: true }),
+  mkdir(join(root, 'shims'), { recursive: true }),
   mkdir(screenshots, { recursive: true }),
   cp(resolve('target/scoop-upstream'), current, { recursive: true, filter: (p) => !p.endsWith('.git') }),
 ])
@@ -35,7 +36,9 @@ await writeFile(
 )
 const payload = 'Scoop Pilot integration test\n'
 const hash = createHash('sha256').update(payload).digest('hex')
-const server = createServer((_req, res) => {
+let transfers = 0
+const server = createServer((req, res) => {
+  if (req.method === 'GET') transfers++
   res.writeHead(200, { 'content-length': Buffer.byteLength(payload), 'content-type': 'text/plain' })
   res.end(payload)
 })
@@ -172,13 +175,34 @@ try {
     }, kind)
     console.log(kind, task.phase, task.logs.join('\n'))
     assert.equal(task.phase, 'succeeded', task.error ?? kind)
+    assert.ok(
+      !task.logs.some((line) => line.startsWith('[stderr]')),
+      `Unexpected Scoop diagnostics for ${kind}`,
+    )
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
   const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
   await page.locator('nav button').nth(1).click()
   await button(id).click()
+  // A strict MDM-only download must succeed without invoking Scoop, and
+  // Scoop must then use these exact bytes without a second transfer.
+  const cli = process.env.PILOT_MDM
+  assert.ok(cli)
+  const settings = await invoke('settings')
+  await invoke('configure', { settings: { ...settings, backend: 'mdm', proxy: 'none', cli } })
+  await waitFor(async () => (await state()).environment.mdm === cli, 'MDM discovery')
+  await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
+  assert.equal(await installed(), null)
+  const downloads = (await state()).cache
+  assert.equal(downloads.length, 1)
+  assert.equal(await readFile(join(root, 'cache', downloads[0].file), 'utf8'), payload)
+  assert.ok(transfers > 0)
+  const count = transfers
   await run('install', () => button('安装').click())
+  assert.equal(transfers, count, 'Scoop did not reuse the MDM download')
+  console.log('Verified MDM → Scoop cache reuse', downloads[0].file)
   assert.equal((await installed()).version, '1.0.0')
+  assert.equal((await state()).packages[0].arch, snapshot.packages[0].arch)
   assert.equal(await readFile(join(root, 'apps', app, 'current', 'pilot.txt'), 'utf8'), payload)
   await run('hold', () => button('锁定版本').click())
   assert.equal((await installed()).held, true)
@@ -207,7 +231,12 @@ try {
     await button('确认').click()
   })
   assert.equal(await installed(), null)
+  await page.locator('nav button').nth(6).click()
+  await button('深色').click()
+  await page.locator('html[data-theme=dark]').waitFor()
+  assert.equal((await invoke('settings')).theme, 'dark')
   await page.locator('nav button').nth(3).click()
+  await page.locator('.task-detail').waitFor()
   await page.screenshot({ path: join(screenshots, 'tasks.png') })
   console.log('Windows UI → Rust queue → PowerShell → Scoop verified.')
 } catch (error) {

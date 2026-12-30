@@ -6,6 +6,8 @@ const pause = (delay: number) => new Promise((resolve) => setTimeout(resolve, de
 const address: Record<string, string> = {
   repo: 'https://github.com/sakiko999/scoop-pilot',
   scoop: 'https://scoop.sh/',
+  powershell:
+    'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows',
   mdm: 'https://github.com/anefzaoui/misterdownloadmanager',
   guide: 'https://github.com/ScoopInstaller/Scoop/wiki',
   argus: 'https://github.com/Ray-lea/Argus',

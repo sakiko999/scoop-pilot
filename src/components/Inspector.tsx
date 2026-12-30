@@ -37,6 +37,7 @@ import {
   archLabel,
   bytes,
   command,
+  conflictingInstall,
   eligible,
   shortDate,
   statusName,
@@ -82,8 +83,17 @@ export function InfoLine({
 
 export function LocalInfo() {
   const { t, catalog, copy, open, go, client, prefs } = usePilot()
-  const [hint, setHint] = useState(true)
+  const [hint, setHint] = useState(() => {
+    try {
+      return localStorage.getItem('pilot-hints') !== 'hidden'
+    } catch {
+      return true
+    }
+  })
   const { environment: env, cache } = catalog
+  const mdmAvailable = prefs.mode === 'cli' ? !!env.mdm : env.ipc
+  const usingMdm = prefs.backend === 'mdm' || (prefs.backend === 'auto' && mdmAvailable)
+  const enginePath = prefs.mode === 'cli' ? env.mdm : 'IPC'
   return (
     <aside className="inspector local-info">
       <div className="inspector-head">
@@ -116,7 +126,12 @@ export function LocalInfo() {
               label={t('关闭提示', 'Dismiss')}
               kind="quiet"
               icon={X}
-              onClick={() => setHint(false)}
+              onClick={() => {
+                setHint(false)
+                try {
+                  localStorage.setItem('pilot-hints', 'hidden')
+                } catch {}
+              }}
             />
           </div>
           <p>
@@ -137,11 +152,11 @@ export function LocalInfo() {
         {env.scoop
           ? `Scoop ${env.scoopVersion ? `v${env.scoopVersion}` : ''} · ${archLabel(env.arch)}`
           : t('未检测到 Scoop', 'Scoop not found')}
-        <small>{env.root}</small>
+        <small title={env.root}>{env.root}</small>
       </InfoLine>
       <InfoLine icon={SquareTerminal} color="purple" label={t('命令环境', 'Shell')}>
         {env.powershell?.split(/[\\/]/).pop() ?? '—'}
-        <small>{env.powershell}</small>
+        <small title={env.powershell ?? undefined}>{env.powershell}</small>
       </InfoLine>
       <InfoLine
         icon={Database}
@@ -165,7 +180,7 @@ export function LocalInfo() {
           cache.reduce((sum, f) => sum + f.size, 0),
           2,
         )}
-        <small>{env.cache}</small>
+        <small title={env.cache}>{env.cache}</small>
       </InfoLine>
       <InfoLine
         icon={CloudDownload}
@@ -173,11 +188,16 @@ export function LocalInfo() {
         label={t('下载引擎', 'Downloader')}
         onClick={() => go('settings')}
       >
-        {prefs.backend === 'scoop' ||
-        (prefs.backend === 'auto' && !(prefs.mode === 'cli' ? env.mdm : env.ipc))
-          ? 'Scoop'
-          : 'Mister Download Manager'}
-        <small>{prefs.mode === 'cli' ? env.mdm : env.ipc ? 'IPC' : null}</small>
+        {usingMdm ? 'Mister Download Manager' : 'Scoop'}
+        <small title={usingMdm && mdmAvailable ? (enginePath ?? undefined) : undefined}>
+          {usingMdm
+            ? mdmAvailable
+              ? enginePath
+              : t('当前连接方式不可用', 'Selected integration unavailable')
+            : prefs.backend === 'auto'
+              ? t('未检测到 MDM，已使用 Scoop', 'MDM unavailable, using Scoop')
+              : t('使用 Scoop 内置下载器', 'Using the built-in Scoop downloader')}
+        </small>
       </InfoLine>
     </aside>
   )
@@ -204,7 +224,7 @@ export function PackageMenu({ item, close }: { item: Package; close: () => void 
       {!i && (
         <MenuItem
           icon={Download}
-          disabled={blocked || !item.supported}
+          disabled={blocked || !item.supported || !!conflictingInstall([item], catalog)}
           onClick={() => run({ kind: 'install', id })}
         >
           {t('安装', 'Install')}
@@ -320,10 +340,9 @@ export function Inspector({
   const req = defaultRequest(item)
   const task = jobs.find((j) => active(j) && 'id' in j.request && j.request.id === id)
   const noRight = !!i?.global && !catalog.environment.admin
-  const conflict =
-    !i && catalog.packages.some((p) => p.installed && !p.installed.global && p.name === item.name)
+  const conflict = !i && !!conflictingInstall([item], catalog)
   const canUpdate = eligible(item, catalog)
-  const blocked = noRight || !item.supported || !!task || conflict
+  const blocked = noRight || (!i && !item.supported) || !!task || conflict
   const primary: Request = canUpdate || !i || i.held ? req : { kind: 'hold', id }
   const details: [string, string][] = [
     [t('软件源', 'Bucket'), item.bucket],

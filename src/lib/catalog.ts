@@ -111,6 +111,17 @@ export function active(task: Task) {
 export function eligible(item: Package, catalog: Catalog) {
   return statusOf(item) === 'update' && (!item.installed?.global || catalog.environment.admin)
 }
+export function conflictingInstall(items: Package[], catalog: Catalog) {
+  const destinations = new Set(
+    catalog.packages.filter((p) => p.installed && !p.installed.global).map((p) => p.name.toLowerCase()),
+  )
+  for (const item of items) {
+    const name = item.name.toLowerCase()
+    if (destinations.has(name)) return item.name
+    destinations.add(name)
+  }
+  return null
+}
 export function isPackages(page: Page) {
   return page === 'packages' || page === 'updates' || page === 'discover'
 }
@@ -126,6 +137,7 @@ export function packageRows(catalog: Catalog): Row[] {
     updated: item.installed?.updated ?? item.modified,
     size: sizes.get(item.name.toLowerCase()) ?? 0,
     search: [
+      item.id,
       item.name,
       item.bucket,
       item.description,
@@ -157,7 +169,8 @@ export function queryRows(rows: Row[], page: Page, query: string, filters: Filte
       return false
     return tokens.every((token) => {
       if (token.startsWith('bucket:')) return item.bucket.toLowerCase() === token.slice(7)
-      if (token.startsWith('arch:')) return item.arch === token.slice(5)
+      if (token.startsWith('arch:'))
+        return item.arch === token.slice(5) || archLabel(item.arch).toLowerCase() === token.slice(5)
       if (token.startsWith('is:')) {
         const type = token.slice(3)
         if (type === 'installed') return !!item.installed
@@ -169,8 +182,26 @@ export function queryRows(rows: Row[], page: Page, query: string, filters: Filte
     })
   })
 }
-export function sortRows(rows: Row[], sort: Sort, desc: boolean) {
+export function sortRows(rows: Row[], sort: Sort, desc: boolean, query = '') {
+  const words = query
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word && !/^(bucket|arch|is):/.test(word))
+  // On a default search, prefer an exact package name to a description match.
+  // Explicit sorting by versions, cache size, etc. still has priority.
+  const rank = (r: Row) => {
+    const name = r.item.name.toLowerCase()
+    if (words.includes(name) || words.includes(r.item.id)) return 0
+    if (words.some((word) => name.startsWith(word))) return 1
+    return words.some((word) => name.includes(word)) ? 2 : 3
+  }
+  const relevant = sort === 'name' && !desc && words.length > 0
   return [...rows].sort((a, b) => {
+    if (relevant) {
+      const score = rank(a) - rank(b)
+      if (score) return score
+    }
     const cmp =
       sort === 'size' || sort === 'updated'
         ? a[sort] - b[sort]

@@ -47,7 +47,8 @@ function Curve({
         preserveAspectRatio="none"
         onPointerMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect()
-          setHover(Math.round(((e.clientX - r.left) / r.width) * (values.length - 1)))
+          const fraction = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+          setHover(Math.round(fraction * (values.length - 1)))
         }}
         onPointerLeave={() => setHover(null)}
       >

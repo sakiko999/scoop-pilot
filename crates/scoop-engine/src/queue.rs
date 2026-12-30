@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -295,7 +295,23 @@ impl Engine {
         if requests.is_empty() || requests.len() > 2000 {
             return Err("Invalid batch size".into());
         }
-        // Validate the entire batch before publishing any of it.
+        // Validate the entire batch before publishing any of it. Two buckets
+        // can use the same name, but share one apps/<name> destination.
+        let mut destinations = HashSet::new();
+        for request in state
+            .tasks
+            .iter()
+            .filter(|t| t.phase.active())
+            .map(|t| &t.request)
+            .chain(requests.iter())
+        {
+            if let Request::Install { id } = request
+                && let Some(p) = state.catalog.package(id)
+                && !destinations.insert(p.name.to_ascii_lowercase())
+            {
+                return Err(format!("Select only one bucket for {}", p.name));
+            }
+        }
         for (index, req) in requests.iter().enumerate() {
             req.validate(&state.catalog)?;
             if requests[..index].contains(req)

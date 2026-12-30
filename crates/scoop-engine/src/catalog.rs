@@ -142,17 +142,16 @@ fn package(
     env: &Environment,
 ) -> Package {
     let requested = local.map_or(&env.arch, |i| &i.arch).as_str();
-    let arch = if requested == "arm64"
-        && value["architecture"]["arm64"].is_null()
-        && !value["architecture"]["64bit"].is_null()
-    {
-        "64bit"
+    // Scoop also applies its Windows 10/11 emulation fallback to manifests
+    // with a single generic URL (and no architecture object).
+    let arch = if requested == "arm64" && value["architecture"]["arm64"].is_null() {
+        env.arm_fallback
     } else {
         requested
     };
     let urls = strings(field(value, "url", arch));
     let hashes = strings(field(value, "hash", arch));
-    let supported = !urls.is_empty() || !value["architecture"].is_object();
+    let supported = urls.iter().any(|url| !url.is_empty());
     // A cookie, script-resolved address or uneven hash list requires Scoop itself.
     let downloads = if hashes.len() == urls.len() && value["cookie"].is_null() {
         urls.into_iter().zip(hashes).collect()

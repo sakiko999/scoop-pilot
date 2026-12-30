@@ -43,7 +43,7 @@
   width: 100%;
   font-size: 0.97rem;
 }
-.bucket-grid > span:not(:first-child) {
+.bucket-grid > span:where(:not(:first-child)) {
   text-align: right;
 }
 .bucket-grid.grid-label {
@@ -54,13 +54,13 @@
   height: 66px;
   position: relative;
 }
-.bucket-entry > span:first-child {
+.bucket-entry > span:where(:first-child) {
   display: flex;
   align-items: center;
   gap: 11px;
   min-width: 0;
 }
-.bucket-entry > span:first-child > span:nth-child(2) {
+.bucket-entry > :where(span:first-child) > :where(span:nth-child(2)) {
   min-width: 0;
 }
 .bucket-entry small,
@@ -75,7 +75,7 @@
   font-size: 1.04rem;
   margin-bottom: 2px;
 }
-.bucket-entry > span:last-child {
+.bucket-entry > span:where(:last-child) {
   color: var(--secondary);
 }
 .bucket-detail .path-line {
@@ -230,7 +230,7 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: var(--accent);
   border-radius: 8px;
-  transition: width 0.25s;
+  transition: width calc(0.25s * var(--motion));
 }
 .log-title {
   padding: 0;

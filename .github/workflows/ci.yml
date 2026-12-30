@@ -104,6 +104,9 @@ jobs:
             }
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
+      - name: Verify and unpack the portable MDM CLI for this runner
+        shell: pwsh
+        run: ./scripts/mdm-fixture.ps1 ${{ matrix.arch }}
       - name: Exercise the packaged window against a disposable Scoop installation
         shell: pwsh
         run: ./scripts/webview-test.ps1 target/${{ matrix.target }}/release/scoop-pilot.exe

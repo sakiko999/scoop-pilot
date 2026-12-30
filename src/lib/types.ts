@@ -129,7 +129,7 @@ export type Task = {
 }
 
 export type Target =
-  | { kind: 'root' | 'cache' | 'global' | 'repo' | 'scoop' | 'guide' | 'mdm' | 'argus' }
+  | { kind: 'root' | 'cache' | 'global' | 'repo' | 'scoop' | 'powershell' | 'guide' | 'mdm' | 'argus' }
   | { kind: 'app' | 'homepage'; id: string }
   | { kind: 'bucket'; name: string }
 

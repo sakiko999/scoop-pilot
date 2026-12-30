@@ -45,6 +45,7 @@ import {
   active,
   archLabel,
   bytes,
+  conflictingInstall,
   eligible,
   groupRows,
   noFilters,
@@ -74,7 +75,7 @@ export function Packages({
   initialBucket?: string
   initialItem?: string
 }) {
-  const { prefs, catalog, t, go, page, query, configure, submit, jobs, open, copy } = usePilot()
+  const { prefs, catalog, t, go, page, query, configure, submit, jobs, open, copy, toast } = usePilot()
   const discover = page === 'discover'
   const updates = page === 'updates'
   const [filters, setFilters] = useState<Filters>({ ...noFilters, bucket: initialBucket ?? '' })
@@ -92,7 +93,7 @@ export function Packages({
     () => queryRows(index, page, query, filters, stars),
     [index, page, query, filters, stars],
   )
-  const sorted = useMemo(() => sortRows(filtered, sort, desc), [filtered, sort, desc])
+  const sorted = useMemo(() => sortRows(filtered, sort, desc, query), [filtered, sort, desc, query])
   const groups = useMemo(() => groupRows(sorted, group), [sorted, group])
   const entries = useMemo(() => {
     const result: Entry[] = []
@@ -242,6 +243,19 @@ export function Packages({
   }
   const batch = (kind: 'hold' | 'unhold' | 'install' | 'update' | 'uninstall') => {
     const list = actions[kind]
+    if (kind === 'install' && list) {
+      const conflict = conflictingInstall(list, catalog)
+      if (conflict) {
+        toast(
+          t(
+            `${conflict} 存在同名软件包。请只选择一个软件源，或先卸载已安装的同名软件。`,
+            `Choose one source for ${conflict} or uninstall the existing package first.`,
+          ),
+          true,
+        )
+        return
+      }
+    }
     if (list?.length) submit(list.map((p) => ({ kind, id: p.id })))
   }
   const render = (entry: Entry) => {
@@ -457,21 +471,25 @@ export function Packages({
               <Button kind="primary" onClick={() => go('settings')}>
                 {t('打开设置', 'Open settings')}
               </Button>
-              <Button onClick={() => open({ kind: 'scoop' })}>
+              <Button onClick={() => open({ kind: env.scoop ? 'powershell' : 'scoop' })}>
                 {t('查看官方安装指南', 'Installation guide')}
               </Button>
             </div>
-            <hr />
-            <p>
-              {t(
-                '首次使用？可在普通权限的 PowerShell 中运行官方安装命令。请先确认你信任脚本来源。',
-                'New to Scoop? Inspect the official installer before running it in a standard PowerShell session.',
-              )}
-            </p>
-            <button className="command" type="button" onClick={() => copy('irm get.scoop.sh | iex')}>
-              <span>irm get.scoop.sh | iex</span>
-              {t('复制', 'Copy')}
-            </button>
+            {!env.scoop && (
+              <>
+                <hr />
+                <p>
+                  {t(
+                    '首次使用？可在普通权限的 PowerShell 中运行官方安装命令。请先确认你信任脚本来源。',
+                    'New to Scoop? Inspect the official installer before running it in a standard PowerShell session.',
+                  )}
+                </p>
+                <button className="command" type="button" onClick={() => copy('irm get.scoop.sh | iex')}>
+                  <span>irm get.scoop.sh | iex</span>
+                  {t('复制', 'Copy')}
+                </button>
+              </>
+            )}
           </div>
         </section>
       ) : (

@@ -320,7 +320,6 @@ pub(crate) fn prefetch(
             package.downloads.len(),
             package.name
         )));
-        emit(Event::Transfer(Progress::default()));
         match settings.mode {
             Mode::Cli => transfer.cli(
                 env.mdm.as_deref().ok_or("MDM CLI unavailable")?,
@@ -415,7 +414,7 @@ printf '%s\n' '{"event":"done","size":4}'
                     speeds.push(p.speed);
                 }
             });
-            assert_eq!(speeds, [0, 64, 0]);
+            assert_eq!(speeds, [64, 0]);
             if hash == &wrong {
                 assert!(result.unwrap_err().contains("Checksum mismatch"));
                 assert_eq!(fs::read_dir(&env.cache).unwrap().count(), 0);

@@ -7,6 +7,7 @@ import {
   FileArchive,
   FileJson,
   FileTerminal,
+  Globe,
   Monitor,
   Search,
   Terminal,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react'
 import type { CSSProperties } from 'react'
 
-declare const __BRAND_ICONS__: Record<string, string>
+import { brandIcons } from '../lib/brands.ts'
+
 const aliases: Record<string, string> = {
   git: 'git-icon',
   'git-lfs': 'git-icon',
@@ -57,6 +59,7 @@ const special: Record<string, [LucideIcon, string]> = {
   powershell: [Terminal, '#117fd2'],
   ripgrep: [Search, '#bd521e'],
   wget: [CloudDownload, '#0091cf'],
+  curl: [Globe, '#197498'],
   zig: [Triangle, '#cd8111'],
   bat: [FileTerminal, '#506dce'],
   cmake: [Triangle, '#0598c3'],
@@ -71,12 +74,11 @@ export function PackageIcon({ name, size = 18 }: { name: string; size?: number }
     .replace(/-(?:nightly|portable|beta|bin|insiders)$/, '')
     .replace(/^(python|nodejs)\d+$/, '$1')
     .replace(/^(temurin|openjdk|oraclejdk).*/, 'java')
-  const brand = aliases[base] ?? base
-  const image = __BRAND_ICONS__[brand]
-  const [Glyph, fill] = special[base] ?? [
-    Box,
-    fills[Array.from(base).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % fills.length],
-  ]
+  const brand = Object.hasOwn(aliases, base) ? aliases[base] : base
+  const image = brandIcons.get(brand)
+  const [Glyph, fill] = Object.hasOwn(special, base)
+    ? special[base]
+    : [Box, fills[Array.from(base).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % fills.length]]
   const style = { width: size, height: size, '--icon-fill': fill } as CSSProperties
   if (image)
     return (

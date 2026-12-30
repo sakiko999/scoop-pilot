@@ -104,7 +104,7 @@ jobs:
             }
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
-      - name: Verify and unpack the portable MDM CLI for this runner
+      - name: Verify and unpack portable MDM for CLI and IPC tests
         shell: pwsh
         run: ./scripts/mdm-fixture.ps1 ${{ matrix.arch }}
       - name: Exercise the packaged window against a disposable Scoop installation

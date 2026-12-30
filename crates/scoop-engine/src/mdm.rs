@@ -1,9 +1,16 @@
+use crate::{Environment, Package, Settings, cache, process, settings::Mode, web_address};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256, Sha512};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    fs,
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    time::Duration,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::AtomicBool,
+    thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Deserialize)]
@@ -13,33 +20,59 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    fn discover() -> Option<Self> {
-        let path = dirs::data_dir()?.join("misterdownloadmanager/ipc.json");
-        let endpoint: Self = serde_json::from_value(crate::read_json(&path).ok()?).ok()?;
-        (!endpoint.token.is_empty() && endpoint.port != 0).then_some(endpoint)
+    fn discover(env: &Environment) -> Option<Self> {
+        Self::for_profile(env, std::env::var_os("MDM_DATA_DIR").map(PathBuf::from))
+    }
+
+    fn for_profile(env: &Environment, profile: Option<PathBuf>) -> Option<Self> {
+        // An explicitly selected MDM profile must never fall back to a
+        // different running instance. Portable builds keep data beside the
+        // executable, while Scoop's shims live outside of that directory.
+        if let Some(dir) = profile {
+            return Self::from_dir(dir);
+        }
+        [
+            env.mdm
+                .as_ref()
+                .and_then(|p| p.parent())
+                .filter(|p| !p.ends_with("shims"))
+                .map(|p| p.join("data")),
+            Some(env.root.join("apps/misterdownloadmanager/current/data")),
+            Some(env.global.join("apps/misterdownloadmanager/current/data")),
+            dirs::data_dir().map(|p| p.join("misterdownloadmanager")),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(Self::from_dir)
+    }
+
+    fn from_dir(dir: PathBuf) -> Option<Self> {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let endpoint: Self =
+            serde_json::from_value(crate::read_json(&dir.join("ipc.json")).ok()?).ok()?;
+        if endpoint.token.is_empty() || endpoint.port == 0 {
+            return None;
+        }
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
+        TcpStream::connect_timeout(&address, Duration::from_millis(150)).ok()?;
+        Some(endpoint)
     }
 
     fn request(&self, mut body: Value) -> Result<Value, String> {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
-        let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500))
-            .map_err(|e| e.to_string())?;
-        let timeout = Some(Duration::from_secs(3));
-        stream
-            .set_read_timeout(timeout)
-            .map_err(|e| e.to_string())?;
-        stream
-            .set_write_timeout(timeout)
-            .map_err(|e| e.to_string())?;
         body["token"] = json!(self.token);
-        writeln!(stream, "{body}").map_err(|e| e.to_string())?;
-        let mut reply = String::new();
-        BufReader::new(stream.take(8 * 1024 * 1024))
-            .read_line(&mut reply)
-            .map_err(|e| e.to_string())?;
+        // Only handovers with a unique id support retry after a lost reply.
+        // Never replay an unacknowledged query or pause.
+        let mut reply = self.exchange(&body)?;
+        if reply.is_empty() && body["id"].is_string() {
+            reply = self.exchange(&body)?;
+        }
         match reply.trim() {
             "ok" => Ok(Value::Null),
             "denied" => Err("MDM rejected the local session".into()),
             "busy" => Err("MDM is busy".into()),
+            "" => Err("MDM did not acknowledge the request".into()),
             _ => {
                 let answer: Value =
                     serde_json::from_str(&reply).map_err(|_| "Invalid MDM reply".to_string())?;
@@ -50,20 +83,33 @@ impl Endpoint {
             }
         }
     }
+
+    fn exchange(&self, body: &Value) -> Result<String, String> {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500))
+            .map_err(|e| e.to_string())?;
+        let timeout = Some(Duration::from_secs(3));
+        stream
+            .set_read_timeout(timeout)
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(timeout)
+            .map_err(|e| e.to_string())?;
+        writeln!(stream, "{body}").map_err(|e| e.to_string())?;
+        let mut reply = String::new();
+        match BufReader::new(stream.take(8 * 1024 * 1024)).read_line(&mut reply) {
+            Ok(_) => Ok(reply),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Ok(String::new())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
-pub(crate) fn ipc_available() -> bool {
-    Endpoint::discover().is_some_and(|e| {
-        TcpStream::connect_timeout(
-            &SocketAddr::from((Ipv4Addr::LOCALHOST, e.port)),
-            Duration::from_millis(150),
-        )
-        .is_ok()
-    })
+pub(crate) fn ipc_available(env: &Environment) -> bool {
+    Endpoint::discover(env).is_some()
 }
-use crate::{Environment, Package, Settings, cache, process, settings::Mode, web_address};
-use sha2::{Digest, Sha256, Sha512};
-use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool, thread, time::Instant};
 
 #[derive(Clone, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,8 +269,18 @@ impl Transfer<'_> {
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("Invalid MDM file name")?;
+        // Each prefetch owns a randomly named staging directory. Derive
+        // the handover id from it without disclosing any path in the id.
+        // MDM 0.6.1 treats a checksum-bearing add as a query (no duplicate
+        // suppression). Send a plain handover and verify the staged file in
+        // prefetch before it can enter Scoop's cache.
+        let handover = format!(
+            "{:x}",
+            Sha256::digest(self.file.as_os_str().as_encoded_bytes())
+        );
         let reply = endpoint.request(json!({
-            "url": self.url, "dir": self.file.parent(), "name": name, "checksum": self.checksum, "silent":true
+            "id": handover,
+            "url": self.url, "dir": self.file.parent(), "name": name, "silent":true
         }))?;
         let mut id = reply["id"].as_u64();
         let start = Instant::now();
@@ -297,6 +353,9 @@ pub(crate) fn prefetch(
             )));
             continue;
         }
+        if settings.mode == Mode::Cli && env.mdm.is_none() {
+            return Err("MDM CLI unavailable".into());
+        }
         let url = raw.split('#').next().ok_or("Missing URL")?;
         web_address(url).ok_or("Unsupported download URL")?;
         // Use an isolated sibling directory. No partial or unverified bytes
@@ -326,7 +385,9 @@ pub(crate) fn prefetch(
                 settings,
                 emit,
             )?,
-            Mode::Ipc => transfer.ipc(&Endpoint::discover().ok_or("MDM IPC unavailable")?, emit)?,
+            Mode::Ipc => {
+                transfer.ipc(&Endpoint::discover(env).ok_or("MDM IPC unavailable")?, emit)?
+            }
         }
         verify(&file, &checksum, stop)?;
         process::checked(stop)?;
@@ -434,6 +495,78 @@ printf '%s\n' '{"event":"done","size":4}'
     }
 
     #[test]
+    fn ipc_resolves_portable_profiles_without_leaking_the_token() {
+        let temp = tempfile::tempdir().unwrap();
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let mut env = Environment::at(temp.path());
+        let portable = env.root.join("apps/misterdownloadmanager/current/data");
+        let blank = temp.path().join("empty");
+        fs::create_dir_all(&portable).unwrap();
+        fs::write(
+            portable.join("ipc.json"),
+            json!({"port":port,"token":"session-secret"}).to_string(),
+        )
+        .unwrap();
+        env.mdm = Some(env.root.join("shims/misterdownloadmanager-cli.exe"));
+        assert_eq!(Endpoint::for_profile(&env, None).unwrap().port, port);
+        assert!(Endpoint::for_profile(&env, Some(blank)).is_none());
+        assert!(
+            !serde_json::to_string(&env)
+                .unwrap()
+                .contains("session-secret")
+        );
+        let other = temp.path().join("便携版/data");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::rename(portable, &other).unwrap();
+        env.mdm = Some(temp.path().join("便携版/misterdownloadmanager-cli.exe"));
+        assert_eq!(Endpoint::for_profile(&env, None).unwrap().port, port);
+        env.mdm = None;
+        assert_eq!(
+            Endpoint::for_profile(&env, Some(other.clone()))
+                .unwrap()
+                .port,
+            port
+        );
+        fs::write(
+            other.join("ipc.json"),
+            json!({"port":port,"token":""}).to_string(),
+        )
+        .unwrap();
+        assert!(Endpoint::from_dir(other).is_none());
+    }
+
+    #[test]
+    fn lost_handover_ack_is_retried_once_with_the_same_id() {
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = Endpoint {
+            token: "test".into(),
+            port: server.local_addr().unwrap().port(),
+        };
+        let worker = thread::spawn(move || {
+            let mut previous = String::new();
+            for index in 0..2 {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                if index == 0 {
+                    previous = line;
+                    continue;
+                }
+                assert_eq!(previous, line);
+                writeln!(stream, "ok").unwrap();
+            }
+        });
+        assert_eq!(
+            endpoint
+                .request(json!({"url":"https://example.org","id":"test-1"}))
+                .unwrap(),
+            Value::Null
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn ipc_waits_for_only_its_own_download() {
         let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let endpoint = Endpoint {
@@ -451,6 +584,8 @@ printf '%s\n' '{"event":"done","size":4}'
                     0 => json!({"downloads":[]}),
                     1 => {
                         assert_eq!(value["name"], "item.zip");
+                        assert_eq!(value["id"].as_str().unwrap().len(), 64);
+                        assert!(value.get("checksum").is_none());
                         json!({"id":7})
                     }
                     2 => {

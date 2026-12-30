@@ -136,16 +136,24 @@ export function App({ initial }: { initial: Initial }) {
       fail(e)
     })
   }, [client, fail])
-  const configure: Pilot['configure'] = async (changes) => {
-    try {
-      const next = { ...prefs, ...changes }
-      client.mode.mica = await client.configure(next)
-      setPrefs(next)
-      return true
-    } catch (error) {
-      fail(error)
-      return false
-    }
+  // Native writes can resolve a frame or two after another setting changes.
+  // Merge each patch against the last successful write, in click order.
+  const saved = useRef(initial.settings)
+  const pendingSave = useRef(Promise.resolve(true))
+  const configure: Pilot['configure'] = (changes) => {
+    pendingSave.current = pendingSave.current.then(async () => {
+      try {
+        const next = { ...saved.current, ...changes }
+        client.mode.mica = await client.configure(next)
+        saved.current = next
+        setPrefs(next)
+        return true
+      } catch (error) {
+        fail(error)
+        return false
+      }
+    })
+    return pendingSave.current
   }
   useEffect(() => {
     const systemTheme = matchMedia('(prefers-color-scheme: dark)')
@@ -262,6 +270,13 @@ export function App({ initial }: { initial: Initial }) {
     try {
       const ids = await client.enqueue(requests)
       show(null)
+      if (page === 'tasks' && ids.length) {
+        navigate((current) =>
+          current.serial === route.serial
+            ? { page: 'tasks', query: '', serial: current.serial + 1, taskId: ids[0] }
+            : current,
+        )
+      }
       setToast({
         message: t(`已加入 ${ids.length} 项任务`, `${ids.length} task(s) queued`),
         error: false,

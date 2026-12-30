@@ -55,6 +55,35 @@ test('search, keyboard focus, selection, manifest, favorites and panel toggle', 
   await expect(page.locator('.package-row')).toHaveCount(1)
 })
 
+test('keyboard filters keep native select behavior and return focus on Escape', async ({ page }) => {
+  const trigger = button(page, '筛选')
+  await trigger.click()
+  await expect(page.locator('.filter-menu')).toBeVisible()
+  await page.keyboard.press('ArrowUp')
+  const scope = page.getByRole('combobox', { name: '范围' })
+  await expect(scope).toBeFocused()
+  // Headless platforms use different native pickers. Check that the menu
+  // passes the arrow through, then make the selection via the control.
+  const allowed = await scope.evaluate((el) =>
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    ),
+  )
+  expect(allowed).toBe(true)
+  await expect(scope).toBeFocused()
+  await scope.selectOption('user')
+  await expect(scope).toHaveValue('user')
+  await expect(scope).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.popup')).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.press('Enter')
+  await page.keyboard.press('ArrowDown')
+  await expect(button(page, '重置')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.popup')).toHaveCount(0)
+})
+
 test('group, sort, select range, cancel confirmations and open context actions', async ({ page }) => {
   await button(page, '平铺列表').click()
   await expect(page.locator('.group-row')).toHaveCount(0)
@@ -92,6 +121,7 @@ test('updating all excludes held versions, cancellation and retry are scoped to 
   await expect(page.locator('.task-tile .succeeded')).toHaveCount(3, { timeout: 12000 })
   await button(page, '重试').click()
   await expect(page.locator('.task-tile .succeeded')).toHaveCount(4, { timeout: 7000 })
+  await expect(page.locator('.task-detail .phase')).toHaveText('已完成')
   await button(page, '清空已结束的任务记录').click()
   await expect(page.locator('.task-tile')).toHaveCount(0)
   await nav(page, '更新').click()

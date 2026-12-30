@@ -304,8 +304,8 @@ export function Preferences() {
                 detail={
                   prefs.mode === 'ipc'
                     ? t(
-                        '需要 MDM 已运行并启用自动化 API。',
-                        'Requires a running MDM app with its automation API enabled.',
+                        '请先运行 MDM，再执行 misterdownloadmanager-cli api on 开启自动化接口。',
+                        'Start MDM, then run misterdownloadmanager-cli api on to enable its automation API.',
                       )
                     : t(
                         '通过独立命令行进程下载并校验文件。',
@@ -326,7 +326,7 @@ export function Preferences() {
             )}
             <Setting
               label="Mister Download Manager"
-              detail={`CLI · ${env.mdm ? t('已检测到', 'Detected') : t('未检测到', 'Missing')}     IPC · ${env.ipc ? t('可用', 'Available') : t('未连接', 'Offline')}`}
+              detail={`CLI · ${env.mdm ? t('已检测到', 'Detected') : t('未检测到', 'Missing')}     IPC · ${env.ipc ? t('已连接', 'Connected') : t('未连接', 'Offline')}`}
             >
               {!env.mdm && env.winget ? (
                 <Button icon={Download} onClick={() => submit([{ kind: 'installMdm' }])}>

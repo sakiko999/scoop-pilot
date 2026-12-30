@@ -1,13 +1,14 @@
 // Windows CI only. A private Scoop installation in RUNNER_TEMP uses a
 // disposable, locally served text file. No user packages or network buckets.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { chromium } from 'playwright'
 
 if (process.platform !== 'win32' || !process.env.RUNNER_TEMP || !process.env.GITHUB_ACTIONS)
@@ -133,6 +134,45 @@ async function waitFor(fn, label, timeout = 45000) {
   }
   throw Error(`Timed out waiting for ${label}`)
 }
+// Exercise the other download path with a real, disposable MDM process.
+// No remote control, network listeners or automation settings outside this
+// runner's private data directory. Never print ipc.json or its token.
+async function withRunningMdm(cli, test) {
+  const bin = dirname(cli)
+  assert.ok(bin.startsWith(join(process.env.RUNNER_TEMP, 'pilot-downloader')))
+  const data = join(bin, 'data')
+  const downloads = join(temp, 'mdm downloads')
+  await Promise.all([mkdir(data, { recursive: true }), mkdir(downloads)])
+  const env = { ...environment, MDM_DATA_DIR: data, MDM_REMOTE: 'off', MDM_ARIA2: 'off' }
+  const mdm = spawn(
+    join(bin, 'misterdownloadmanager.exe'),
+    ['--headless', '--data', data, '--downloads', downloads, '--listen', '127.0.0.1'],
+    { env, stdio: 'ignore' },
+  )
+  const api = (state) => promisify(execFile)(cli, ['api', state], { env, timeout: 12000 })
+  let enabled = false
+  try {
+    await waitFor(
+      async () => {
+        if (mdm.exitCode !== null) throw Error(`MDM exited with ${mdm.exitCode}`)
+        try {
+          const session = JSON.parse(await readFile(join(data, 'ipc.json'), 'utf8'))
+          return session.pid === mdm.pid
+        } catch {
+          return false
+        }
+      },
+      'private MDM instance',
+      20000,
+    )
+    await api('on')
+    enabled = true
+    await test()
+  } finally {
+    if (enabled) await api('off').catch(() => {})
+    if (mdm.exitCode === null) mdm.kill()
+  }
+}
 try {
   const endpoint = `http://127.0.0.1:${port}`
   await waitFor(async () => {
@@ -211,7 +251,18 @@ try {
   await waitFor(async () => (await state()).packages[0].updatable, 'catalog refresh')
   await assert.rejects(invoke('enqueue', { requests: [{ kind: 'update', id }] }))
   await run('unhold', () => button('解除锁定').click())
-  await run('update', () => button('更新至 2.0.0').click())
+  await withRunningMdm(cli, async () => {
+    const before = transfers
+    await invoke('configure', {
+      settings: { ...settings, backend: 'mdm', mode: 'ipc', cli },
+    })
+    await invoke('refresh')
+    await waitFor(async () => (await state()).environment.ipc, 'portable MDM discovery')
+    await run('update', () => button('更新至 2.0.0').click())
+    assert.ok(transfers > before, 'Missing MDM IPC download')
+    assert.equal(await readFile(join(root, 'apps', app, 'current', 'pilot.txt'), 'utf8'), payload)
+    console.log('Verified running MDM app → IPC → Scoop update')
+  })
   assert.equal((await installed()).version, '2.0.0')
   assert.deepEqual((await installed()).previous, ['1.0.0'])
   await page.screenshot({ path: join(screenshots, 'installed.png') })

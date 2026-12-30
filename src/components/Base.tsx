@@ -91,31 +91,50 @@ export function Popup({
       ),
     )
     setPos({ left, top })
-    element.focus()
   }, [anchor.x, anchor.y, anchor.right, anchor.top])
+  useLayoutEffect(() => {
+    if (!pos.visibility) ref.current?.focus({ preventScroll: true })
+  }, [pos.visibility])
   useEffect(() => {
-    const outside = (event: PointerEvent) => {
+    const outside = (event: PointerEvent | FocusEvent) => {
       if (!ref.current?.contains(event.target as Node) && !trigger?.contains(event.target as Node))
         onClose()
     }
     const key = (e: KeyboardEvent) => {
+      const popup = ref.current
+      if (!popup || e.isComposing) return
       if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-      if (['ArrowDown', 'ArrowUp'].includes(e.key) && ref.current) {
-        const items = Array.from(ref.current.querySelectorAll<HTMLElement>('button:not(:disabled)'))
-        const index = items.indexOf(document.activeElement as HTMLElement)
-        items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
         e.preventDefault()
         e.stopPropagation()
+        onClose()
+        trigger?.focus({ preventScroll: true })
+        return
       }
+      if (
+        !popup.contains(e.target as Node) ||
+        !(e.target instanceof HTMLElement) ||
+        e.target.matches('input,select,textarea,[contenteditable]')
+      )
+        return
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const items = Array.from(
+        popup.querySelectorAll<HTMLElement>('button:enabled,select:enabled,input:enabled'),
+      )
+      if (!items.length) return
+      const index = items.indexOf(e.target)
+      const next =
+        e.key === 'ArrowDown' ? (index + 1) % items.length : index <= 0 ? items.length - 1 : index - 1
+      items[next].focus()
+      e.preventDefault()
+      e.stopPropagation()
     }
     window.addEventListener('pointerdown', outside)
+    window.addEventListener('focusin', outside)
     window.addEventListener('keydown', key, true)
     window.addEventListener('resize', onClose)
     return () => {
       window.removeEventListener('pointerdown', outside)
+      window.removeEventListener('focusin', outside)
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('resize', onClose)
     }

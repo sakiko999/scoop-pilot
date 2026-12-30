@@ -35,7 +35,7 @@ import { pages } from '../lib/types.ts'
 import { Menu, MenuItem, Tool } from './Base.tsx'
 
 export function Titlebar({ setQuery, dark }: { setQuery: (value: string) => void; dark: boolean }) {
-  const { prefs, query, page, t, configure, go } = usePilot()
+  const { prefs, query, page, t, configure, go, client } = usePilot()
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     if (!desktop) return
@@ -95,15 +95,25 @@ export function Titlebar({ setQuery, dark }: { setQuery: (value: string) => void
         )}
       </label>
       <div className="caption">
+        {client.mode.demo && (
+          <Tool
+            label={dark ? t('切换浅色', 'Switch to light') : t('切换深色', 'Switch to dark')}
+            icon={dark ? Sun : Moon}
+            kind="quiet"
+            onClick={() => void configure({ theme: dark ? 'light' : 'dark' })}
+          />
+        )}
         {native ? (
           <>
-            <Tool
-              icon={prefs.pinned ? PinOff : Pin}
-              selected={prefs.pinned}
-              label={prefs.pinned ? t('取消置顶', 'Unpin') : t('窗口置顶', 'Always on top')}
-              kind="quiet"
-              onClick={() => void configure({ pinned: !prefs.pinned })}
-            />
+            {!client.mode.demo && (
+              <Tool
+                icon={prefs.pinned ? PinOff : Pin}
+                selected={prefs.pinned}
+                label={prefs.pinned ? t('取消置顶', 'Unpin') : t('窗口置顶', 'Always on top')}
+                kind="quiet"
+                onClick={() => void configure({ pinned: !prefs.pinned })}
+              />
+            )}
             <Tool
               label={t('最小化', 'Minimize')}
               icon={Minus}
@@ -125,23 +135,15 @@ export function Titlebar({ setQuery, dark }: { setQuery: (value: string) => void
             />
           </>
         ) : (
-          <>
-            <Tool
-              label={dark ? t('切换浅色', 'Switch to light') : t('切换深色', 'Switch to dark')}
-              icon={dark ? Sun : Moon}
-              kind="quiet"
-              onClick={() => void configure({ theme: dark ? 'light' : 'dark' })}
-            />
-            <Tool
-              label={t('切换全屏', 'Toggle full screen')}
-              icon={Maximize}
-              kind="quiet"
-              onClick={() => {
-                if (document.fullscreenElement) void document.exitFullscreen()
-                else void document.documentElement.requestFullscreen()
-              }}
-            />
-          </>
+          <Tool
+            label={t('切换全屏', 'Toggle full screen')}
+            icon={Maximize}
+            kind="quiet"
+            onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen()
+              else void document.documentElement.requestFullscreen()
+            }}
+          />
         )}
       </div>
     </header>

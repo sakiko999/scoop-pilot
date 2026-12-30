@@ -53,10 +53,41 @@ test('a failed task shows its log and can be retried without replaying its batch
   await expect(page.locator('.task-detail .phase')).toHaveText('失败')
   await expect(page.locator('.task-detail .inline-alert')).toContainText('Checksum mismatch')
   await expect(page.locator('.terminal')).toContainText('Integrity check failed')
+  await page.getByRole('button', { name: '失败', exact: true }).click()
+  await page.locator('.task-tile').click()
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('.task-tile')).toHaveCount(2)
   await expect(page.locator('.task-tile .succeeded')).toHaveCount(1)
   await expect(page.locator('.task-tile .failed')).toHaveCount(1)
+  await expect(page.locator('.task-detail .phase')).toHaveText('已完成')
+  await expect(page.locator('.task-detail .inline-alert')).toHaveCount(0)
+})
+test('slow preference writes preserve rapid edits and survive a reload', async ({ page }) => {
+  await fixture(
+    page,
+    `
+    const save = client.configure
+    client.configure = async (next) => {
+      await new Promise((resolve)=>setTimeout(resolve,220))
+      return save(next)
+    }
+  `,
+  )
+  await page.keyboard.press('Control+7')
+  await page.getByRole('button', { name: '深色', exact: true }).click()
+  const overview = page.getByRole('switch', { name: '显示概览' })
+  const panel = page.getByRole('switch', { name: '显示详情栏' })
+  await overview.click()
+  await panel.click()
+  await expect(panel).toHaveAttribute('aria-checked', 'false')
+  await expect(overview).toHaveAttribute('aria-checked', 'false')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.reload()
+  await expect(page.locator('.app')).toBeVisible()
+  await page.keyboard.press('Control+7')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(panel).toHaveAttribute('aria-checked', 'false')
+  await expect(overview).toHaveAttribute('aria-checked', 'false')
 })
 test('a 12,000 item catalog retains bounded DOM size, search, and keyboard navigation', async ({
   page,

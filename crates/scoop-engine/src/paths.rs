@@ -78,7 +78,7 @@ fn architecture() -> &'static str {
     }
 }
 
-fn find_mdm(root: &Path, settings: &Settings) -> Option<PathBuf> {
+fn find_mdm(root: &Path, global: &Path, settings: &Settings) -> Option<PathBuf> {
     let exe = "misterdownloadmanager-cli.exe";
     if let Some(path) = &settings.cli {
         return (path.is_absolute()
@@ -91,6 +91,9 @@ fn find_mdm(root: &Path, settings: &Settings) -> Option<PathBuf> {
     [
         on_path(exe),
         Some(root.join("shims").join(exe)),
+        Some(root.join("apps/misterdownloadmanager/current").join(exe)),
+        Some(global.join("shims").join(exe)),
+        Some(global.join("apps/misterdownloadmanager/current").join(exe)),
         env_path("LOCALAPPDATA").map(|p| p.join("Programs/Mister Download Manager").join(exe)),
         env_path("LOCALAPPDATA").map(|p| p.join("Mister Download Manager").join(exe)),
         env_path("ProgramFiles").map(|p| p.join("Mister Download Manager").join(exe)),
@@ -139,9 +142,9 @@ impl Environment {
             .or_else(|| config_path(&values, "cache_path"))
             .unwrap_or_else(|| root.join("cache"));
         let mut system = Self::from_paths(root, global, cache, config, &values);
-        system.mdm = find_mdm(&system.root, settings);
+        system.mdm = find_mdm(&system.root, &system.global, settings);
         system.winget = on_path("winget.exe");
-        system.ipc = crate::mdm::ipc_available();
+        system.ipc = crate::mdm::ipc_available(&system);
         system
     }
 

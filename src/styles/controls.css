@@ -179,6 +179,7 @@
 }
 .select select,
 .field input,
+.proxy-edit input,
 .edit-line input {
   padding: 0 10px;
   height: 32px;
@@ -206,6 +207,7 @@
   pointer-events: none;
 }
 .field input:focus,
+.proxy-edit input:focus,
 .edit-line input:focus {
   outline: none;
   background: var(--high);

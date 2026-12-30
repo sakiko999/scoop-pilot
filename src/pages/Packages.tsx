@@ -471,6 +471,9 @@ export function Packages({
               <Button kind="primary" onClick={() => go('settings')}>
                 {t('打开设置', 'Open settings')}
               </Button>
+              {env.winget && (
+                <Button onClick={() => go('winget')}>{t('使用 WinGet', 'Use WinGet')}</Button>
+              )}
               <Button onClick={() => open({ kind: env.scoop ? 'powershell' : 'scoop' })}>
                 {t('查看官方安装指南', 'Installation guide')}
               </Button>
@@ -653,6 +656,11 @@ export function Packages({
                   filteredLabel ? (
                     <div className="button-row">
                       <Button onClick={() => go(page)}>{t('清除条件', 'Reset')}</Button>
+                      {env.winget && query.trim() && (
+                        <Button onClick={() => go('winget', { query: query.trim() })}>
+                          {t('在 WinGet 搜索', 'Search WinGet')}
+                        </Button>
+                      )}
                       {!discover && query && (
                         <Button kind="primary" onClick={() => go('discover', { query })}>
                           {t('在发现中搜索', 'Search Discover')}

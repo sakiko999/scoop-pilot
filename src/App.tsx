@@ -21,12 +21,13 @@ import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
 import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
-import { pages } from './lib/types.ts'
+import { pages, shortcuts } from './lib/types.ts'
 import { Buckets } from './pages/Buckets.tsx'
 import { Cache } from './pages/Cache.tsx'
 import { Packages } from './pages/Packages.tsx'
 import { About, Preferences } from './pages/Preferences.tsx'
 import { Tasks } from './pages/Tasks.tsx'
+import { WinGet } from './pages/WinGet.tsx'
 
 type Route = {
   page: Page
@@ -34,7 +35,9 @@ type Route = {
   bucket?: string
   packageId?: string
   taskId?: number
+  section?: 'github-acceleration'
   serial: number
+  search?: { term: string }
 }
 type Dialog =
   | { kind: 'submit'; requests: Request[] }
@@ -47,7 +50,8 @@ type Initial = { client: Client; catalog: Catalog; settings: Settings; tasks: Ta
 type Toast = { message: string; error: boolean; link?: number }
 const needsConfirmation = (req: Request) =>
   ['uninstall', 'cleanup', 'removeBucket', 'clearCache', 'addBucket', 'installMdm'].includes(req.kind) ||
-  (req.kind === 'reset' && !!req.version)
+  (req.kind === 'reset' && !!req.version) ||
+  ['wingetInstall', 'wingetUpgrade', 'wingetUninstall'].includes(req.kind)
 
 function description(req: Request, t: Translate) {
   switch (req.kind) {
@@ -76,6 +80,17 @@ function description(req: Request, t: Translate) {
         '已安装的软件会保留。重新添加此源之前，相关软件可能无法获得更新。',
         'Installed apps remain. Updates may be unavailable until this bucket is added again.',
       )
+    case 'wingetUninstall':
+      return t(
+        'WinGet 将运行此程序的卸载器。请先保存工作，卸载器可能同时移除程序数据。',
+        'WinGet will run the uninstaller. Save your work first. Application data may be removed.',
+      )
+    case 'wingetInstall':
+    case 'wingetUpgrade':
+      return t(
+        '将使用 WinGet 社区源并接受下列软件包和来源的协议。请先在软件详情中核对发布者和许可。安装时可能需要管理员授权。',
+        'This uses the WinGet community source and accepts the listed packages’ and source agreements. Check the publisher and license in Details. Windows may ask for administrator approval.',
+      )
     case 'installMdm':
       return t(
         '将使用 WinGet 安装并接受其软件包和来源协议。请先阅读相关协议。',
@@ -103,6 +118,7 @@ export function App({ initial }: { initial: Initial }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [dialog, show] = useState<Dialog | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [wingetRefresh, refreshWinGet] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [darkSystem, system] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && darkSystem)
@@ -129,15 +145,23 @@ export function App({ initial }: { initial: Initial }) {
   )
   const go: Pilot['go'] = useCallback((page, options = {}) => {
     show(null)
-    navigate((prev) => ({ page, query: '', ...options, serial: prev.serial + 1 }))
+    navigate((prev) => ({
+      page,
+      query: '',
+      ...options,
+      serial: prev.serial + 1,
+      search: page === 'winget' && options.query ? { term: options.query } : undefined,
+    }))
   }, [])
+  const setQuery = (query: string) => navigate((r) => ({ ...r, query }))
   const refresh = useCallback(() => {
+    if (page === 'winget') refreshWinGet((v) => v + 1)
     setRefreshing(true)
     client.refresh().catch((e) => {
       setRefreshing(false)
       fail(e)
     })
-  }, [client, fail])
+  }, [client, fail, page])
   // Native writes can resolve a frame or two after another setting changes.
   // Merge each patch against the last successful write, in click order.
   const saved = useRef(initial.settings)
@@ -229,10 +253,10 @@ export function App({ initial }: { initial: Initial }) {
   useEffect(() => {
     if (!prefs.refreshMinutes) return
     const id = setInterval(() => {
-      if (!document.hidden && !jobsRef.current.some(active)) refresh()
+      if (page !== 'winget' && !document.hidden && !jobsRef.current.some(active)) refresh()
     }, prefs.refreshMinutes * 60000)
     return () => clearInterval(id)
-  }, [prefs.refreshMinutes, refresh])
+  }, [prefs.refreshMinutes, refresh, page])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => setToast(null), toast.error ? 6500 : 3100)
@@ -255,9 +279,9 @@ export function App({ initial }: { initial: Initial }) {
       } else if (key === 'f1') {
         event.preventDefault()
         show({ kind: 'help' })
-      } else if (ctrl && /^[1-8]$/.test(key)) {
+      } else if (ctrl && /^[1-9]$/.test(key)) {
         event.preventDefault()
-        go(pages[Number(key) - 1])
+        go(shortcuts[Number(key) - 1])
       } else if (ctrl && key === 'tab') {
         event.preventDefault()
         go(pages[(pages.indexOf(page) + (event.shiftKey ? -1 : 1) + pages.length) % pages.length])
@@ -343,6 +367,7 @@ export function App({ initial }: { initial: Initial }) {
     t,
     page,
     query,
+    setQuery,
     catalog,
     jobs,
     speeds,
@@ -378,7 +403,8 @@ export function App({ initial }: { initial: Initial }) {
   }
   const close = () => show(null)
   const req = dialog?.kind === 'submit' ? dialog.requests[0] : undefined
-  const destructive = req && ['removeBucket', 'cleanup', 'uninstall', 'clearCache'].includes(req.kind)
+  const destructive =
+    req && ['removeBucket', 'cleanup', 'uninstall', 'clearCache', 'wingetUninstall'].includes(req.kind)
   const actions = (ok: () => void, label: string, danger = false) => (
     <>
       <Button onClick={close}>{t('取消', 'Cancel')}</Button>
@@ -390,9 +416,14 @@ export function App({ initial }: { initial: Initial }) {
   return (
     <PilotContext.Provider value={ctx}>
       <div className={`app${prefs.compact ? ' compact' : ''}`}>
-        <Titlebar dark={dark} setQuery={(query) => navigate((r) => ({ ...r, query }))} />
+        <Titlebar
+          dark={dark}
+          onSearch={() => navigate((r) => ({ ...r, search: { term: r.query.trim() } }))}
+        />
         {isPackages(page) ? (
           <Packages key={route.serial} initialBucket={route.bucket} initialItem={route.packageId} />
+        ) : page === 'winget' ? (
+          <WinGet key={route.serial} search={route.search} refreshId={wingetRefresh} />
         ) : page === 'tasks' ? (
           <Tasks key={route.serial} initialTask={route.taskId} />
         ) : page === 'buckets' ? (
@@ -400,7 +431,7 @@ export function App({ initial }: { initial: Initial }) {
         ) : page === 'cache' ? (
           <Cache />
         ) : page === 'settings' ? (
-          <Preferences />
+          <Preferences section={route.section} />
         ) : (
           <About />
         )}
@@ -493,7 +524,7 @@ export function App({ initial }: { initial: Initial }) {
           <p>{targetName(dialog.task.request, t)}</p>
           <p>
             {t(
-              '强制结束执行中的进程可能留下未完成的安装，之后可能需要用 Scoop 修复。',
+              '强制结束执行中的进程可能留下未完成的安装，之后可能需要重新安装。',
               'Stopping a running command can leave an incomplete installation requiring repair.',
             )}
           </p>
@@ -503,10 +534,12 @@ export function App({ initial }: { initial: Initial }) {
         <Modal title={t('键盘快捷键', 'Keyboard shortcuts')} icon={Keyboard} onClose={close}>
           <div className="shortcuts">
             {[
-              ['Ctrl+1 – 8', t('切换页面', 'Switch page')],
+              ['Ctrl+1 – 8', t('切换页面', 'Switch pages')],
+              ['Ctrl+9', 'WinGet'],
+              ['Ctrl+F ↵', t('在 WinGet 页在线搜索', 'Search online on WinGet')],
               ['Ctrl+Tab', t('下一个页面', 'Next page')],
               ['Ctrl+F   /', t('聚焦搜索', 'Focus search')],
-              ['F5', t('刷新本地列表', 'Refresh local catalog')],
+              ['F5', t('刷新当前列表', 'Refresh current list')],
               ['↑   ↓', t('移动选择', 'Move selection')],
               ['Enter', t('显示详情', 'Show details')],
               ['Space', t('勾选当前行', 'Check row')],

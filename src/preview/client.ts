@@ -1,11 +1,13 @@
 import { active, command } from '../lib/catalog.ts'
 import type { Client, Mode, Notice, Request, Settings, Task } from '../lib/types.ts'
 import { baseSettings, demoCatalog } from './catalog.ts'
+import { winGetDemo } from './winget.ts'
 
 const pause = (delay: number) => new Promise((resolve) => setTimeout(resolve, delay))
 const address: Record<string, string> = {
   repo: 'https://github.com/sakiko999/scoop-pilot',
   scoop: 'https://scoop.sh/',
+  winget: 'https://learn.microsoft.com/windows/package-manager/winget/',
   powershell:
     'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows',
   mdm: 'https://github.com/anefzaoui/misterdownloadmanager',
@@ -15,6 +17,7 @@ const address: Record<string, string> = {
 
 export function previewClient(mode: Mode): Client {
   const data = demoCatalog()
+  const winget = winGetDemo()
   let settings = { ...baseSettings }
   try {
     settings = { ...settings, ...JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}') }
@@ -31,6 +34,7 @@ export function previewClient(mode: Mode): Client {
   }
 
   function apply(req: Request) {
+    if (req.kind.startsWith('winget')) return winget.apply(req)
     if ('id' in req) {
       const p = item(req.id)
       if (!p) throw Error(t('软件包已移除', 'Package removed'))
@@ -126,11 +130,20 @@ export function previewClient(mode: Mode): Client {
         t('预览模式 · 不会修改本机', 'Preview · No changes to your system'),
         `> ${command(req) || 'cache'}`,
       ]
+      if (
+        settings.ghproxyEnabled &&
+        'id' in req &&
+        ['install', 'update', 'download', 'wingetInstall', 'wingetUpgrade'].includes(req.kind) &&
+        /(?:powertoys|git$|hexyl|githubdesktop|ripgrep)/i.test(req.id)
+      )
+        next.logs.push(
+          t('GHProxy · 模拟校验，不发送网络请求', 'GHProxy · Simulated verification, no requests sent'),
+        )
       notify('tasks')
       await pause(260)
       const cancelled = () => !active(next)
       if (cancelled()) continue
-      if (['install', 'update', 'download'].includes(req.kind)) {
+      if (['install', 'update', 'download', 'wingetInstall', 'wingetUpgrade'].includes(req.kind)) {
         next.phase = 'downloading'
         for (let step = 0; step <= 12 && !cancelled(); step++) {
           next.progress = {
@@ -166,6 +179,7 @@ export function previewClient(mode: Mode): Client {
   }
   return {
     mode,
+    ...winget.api,
     settings: async () => ({ ...settings }),
     configure: async (value: Settings) => {
       settings = { ...value }

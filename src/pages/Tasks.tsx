@@ -22,6 +22,7 @@ import { PackageIcon } from '../components/Icon.tsx'
 import { active, bytes, clock, command, phaseName, requestName, targetName } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
 import type { Task } from '../lib/types.ts'
+import { appIcon } from '../lib/winget.ts'
 
 function PhaseIcon({ task }: { task: Task }) {
   const Icon =
@@ -172,7 +173,11 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                   {'id' in task.request ? (
                     <PackageIcon
                       size={26}
-                      name={task.request.id.split('/').pop()?.replace('@global', '') ?? ''}
+                      name={
+                        task.request.kind.startsWith('winget')
+                          ? appIcon(task.request.id)
+                          : (task.request.id.split('/').pop()?.replace('@global', '') ?? '')
+                      }
                     />
                   ) : (
                     <ListRestart size={24} />

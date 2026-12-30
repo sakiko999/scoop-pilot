@@ -95,8 +95,13 @@ impl Index {
         if self.results.len() + search.packages.len() > 4096 {
             self.results.clear()
         }
-        self.results
-            .extend(search.packages.iter().map(|p| p.id.clone()));
+        self.results.extend(
+            search
+                .packages
+                .iter()
+                .filter(|p| !p.multiple)
+                .map(|p| p.id.clone()),
+        );
     }
     pub fn contains(&self, id: &str) -> bool {
         self.installed.contains_key(id) || self.results.contains(id)
@@ -339,10 +344,92 @@ fn table(text: &str, upgrades: bool) -> Result<WinGetSearch, String> {
     Ok(out)
 }
 
+// Older WinGet releases print uncorrelated ARP records even with --source
+// and ellipsize long IDs on redirected output. The official source export
+// gives us unabridged identifiers. Never guess one from a displayed prefix.
+fn exported(exe: &Path, stop: &AtomicBool) -> Result<serde_json::Value, String> {
+    let dir = tempfile::Builder::new()
+        .prefix("pilot-catalog-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let path = dir.path().join("winget.json");
+    let out = path.to_str().ok_or("Invalid temporary filename")?;
+    read(
+        exe,
+        &["export", "--include-versions", "--output", out],
+        stop,
+    )?;
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_OUTPUT as u64 {
+        return Err("WinGet export exceeds 4 MiB".into());
+    }
+    crate::read_json(&path).map_err(|e| e.to_string())
+}
+
+fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), String> {
+    let groups = data["Sources"].as_array().ok_or("Missing WinGet sources")?;
+    let source = groups.iter().find(|s| {
+        s["SourceDetails"]["Name"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("winget"))
+    });
+    if groups.is_empty() && list.packages.is_empty() {
+        list.ignored = 0;
+        return Ok(());
+    }
+    let entries = source
+        .and_then(|s| s["Packages"].as_array())
+        .ok_or("Missing WinGet community export")?;
+    let mut ids = HashSet::new();
+    let mut known: HashMap<_, _> = list
+        .packages
+        .drain(..)
+        .map(|p| (p.id.to_ascii_lowercase(), p))
+        .collect();
+    list.ignored = 0;
+    for entry in entries {
+        let Some(id) = entry["PackageIdentifier"].as_str().filter(|v| valid_id(v)) else {
+            list.ignored += 1;
+            continue;
+        };
+        let key = id.to_ascii_lowercase();
+        if !ids.insert(key.clone()) {
+            if let Some(item) = list
+                .packages
+                .iter_mut()
+                .find(|p| p.id.eq_ignore_ascii_case(id))
+            {
+                item.multiple = true
+            }
+            continue;
+        }
+        if let Some(mut item) = known.remove(&key) {
+            item.id = id.to_owned();
+            list.packages.push(item)
+        } else if let Some(version) = entry["Version"].as_str().filter(|v| !v.is_empty()) {
+            list.packages.push(WinGetItem {
+                id: id.into(),
+                name: id.into(),
+                version: version.into(),
+                available: None,
+                multiple: false,
+            })
+        } else {
+            list.ignored += 1
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn inventory(exe: &Path) -> Result<WinGetCatalog, String> {
     let stop = AtomicBool::new(false);
     let version = read(exe, &["--version"], &stop)?.trim().to_owned();
     let mut list = table(&read(exe, &["list"], &stop)?, false)?;
+    if list.ignored > 0
+        && let Ok(data) = exported(exe, &stop)
+    {
+        // Keep the conservative table if an older client cannot export.
+        let _ = reconcile(&mut list, &data);
+    }
     // The ordinary list reports updates even for pinned packages. Ask
     // WinGet separately for the set it considers eligible for upgrades.
     let updates = read(exe, &["list", "--upgrade-available"], &stop).and_then(|v| table(&v, true));
@@ -682,6 +769,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn legacy_exports_restore_long_identifiers_without_promoting_local_entries() {
+        let mut list=table("Name                 Id                      Version\n------------------------------------------------------------\nGit                  Git.Git                 2.50\nLocal helper         Local.Helper            1.0\nLocal MSI            ARP\\Machine\\x64\\…       1.0\nLong                 Long.IdThatDoesNotFi…   2.0\n",false).unwrap();
+        assert_eq!(list.packages.len(), 2);
+        assert_eq!(list.ignored, 2);
+        let data = serde_json::json!({"Sources":[
+            {"SourceDetails":{"Name":"msstore"},"Packages":[{"PackageIdentifier":"Extra.Tool","Version":"1"}]},
+            {"SourceDetails":{"Name":"winget"},"Packages":[{"PackageIdentifier":"Git.Git","Version":"2.50"},{"PackageIdentifier":"Long.IdThatDoesNotFitInTheColumn","Version":"2.0"}]}]});
+        reconcile(&mut list, &data).unwrap();
+        assert_eq!(list.packages.len(), 2);
+        assert_eq!(list.ignored, 0);
+        assert_eq!(list.packages[0].name, "Git");
+        assert_eq!(list.packages[1].id, "Long.IdThatDoesNotFitInTheColumn");
+        assert!(list.packages.iter().all(|p| p.available.is_none()))
+    }
     #[test]
     fn parse_installer_requires_an_exact_package_and_checksum_pair() {
         let url = "https://github.com/owner/tool/releases/download/v2/installer.zip";

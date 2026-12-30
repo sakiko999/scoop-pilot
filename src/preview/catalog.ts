@@ -17,6 +17,8 @@ export const baseSettings: Settings = {
   root: null,
   backend: 'auto',
   mode: 'cli',
+  ghproxyUrl: null,
+  ghproxyEnabled: false,
   connections: 16,
   cli: null,
   proxy: null,

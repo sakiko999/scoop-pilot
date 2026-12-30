@@ -282,7 +282,7 @@ try {
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
   const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
-  await page.locator('nav button').nth(1).click()
+  await page.getByRole('navigation').getByText('发现', { exact: true }).click()
   await button(id).click()
   // A strict MDM-only download must succeed without invoking Scoop, and
   // Scoop must then use these exact bytes without a second transfer.
@@ -348,12 +348,13 @@ try {
     await button('确认').click()
   })
   assert.equal(await installed(), null)
-  await verifyWinGet({ invoke, run, snapshot })
-  await page.locator('nav button').nth(6).click()
+  await page.getByRole('navigation').getByText('设置', { exact: true }).click()
+  await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots })
+  await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   await button('深色').click()
   await page.locator('html[data-theme=dark]').waitFor()
   assert.equal((await invoke('settings')).theme, 'dark')
-  await page.locator('nav button').nth(3).click()
+  await page.getByRole('navigation').getByText('任务', { exact: true }).click()
   await page.locator('.task-detail').waitFor()
   await page.screenshot({ path: join(screenshots, 'tasks.png') })
   const [exited] = await Promise.all([

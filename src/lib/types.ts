@@ -1,8 +1,9 @@
 export type Language = 'zh-CN' | 'en-US'
 export type Translate = (zh: string, en: string) => string
 export type Page =
-  'packages' | 'discover' | 'updates' | 'tasks' | 'buckets' | 'cache' | 'settings' | 'about'
-export const pages: Page[] = [
+  'packages' | 'discover' | 'updates' | 'tasks' | 'buckets' | 'cache' | 'settings' | 'about' | 'winget'
+// Keep the original Ctrl+1 … Ctrl+8 shortcuts stable.
+export const shortcuts: Page[] = [
   'packages',
   'discover',
   'updates',
@@ -11,7 +12,9 @@ export const pages: Page[] = [
   'cache',
   'settings',
   'about',
+  'winget',
 ]
+export const pages: Page[] = [...shortcuts.slice(0, 3), 'winget', ...shortcuts.slice(3, 8)]
 export type Mode = { demo: boolean; version: string; mica: boolean }
 
 export type Settings = {
@@ -29,6 +32,8 @@ export type Settings = {
   backend: 'auto' | 'scoop' | 'mdm'
   mode: 'cli' | 'ipc'
   connections: number
+  ghproxyEnabled: boolean
+  ghproxyUrl: string | null
   cli: string | null
   proxy: string | null
   dns: string | null
@@ -97,6 +102,22 @@ export type Catalog = {
   elapsedMs: number
 }
 
+export type WinGetItem = {
+  id: string
+  name: string
+  version: string
+  available: string | null
+  multiple: boolean
+}
+export type WinGetCatalog = {
+  version: string
+  packages: WinGetItem[]
+  ignored: number
+  warning: string | null
+  checkedAt: number
+}
+export type WinGetSearch = { packages: WinGetItem[]; ignored: number; limited: boolean }
+export type WinGetAction = 'wingetInstall' | 'wingetUpgrade' | 'wingetUninstall'
 export type PackageAction =
   'install' | 'update' | 'download' | 'uninstall' | 'hold' | 'unhold' | 'reset' | 'cleanup'
 export type Request =
@@ -107,6 +128,8 @@ export type Request =
   | { kind: 'removeBucket'; name: string }
   | { kind: 'clearCache'; files: CacheFile[] }
   | { kind: 'installMdm' }
+  | { kind: WinGetAction; id: string }
+  | { kind: 'wingetSync' }
 
 export type Phase =
   'queued' | 'running' | 'downloading' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed'
@@ -129,7 +152,19 @@ export type Task = {
 }
 
 export type Target =
-  | { kind: 'root' | 'cache' | 'global' | 'repo' | 'scoop' | 'powershell' | 'guide' | 'mdm' | 'argus' }
+  | {
+      kind:
+        | 'root'
+        | 'cache'
+        | 'global'
+        | 'repo'
+        | 'scoop'
+        | 'powershell'
+        | 'guide'
+        | 'mdm'
+        | 'argus'
+        | 'winget'
+    }
   | { kind: 'app' | 'homepage'; id: string }
   | { kind: 'bucket'; name: string }
 
@@ -139,6 +174,9 @@ export interface Client {
   settings: () => Promise<Settings>
   configure: (settings: Settings) => Promise<boolean>
   catalog: () => Promise<Catalog>
+  wingetList: () => Promise<WinGetCatalog>
+  wingetSearch: (query: string) => Promise<WinGetSearch>
+  wingetShow: (id: string) => Promise<string>
   tasks: () => Promise<Task[]>
   refresh: () => Promise<void>
   enqueue: (requests: Request[]) => Promise<number[]>

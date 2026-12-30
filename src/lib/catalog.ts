@@ -67,10 +67,15 @@ export function requestName(kind: Request['kind'], t: Translate) {
     addBucket: t('添加软件源', 'Add bucket'),
     removeBucket: t('移除软件源', 'Remove bucket'),
     clearCache: t('删除缓存', 'Delete cache'),
+    wingetInstall: t('WinGet 安装', 'WinGet install'),
+    wingetUpgrade: t('WinGet 升级', 'WinGet upgrade'),
+    wingetUninstall: t('WinGet 卸载', 'WinGet uninstall'),
+    wingetSync: t('更新 WinGet 源', 'Update WinGet source'),
     installMdm: t('安装 MDM', 'Install MDM'),
   }[kind]
 }
 export function targetName(req: Request, t: Translate) {
+  if (req.kind === 'wingetSync') return 'WinGet'
   if ('id' in req)
     return (
       req.id.replace(/@global$/, t(' (全局)', ' (global)')) +
@@ -87,11 +92,27 @@ export function targetName(req: Request, t: Translate) {
   if (req.kind === 'installMdm') return 'Mister Download Manager'
   return 'Scoop'
 }
-export function command(req: Request) {
+export function command(req: Request): string {
   if (req.kind === 'addBucket') return ['scoop bucket add', req.name, req.url].filter(Boolean).join(' ')
   if (req.kind === 'removeBucket') return `scoop bucket rm ${req.name}`
   if (req.kind === 'sync') return 'scoop update'
-  if (req.kind === 'installMdm') return 'winget install --id AhmedNefzaoui.MisterDownloadManager --exact'
+  if (req.kind === 'wingetSync') return 'winget source update --name winget --disable-interactivity'
+  if (req.kind === 'installMdm')
+    return command({ kind: 'wingetInstall', id: 'AhmedNefzaoui.MisterDownloadManager' })
+  if (req.kind === 'wingetInstall' || req.kind === 'wingetUpgrade' || req.kind === 'wingetUninstall') {
+    const action = req.kind.slice(6).toLowerCase()
+    return [
+      'winget',
+      action,
+      '--id',
+      req.id,
+      '--exact --source winget --disable-interactivity',
+      action === 'install' ? '--no-upgrade' : '',
+      action === 'uninstall' ? '' : '--silent --accept-package-agreements --accept-source-agreements',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
   if (req.kind === 'clearCache') return ''
   const global = req.id.endsWith('@global')
   const id = req.id.replace(/@global$/, '')

@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronRight,
   CloudDownload,
   CodeXml,
   Download,
@@ -7,6 +8,7 @@ import {
   FileDown,
   FileUp,
   FolderOpen,
+  Globe,
   HardDrive,
   Keyboard,
   Monitor,
@@ -16,11 +18,12 @@ import {
   Sun,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import logo from '../../resources/pilot.svg'
 import { Button, Segment, Select, Switch, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
 import { usePilot } from '../lib/context.ts'
+import { proxyPrefix, publicPrefix } from '../lib/ghproxy.ts'
 import type { Settings } from '../lib/types.ts'
 
 function Setting({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
@@ -133,8 +136,117 @@ function Paths() {
   )
 }
 
-export function Preferences() {
-  const { prefs, t, configure, catalog, client, submit, importList, exportList, help, open } = usePilot()
+function GitHubAcceleration() {
+  const { prefs, t, configure, toast } = usePilot()
+  const [address, edit] = useState(prefs.ghproxyUrl ?? publicPrefix)
+  const [busy, pending] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const prefix = proxyPrefix(address)
+  const changed = prefix !== prefs.ghproxyUrl
+  const save = async (enabled: boolean, disable = false) => {
+    if (!disable && !prefix) {
+      input.current?.focus()
+      return
+    }
+    pending(true)
+    const next = disable ? prefs.ghproxyUrl : prefix
+    const ok = await configure({ ghproxyEnabled: enabled, ghproxyUrl: next })
+    pending(false)
+    if (ok) {
+      edit(next ?? publicPrefix)
+      toast(
+        enabled
+          ? t('GHProxy 已启用', 'GHProxy enabled')
+          : disable
+            ? t('已恢复直连', 'Direct downloads restored')
+            : t('已保存加速地址', 'Mirror address saved'),
+      )
+    }
+  }
+  return (
+    <>
+      <h2 className="section-heading" id="github-acceleration">
+        <Globe size={18} />
+        {t('GitHub 下载加速', 'GitHub download acceleration')}
+      </h2>
+      <div className="surface settings-group proxy-options">
+        <Setting
+          label="GHProxy"
+          detail={t(
+            '仅转发带 SHA-256 或 SHA-512 校验的公开 GitHub 下载。代理可以看到文件地址，失败后回到原下载方式。',
+            'Only public GitHub assets with SHA-256 or SHA-512 checksums. The mirror sees file URLs. Failed transfers fall back to the original downloader.',
+          )}
+        >
+          <Switch
+            label={t('启用 GHProxy', 'Enable GHProxy')}
+            value={prefs.ghproxyEnabled}
+            onChange={(v) => void save(v, !v)}
+            disabled={busy}
+          />
+        </Setting>
+        <div className="proxy-edit">
+          <div className="button-row">
+            <label htmlFor="proxy-url">{t('加速地址前缀', 'Mirror prefix')}</label>
+            <input
+              id="proxy-url"
+              ref={input}
+              spellCheck={false}
+              value={address}
+              aria-invalid={!prefix}
+              placeholder="https://proxy.example.org/gh/"
+              onChange={(e) => edit(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && prefix && !busy) void save(prefs.ghproxyEnabled)
+              }}
+            />
+            <Button
+              disabled={!prefix || !changed}
+              busy={busy}
+              icon={Check}
+              onClick={() => void save(prefs.ghproxyEnabled)}
+            >
+              {t('保存地址', 'Save URL')}
+            </Button>
+          </div>
+          {prefix ? (
+            <>
+              <small className="proxy-example">
+                {prefix === publicPrefix
+                  ? t('第三方服务示例', 'Third-party example')
+                  : t('请求示例', 'Request example')}{' '}
+                <code>{prefix}https://github.com/owner/app/releases/download/v1/app.zip</code>
+              </small>
+              {prefs.ghproxyEnabled && changed && (
+                <small>
+                  {t('当前仍在使用', 'Currently using')} {prefs.ghproxyUrl}
+                </small>
+              )}
+            </>
+          ) : (
+            <small className="proxy-error" role="alert">
+              {t(
+                '请输入不含账号、查询参数或片段的 HTTPS 地址。仅本机回环地址可用 HTTP。',
+                'Use an HTTPS URL without credentials, a query or a fragment. HTTP is only allowed for loopback.',
+              )}
+            </small>
+          )}
+          <small>
+            {t(
+              '支持 Scoop、MDM 和 WinGet，保留原始哈希。可填写自建服务，不会改动 Git 或系统代理。',
+              'Works with Scoop, MDM and WinGet. You can use your own mirror. Hashes, Git and system proxy settings stay unchanged.',
+            )}
+          </small>
+        </div>
+      </div>
+    </>
+  )
+}
+export function Preferences({ section }: { section?: 'github-acceleration' }) {
+  useLayoutEffect(() => {
+    if (section) document.getElementById(section)?.scrollIntoView({ block: 'center' })
+  }, [section])
+  const { prefs, t, configure, catalog, client, submit, importList, exportList, help, open, go } =
+    usePilot()
   const env = catalog.environment
   const toggles: [
     keyof Pick<
@@ -276,6 +388,33 @@ export function Preferences() {
             </Setting>
           </div>
           <h2 className="section-heading">
+            <Monitor size={18} />
+            WinGet
+          </h2>
+          <div className="surface settings-group">
+            <Setting
+              label={
+                env.winget
+                  ? t('已检测到 WinGet', 'WinGet detected')
+                  : t('未检测到 WinGet', 'WinGet unavailable')
+              }
+              detail={
+                env.winget ??
+                t(
+                  '安装或更新 Microsoft 应用安装程序后刷新。',
+                  'Install or update Microsoft App Installer, then refresh.',
+                )
+              }
+            >
+              <Button
+                icon={env.winget ? ChevronRight : ExternalLink}
+                onClick={() => (env.winget ? go('winget') : open({ kind: 'winget' }))}
+              >
+                {env.winget ? t('管理软件', 'Manage apps') : t('安装说明', 'Setup guide')}
+              </Button>
+            </Setting>
+          </div>
+          <h2 className="section-heading">
             <CloudDownload size={18} />
             {t('下载引擎', 'Download engine')}
           </h2>
@@ -339,6 +478,7 @@ export function Preferences() {
               )}
             </Setting>
           </div>
+          <GitHubAcceleration />
           <Paths />
         </div>
       </main>
@@ -354,7 +494,12 @@ export function About() {
         <div className="about-content">
           <img alt="" src={logo} width={74} />
           <h1>Scoop Pilot</h1>
-          <p>{t('Windows 上的 Scoop 软件包管理工具', 'A Scoop package manager for Windows')}</p>
+          <p>
+            {t(
+              'Windows 上的 Scoop 与 WinGet 软件管理工具',
+              'Manage Scoop and WinGet packages on Windows',
+            )}
+          </p>
           <small>
             v{client.mode.version} · MIT{' '}
             {client.mode.demo ? ` · ${t('交互预览', 'Interactive preview')}` : ''}
@@ -370,6 +515,7 @@ export function About() {
           <div className="surface settings-group">
             {(
               [
+                ['winget', 'WinGet', t('Windows 程序包管理器', 'Windows Package Manager')],
                 ['scoop', 'Scoop', t('安装与软件包管理', 'Installation and package management')],
                 [
                   'mdm',
@@ -386,8 +532,8 @@ export function About() {
           </div>
           <small>
             {t(
-              '软件包数据在本机读取。只有主动同步和下载等操作才会访问网络。',
-              'The catalog is read locally. Online operations like syncing and downloads run on request.',
+              'Scoop 清单在本地读取。WinGet 查询、同步和下载可能访问网络。',
+              'Scoop catalogs are read locally. WinGet queries, syncing and downloads may use the network.',
             )}
           </small>
         </div>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
@@ -41,7 +42,7 @@ async function mirror() {
   return { hits, base: `http://127.0.0.1:${server.address().port}/gh/`, close: () => server.close() }
 }
 
-export async function verifyWinGet({ invoke, run, snapshot }) {
+export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots }) {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.ok(snapshot.environment.winget, 'Expected App Installer')
   const exe = snapshot.environment.winget
@@ -67,11 +68,29 @@ export async function verifyWinGet({ invoke, run, snapshot }) {
   console.log('Verified WinGet search and exact show', id, pkg(result).version)
   const settings = await invoke('settings')
   const proxy = await mirror()
-  const action = (kind) => run(kind, () => invoke('enqueue', { requests: [{ kind, id }] }))
-  try {
-    await invoke('configure', {
-      settings: { ...settings, ghproxyEnabled: true, ghproxyUrl: proxy.base },
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const action = (kind, label) =>
+    run(kind, async () => {
+      await page
+        .locator('.wing-panel')
+        .getByRole('button', { name: label, exact: true })
+        .click({ timeout: 100000 })
+      const dialog = page.getByRole('dialog')
+      await dialog.waitFor()
+      assert.ok((await dialog.innerText()).includes('--id sharkdp.hexyl --exact --source winget'))
+      await dialog.getByRole('button', { name: '确认', exact: true }).click()
     })
+  try {
+    const field = page.locator('#proxy-url')
+    await field.fill(proxy.base)
+    const toggle = page.getByRole('switch', { name: '启用 GHProxy' })
+    if (await toggle.isChecked()) await button('保存地址').click()
+    else await toggle.click()
+    await waitFor(async () => {
+      const saved = await invoke('settings')
+      return saved.ghproxyEnabled && saved.ghproxyUrl === proxy.base
+    }, 'GHProxy preferences')
+    await page.screenshot({ path: join(screenshots, 'ghproxy.png') })
     // Start with an older, non-executed portable so an upgrade is available.
     await exec(
       exe,
@@ -91,18 +110,31 @@ export async function verifyWinGet({ invoke, run, snapshot }) {
     console.log('WinGet previous version', pkg(older), older.warning)
     assert.equal(pkg(older)?.version, '0.15.0')
     assert.ok(pkg(older).available)
-    const upgrade = await action('wingetUpgrade')
+    await page.locator('nav [data-page="winget"]').click()
+    const search = page.locator('#search')
+    await search.fill(id)
+    await button(id).click({ timeout: 100000 })
+    await page.screenshot({ path: join(screenshots, 'winget.png') })
+    await button('查看详情与许可').click()
+    await page.locator('dialog .wing-info').waitFor({ timeout: 80000 })
+    assert.ok((await page.locator('dialog .wing-info').textContent()).includes(id))
+    await page.keyboard.press('Escape')
+    const upgrade = await action('wingetUpgrade', '升级')
     assert.ok(upgrade.logs.some((line) => line.includes('SHA-256 verified')))
     assert.equal(pkg(await query())?.version, pkg(result).version)
-    await action('wingetUninstall')
+    await action('wingetUninstall', '卸载')
+    await button(id).waitFor({ state: 'hidden', timeout: 100000 })
     assert.equal(pkg(await query()), undefined)
-    const installed = await action('wingetInstall')
+    await search.press('Enter')
+    await button(id).click({ timeout: 80000 })
+    const installed = await action('wingetInstall', '安装')
     assert.ok(installed.logs.some((line) => line.includes('SHA-256 verified')))
     assert.equal(pkg(await query())?.version, pkg(result).version)
-    await action('wingetUninstall')
+    await action('wingetUninstall', '卸载')
     assert.equal(pkg(await query()), undefined)
     assert.equal(proxy.hits.length, 2)
     console.log('Verified WinGet install, upgrade and uninstall with two GHProxy SHA-256 checks')
+    console.log('Verified WinGet and GHProxy controls in WebView2')
   } catch (error) {
     if (error.stdout || error.stderr) console.error(error.stdout, error.stderr)
     throw error

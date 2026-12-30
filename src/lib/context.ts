@@ -5,6 +5,7 @@ export type Pilot = {
   t: Translate
   page: Page
   query: string
+  setQuery: (query: string) => void
   catalog: Catalog
   jobs: Task[]
   speeds: number[]
@@ -13,7 +14,13 @@ export type Pilot = {
   refreshing: boolean
   go: (
     page: Page,
-    options?: { query?: string; bucket?: string; packageId?: string; taskId?: number },
+    options?: {
+      query?: string
+      bucket?: string
+      packageId?: string
+      taskId?: number
+      section?: 'github-acceleration'
+    },
   ) => void
   configure: (change: Partial<Settings>) => Promise<boolean>
   submit: (requests: Request[]) => void

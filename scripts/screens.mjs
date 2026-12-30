@@ -38,6 +38,22 @@ try {
       await page.keyboard.press(`Control+${key + 2}`)
       await capture(name, 1280, 800, key % 2 ? 'dark' : 'light')
     }
+    await page.keyboard.press('Control+9')
+    await page.getByRole('button', { name: 'Microsoft.PowerToys', exact: true }).click()
+    await capture('winget', 1320, 840, 'light')
+    await capture('winget-laptop', 1060, 700, 'dark')
+    await capture('winget-narrow', 780, 560, 'dark')
+    await page.locator('.wing-mirror').click()
+    await page.locator('#proxy-url').waitFor()
+    await capture('ghproxy', 1100, 700, 'light')
+    await page.getByRole('combobox', { name: '界面语言' }).selectOption('en-US')
+    await page.keyboard.press('Control+9')
+    await page.getByRole('button', { name: 'Microsoft.PowerToys', exact: true }).click()
+    await capture('winget-en', 780, 560, 'light')
+    await page.locator('#search').fill('GitHub')
+    await page.locator('#search').press('Enter')
+    await page.getByRole('button', { name: 'GitHub.GitHubDesktop', exact: true }).click()
+    await capture('winget-search', 1024, 720, 'dark')
   }
 } finally {
   await browser.close()

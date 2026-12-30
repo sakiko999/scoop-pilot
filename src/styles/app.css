@@ -1,6 +1,7 @@
 @import "./controls.css";
 @import "./packages.css";
 @import "./pages.css";
+@import "./winget.css";
 
 :root {
   color-scheme: light;
@@ -602,6 +603,14 @@ nav {
   :root[lang="en-US"] .toolbar .tool {
     width: 26px;
     min-width: 26px;
+  }
+}
+@media (min-width: 780px) and (max-width: 835px) {
+  :root[lang="en-US"] .tab {
+    padding-inline: 3px;
+  }
+  :root[lang="en-US"] .toolbar > .button:not(.tool) {
+    padding-inline: 7px;
   }
 }
 @media (max-width: 779px) {

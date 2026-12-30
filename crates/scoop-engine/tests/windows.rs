@@ -62,6 +62,9 @@ fn windows_scoop() {
     let engine = Engine::new(base.join("settings"), settings, |_| {}).unwrap();
     let snapshot = engine.catalog();
     assert!(snapshot.environment.ready());
+    let shell = snapshot.environment.powershell.as_ref().unwrap();
+    println!("Testing Windows PowerShell via {}", shell.display());
+    assert!(shell.ends_with("powershell.exe"));
     assert_eq!(snapshot.environment.root, root);
     assert_eq!(snapshot.environment.cache, root.join("cache"));
     assert_eq!(snapshot.environment.global, global);
@@ -83,6 +86,13 @@ fn windows_scoop() {
             ..engine.settings()
         })
         .unwrap();
+    run(
+        &engine,
+        Request::Download { id: id.clone() },
+        Phase::Succeeded,
+    );
+    assert!(get().is_none());
+    assert_eq!(engine.catalog().cache.len(), 1);
     run(&engine, request, Phase::Succeeded);
     assert_eq!(get().unwrap().version, "1.0.0");
     let installed = root.join("apps/pilot-fixture/current/pilot.txt");

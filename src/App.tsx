@@ -11,10 +11,12 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import logo from '../resources/pilot.svg'
 import { Button, Modal, Tool } from './components/Base.tsx'
 import { Footer, Titlebar } from './components/Chrome.tsx'
 import { ImportList } from './components/ImportList.tsx'
 import { active, command, isPackages, requestName, targetName } from './lib/catalog.ts'
+import { desktop } from './lib/client.ts'
 import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
@@ -554,6 +556,17 @@ export function App({ initial }: { initial: Initial }) {
 export function Loading({ error, retry }: { error?: string; retry?: () => void }) {
   return (
     <main className="loading" data-tauri-drag-region="">
+      {desktop && (
+        <div className="caption">
+          <Tool
+            label="关闭 / Close"
+            icon={X}
+            kind="quiet"
+            className="close-app"
+            onClick={() => void desktop?.close()}
+          />
+        </div>
+      )}
       {error ? (
         <>
           <CircleAlert size={36} />
@@ -565,8 +578,13 @@ export function Loading({ error, retry }: { error?: string; retry?: () => void }
         </>
       ) : (
         <>
-          <LoaderCircle className="spin" size={27} />
-          <span>Scoop Pilot</span>
+          <img src={logo} width="52" height="52" alt="" draggable={false} />
+          <h2>Scoop Pilot</h2>
+          <LoaderCircle
+            className="spin"
+            size={20}
+            aria-label="正在读取本机清单 / Reading local manifests"
+          />
         </>
       )}
     </main>

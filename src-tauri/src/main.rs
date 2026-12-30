@@ -4,17 +4,22 @@ mod commands;
 mod window;
 
 use scoop_engine::{Engine, Settings};
-use tauri::{Emitter, Manager};
+use std::{path::PathBuf, sync::OnceLock};
+use tauri::Manager;
 
 pub(crate) struct Session {
-    engine: Option<Engine>,
+    dir: Option<PathBuf>,
+    engine: OnceLock<Engine>,
+    geometry: std::sync::Mutex<window::Geometry>,
     opaque: bool,
     mica: std::sync::atomic::AtomicBool,
 }
 
 impl Session {
     fn engine(&self) -> Result<&Engine, String> {
-        self.engine.as_ref().ok_or_else(|| "Preview mode".into())
+        self.engine
+            .get()
+            .ok_or_else(|| "Scoop is not connected".into())
     }
 }
 
@@ -41,24 +46,20 @@ fn main() {
             startup("Window initialized");
             let demo = !cfg!(windows) || std::env::args().any(|arg| arg == "--demo");
             let opaque = std::env::args().any(|arg| arg == "--opaque-window");
-            let app_handle = app.handle().clone();
-            let engine = if demo {
-                None
-            } else {
-                let dir = Settings::directory()?;
-                let settings = Settings::load(&dir).unwrap_or_default();
-                Some(Engine::new(dir, settings, move |notice| {
-                    let _ = app_handle.emit("pilot:changed", notice);
-                })?)
-            };
-            startup("Catalog initialized");
-            let settings = engine.as_ref().map(Engine::settings).unwrap_or_default();
+            let dir = (!demo).then(Settings::directory).transpose()?;
+            let settings = dir
+                .as_deref()
+                .and_then(|path| Settings::load(path).ok())
+                .unwrap_or_default();
             let view = app
                 .get_webview_window("main")
                 .ok_or("Missing main window")?;
             let mica = window::apply(&view, &settings, opaque);
+            let geometry = window::Geometry::restore(&view, dir.as_deref());
             app.manage(Session {
-                engine,
+                geometry: geometry.into(),
+                dir,
+                engine: OnceLock::new(),
                 opaque,
                 mica: mica.into(),
             });

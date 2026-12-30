@@ -316,7 +316,7 @@ impl Transfer<'_> {
                     _ => {}
                 }
             } else if start.elapsed() > Duration::from_secs(15) {
-                break Err("MDM job unavailable".into());
+                break Err("MDM did not report the requested path. Use the desktop app for IPC or switch to CLI.".into());
             }
             thread::sleep(Duration::from_millis(500));
         };

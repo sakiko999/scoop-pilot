@@ -1,5 +1,5 @@
 use crate::{Session, window};
-use scoop_engine::{Catalog, Request, Settings, Task, web_address};
+use scoop_engine::{Catalog, Engine, Request, Settings, Task, web_address};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
 };
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -20,12 +20,31 @@ pub struct Mode {
 }
 
 #[tauri::command]
-pub fn mode(session: State<'_, Session>) -> Mode {
-    Mode {
-        demo: session.engine.is_none(),
+pub async fn mode(app: AppHandle, session: State<'_, Session>) -> Result<Mode, String> {
+    // Start from the rendered window. A cold scan can involve thousands of
+    // small files on a slow drive, so keep it off both UI and async threads.
+    if let Some(dir) = &session.dir
+        && session.engine.get().is_none()
+    {
+        let dir = dir.clone();
+        let engine = tauri::async_runtime::spawn_blocking(move || {
+            let settings = Settings::load(&dir).unwrap_or_default();
+            Engine::new(dir, settings, move |notice| {
+                let _ = app.emit("pilot:changed", notice);
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        // A window reloading during initialization shares the winning engine.
+        let _ = session.engine.set(engine);
+        crate::startup("Catalog initialized");
+    }
+    Ok(Mode {
+        demo: session.dir.is_none(),
         mica: session.mica.load(Ordering::Acquire),
         version: env!("CARGO_PKG_VERSION"),
-    }
+    })
 }
 
 #[tauri::command]

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
@@ -65,6 +66,14 @@ const environment = {
   XDG_CONFIG_HOME: join(temp, 'config'),
 }
 if (engineOnly) {
+  // Exercise Windows PowerShell 5.1 for this process only. The UI run
+  // below keeps the ordinary PATH and uses PowerShell 7.
+  const pathKey = Object.keys(environment).find((key) => key.toLowerCase() === 'path')
+  assert.ok(pathKey)
+  environment[pathKey] = environment[pathKey]
+    .split(';')
+    .filter((p) => !existsSync(join(p.replaceAll('"', ''), 'pwsh.exe')))
+    .join(';')
   const test = spawn(
     'cargo',
     [
@@ -135,20 +144,27 @@ async function waitFor(fn, label, timeout = 45000) {
   throw Error(`Timed out waiting for ${label}`)
 }
 // Exercise the other download path with a real, disposable MDM process.
-// No remote control, network listeners or automation settings outside this
-// runner's private data directory. Never print ipc.json or its token.
+// MDM's server mode (--headless) ignores local destination parameters.
+// Use its desktop process with off-screen software drawing. Keep remote
+// control off, and never print ipc.json or its token.
 async function withRunningMdm(cli, test) {
   const bin = dirname(cli)
   assert.ok(bin.startsWith(join(process.env.RUNNER_TEMP, 'pilot-downloader')))
   const data = join(bin, 'data')
   const downloads = join(temp, 'mdm downloads')
   await Promise.all([mkdir(data, { recursive: true }), mkdir(downloads)])
-  const env = { ...environment, MDM_DATA_DIR: data, MDM_REMOTE: 'off', MDM_ARIA2: 'off' }
-  const mdm = spawn(
-    join(bin, 'misterdownloadmanager.exe'),
-    ['--headless', '--data', data, '--downloads', downloads, '--listen', '127.0.0.1'],
-    { env, stdio: 'ignore' },
-  )
+  const env = {
+    ...environment,
+    MDM_OFFSCREEN: '1',
+    MDM_DATA_DIR: data,
+    MDM_DOWNLOADS: downloads,
+    MDM_REMOTE: 'off',
+    MDM_ARIA2: 'off',
+  }
+  const mdm = spawn(join(bin, 'misterdownloadmanager.exe'), ['--software-drawing'], {
+    env,
+    stdio: 'ignore',
+  })
   const api = (state) => promisify(execFile)(cli, ['api', state], { env, timeout: 12000 })
   let enabled = false
   try {
@@ -165,9 +181,40 @@ async function withRunningMdm(cli, test) {
       'private MDM instance',
       20000,
     )
-    await api('on')
+    await waitFor(
+      async () => {
+        if (mdm.exitCode !== null) throw Error(`MDM exited with ${mdm.exitCode}`)
+        try {
+          await api('on')
+          return true
+        } catch {
+          return false
+        }
+      },
+      'desktop MDM automation API',
+      25000,
+    )
     enabled = true
-    await test()
+    try {
+      await test()
+    } catch (error) {
+      const snapshot = await promisify(execFile)(cli, ['--json', 'status'], {
+        env,
+        timeout: 5000,
+      }).catch(() => null)
+      if (snapshot) {
+        const list = JSON.parse(snapshot.stdout)
+        console.log(
+          'MDM fixture status',
+          list.downloads?.map((item) => ({
+            status: item.status,
+            inStaging: item.path?.includes('.pilot-'),
+            fixture: item.file?.startsWith('pilot-fixture#'),
+          })),
+        )
+      }
+      throw error
+    }
   } finally {
     if (enabled) await api('off').catch(() => {})
     if (mdm.exitCode === null) mdm.kill()
@@ -204,7 +251,7 @@ try {
   const snapshot = await state()
   console.log('Scoop', snapshot.environment.scoopVersion, '·', snapshot.environment.arch)
   assert.equal(snapshot.environment.root, root)
-  assert.ok(snapshot.environment.powershell)
+  assert.match(snapshot.environment.powershell, /[\\/]pwsh\.exe$/i)
   assert.equal(snapshot.packages.length, 1)
   const run = async (kind, click) => {
     const before = (await invoke('tasks'))[0]?.id ?? 0
@@ -289,13 +336,28 @@ try {
   await page.locator('nav button').nth(3).click()
   await page.locator('.task-detail').waitFor()
   await page.screenshot({ path: join(screenshots, 'tasks.png') })
+  const [exited] = await Promise.all([
+    once(child, 'exit', { signal: AbortSignal.timeout(12000) }),
+    button('关闭窗口')
+      .click()
+      .catch((error) => {
+        if (!page.isClosed()) throw error
+      }),
+  ])
+  assert.equal(exited[0], 0)
+  const profile = join(process.env.APPDATA, 'scoop-pilot')
+  const stored = async (file) => JSON.parse(await readFile(join(profile, file), 'utf8'))
+  const geometry = await stored('window.json')
+  assert.ok(geometry.width >= 780 && geometry.height >= 560)
+  assert.equal((await stored('preferences.json')).theme, 'dark')
+  console.log('Normal exit and saved window dimensions verified', geometry.width, geometry.height)
   console.log('Windows UI → Rust queue → PowerShell → Scoop verified.')
 } catch (error) {
   if (!page) {
     console.error('WebView2 connection', endpointError)
     await diagnostics().catch(() => {})
   }
-  if (page) {
+  if (page && !page.isClosed()) {
     console.error(
       (
         await page

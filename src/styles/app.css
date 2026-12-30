@@ -242,6 +242,11 @@ a,
   gap: 14px;
   color: var(--secondary);
 }
+.loading h2 {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
 .loading p {
   max-width: 60%;
   user-select: text;
@@ -323,6 +328,11 @@ a,
   gap: 0;
   height: 100%;
   align-items: flex-start;
+}
+.loading .caption {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 .caption .button.tool {
   width: 46px;

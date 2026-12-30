@@ -10,12 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Input never becomes PowerShell text. Splat the JSON argument vector.
+/// Input never becomes PowerShell text. Keep the array in an object so
+/// ConvertFrom-Json cannot enumerate it differently on PowerShell 5.1 and 7.
 const INVOKE: &str = r#"
 $OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ProgressPreference = 'SilentlyContinue'
 $scriptPath = $env:PILOT_SCOOP_SCRIPT
-$arguments = @(ConvertFrom-Json -InputObject $env:PILOT_SCOOP_ARGS)
+$arguments = (ConvertFrom-Json -InputObject $env:PILOT_SCOOP_ARGS).arguments
 Remove-Item Env:PILOT_SCOOP_ARGS,Env:PILOT_SCOOP_SCRIPT
 & $scriptPath @arguments
 $cmdOk = $?
@@ -33,7 +34,7 @@ pub(crate) fn scoop(env: &Environment, args: &[String]) -> Result<Command, Strin
         .env("SCOOP_CACHE", &env.cache)
         .env(
             "PILOT_SCOOP_ARGS",
-            serde_json::to_string(args).map_err(|e| e.to_string())?,
+            serde_json::json!({ "arguments": args }).to_string(),
         )
         .env("PILOT_SCOOP_SCRIPT", script)
         .args([
@@ -186,10 +187,24 @@ mod tests {
 
     #[test]
     fn powershell_receives_literal_arguments_and_utf8() {
-        let pwsh = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
-        if Command::new(pwsh).arg("-Version").output().is_err() {
-            return;
+        if cfg!(windows) {
+            for shell in ["powershell.exe", "pwsh.exe"] {
+                if Command::new(shell)
+                    .arg("-NoProfile")
+                    .arg("-Command")
+                    .arg("exit 0")
+                    .output()
+                    .is_ok()
+                {
+                    check_arguments(shell);
+                }
+            }
+        } else if Command::new("pwsh").arg("-Version").output().is_ok() {
+            check_arguments("pwsh");
         }
+    }
+
+    fn check_arguments(pwsh: &str) {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join("可移植 scoop.ps1");
         fs::write(&script, "[Console]::WriteLine(($args -join '|')); exit 0").unwrap();

@@ -14,6 +14,7 @@
 这是 0.2 重写分支。可从这个分支成功的 [CI 构建](https://github.com/sakiko999/scoop-pilot/actions/workflows/ci.yml) 下载 `scoop-pilot-x64` 或 `scoop-pilot-arm64` 构件，解压到普通用户可写的目录，启动 `scoop-pilot.exe`。GitHub 下载的构件可能还有一层 ZIP。构建产物未做代码签名。
 
 - Windows 10/11 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)、PowerShell 和已有的 [Scoop 安装](https://github.com/ScoopInstaller/Install)。优先使用 `pwsh.exe`，也可使用系统自带的 Windows PowerShell。
+- 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。重写版兼容旧版的语言、主题、下载参数和窗口尺寸。
 - 首次启动会检测 `SCOOP`、`SCOOP_GLOBAL`、`SCOOP_CACHE`、Scoop 配置和默认安装目录。自定义根目录可以在设置中指定。通常用普通用户运行，只有修改全局安装时需要管理员权限。
 - 先在「软件源」中同步，再到「更新」核对版本。刷新只重新读取本地文件，同步会执行 `scoop update`。批量更新跳过已锁定和权限不足的项目。
 - 「发现」搜索本地软件源。输入 `bucket:main is:update`、`arch:arm64`、`is:starred` 等可组合筛选。点击软件包查看清单、依赖、版本、安装说明和可用操作。使用 Ctrl 或 Shift 选择多个软件包。
@@ -27,7 +28,7 @@
 
 默认优先尝试 [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) 预下载，无法使用时交给 Scoop。可在设置中指定仅使用 Scoop 或仅使用 MDM 预下载。MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌面端。连接数、代理、DNS 和适配器选项用于 CLI。
 
-若选择运行中的 MDM，在启动它之后执行 `misterdownloadmanager-cli api on`，关闭接口用 `misterdownloadmanager-cli api off`。这会允许本机持有会话令牌的客户端查看和管理下载。Scoop Pilot 不会替你开启该接口，只向本机回环地址发送请求。支持 Scoop 安装的便携版、程序旁的 `data`、默认用户配置目录和自定义的绝对路径 `MDM_DATA_DIR`。如果指定了自定义目录，只连接该实例。可在启动 MDM 后按 F5 重新检测。
+若选择 IPC，请启动 MDM 桌面版。MDM 的 `--headless` 服务器模式会忽略指定的临时保存目录，适合无窗口运行的方式是使用默认的 CLI。启动桌面版之后执行 `misterdownloadmanager-cli api on`，关闭接口用 `misterdownloadmanager-cli api off`。这会允许本机持有会话令牌的客户端查看和管理下载。Scoop Pilot 不会替你开启该接口，只向本机回环地址发送请求。支持 Scoop 安装的便携版、程序旁的 `data`、默认用户配置目录和自定义的绝对路径 `MDM_DATA_DIR`。如果指定了自定义目录，只连接该实例。可在启动 MDM 后按 F5 重新检测。
 
 引擎按当前架构读取 URL 和哈希，验证临时文件后写入 Scoop 缓存。安装脚本、依赖、解压、链接和持久化目录仍由 Scoop 管理。速度图展示 MDM 最近 60 秒报告的速度，其他曲线按本地文件修改时间统计近 30 天的分布。悬停可查看指标含义。
 
@@ -56,7 +57,7 @@ npm run test:ui
 - `crates/scoop-engine` 负责清单和已安装版本索引、命令校验、队列、MDM 与缓存。可用 `cargo run --locked --example inspect -- <Scoop根目录>` 只读检查目录。
 - `src-tauri` 负责桌面窗口、托盘、系统对话框和限定用途的命令接口。
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。
-- Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。另有独立的真实 Scoop 队列测试覆盖下载失败重试和本地版本切换。浏览器回归测试独立运行。
+- Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
 - `scoop/scoop-pilot.template.json` 是构建模板。版本标签工作流对验证后的两个 ZIP 计算 SHA-256，运行 `node scripts/manifest.mjs` 生成随版本发布的 `scoop-pilot.json`。
 
 ## 许可

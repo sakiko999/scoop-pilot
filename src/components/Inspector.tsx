@@ -207,7 +207,7 @@ function defaultRequest(item: Package): Request {
   if (!item.installed) return { kind: 'install', id: item.id }
   if (item.installed.held) return { kind: 'unhold', id: item.id }
   if (item.updatable) return { kind: 'update', id: item.id }
-  return { kind: 'reset', id: item.id, version: null }
+  return { kind: 'hold', id: item.id }
 }
 export function PackageMenu({ item, close }: { item: Package; close: () => void }) {
   const { t, submit, open, copy, manifest, catalog, client, jobs } = usePilot()
@@ -337,13 +337,12 @@ export function Inspector({
 }) {
   const { t, catalog, jobs, open, copy, go, submit, client, manifest } = usePilot()
   const { installed: i, id } = item
-  const req = defaultRequest(item)
+  const primary = defaultRequest(item)
   const task = jobs.find((j) => active(j) && 'id' in j.request && j.request.id === id)
   const noRight = !!i?.global && !catalog.environment.admin
   const conflict = !i && !!conflictingInstall([item], catalog)
-  const canUpdate = eligible(item, catalog)
+  const canUpdate = primary.kind === 'update'
   const blocked = noRight || (!i && !item.supported) || !!task || conflict
-  const primary: Request = canUpdate || !i || i.held ? req : { kind: 'hold', id }
   const details: [string, string][] = [
     [t('软件源', 'Bucket'), item.bucket],
     [t('架构', 'Architecture'), archLabel(item.arch)],

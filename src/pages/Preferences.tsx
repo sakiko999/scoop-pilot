@@ -317,7 +317,7 @@ export function Preferences() {
                   label="MDM"
                   options={[
                     ['cli', t('命令行 CLI', 'Headless CLI')],
-                    ['ipc', t('运行中的应用 IPC', 'Running app IPC')],
+                    ['ipc', t('运行中的桌面版 IPC', 'Desktop app IPC')],
                   ]}
                   value={prefs.mode}
                   onChange={(s) => void configure({ mode: s as Settings['mode'] })}

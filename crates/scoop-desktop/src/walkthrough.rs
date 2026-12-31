@@ -91,6 +91,44 @@ impl Walkthrough<'_> {
             .map(|v| v.0)
             .collect::<std::collections::HashSet<_>>();
         ensure!(sample.len() > 20, "{name} appears blank");
+        // A GPUI SVG without its own text color can have a working hitbox
+        // while drawing nothing. Require visible strokes inside every button.
+        if matches!(name, "light" | "dark") {
+            let viewport = self.cx.update(|w, _| w.viewport_size())?;
+            let sx = width as f32 / f32::from(viewport.width);
+            let sy = height as f32 / f32::from(viewport.height);
+            for id in ["minimize", "maximize", "close-window"] {
+                let bounds = CONTROLS.with_borrow(|map| map.get(id).copied());
+                let Some(bounds) = bounds else {
+                    ensure!(cfg!(target_os = "macos"), "missing caption control {id}");
+                    continue;
+                };
+                let center = bounds.center();
+                let x = f32::from(center.x);
+                let y = f32::from(center.y);
+                let left = ((x - 10.) * sx).round() as u32;
+                let top = ((y - 10.) * sy).round() as u32;
+                let right = ((x + 10.) * sx).round() as u32;
+                let bottom = ((y + 10.) * sy).round() as u32;
+                ensure!(
+                    right <= width && bottom <= height,
+                    "{id} outside the caption"
+                );
+                let mut darkest = u8::MAX;
+                let mut lightest = u8::MIN;
+                for y in top..bottom {
+                    for x in left..right {
+                        let green = image.get_pixel(x, y).0[1];
+                        darkest = darkest.min(green);
+                        lightest = lightest.max(green);
+                    }
+                }
+                ensure!(
+                    lightest.saturating_sub(darkest) > 28,
+                    "invisible caption icon {id}"
+                );
+            }
+        }
         Ok(())
     }
     fn key(&mut self, name: &'static str) -> Result<()> {
@@ -223,6 +261,23 @@ impl Walkthrough<'_> {
         self.click("settings")?;
         self.click("settings-github-acceleration")?;
         self.capture("ghproxy").await?;
+        self.click("test-ghproxy")?;
+        self.click("save-ghproxy")?;
+        let saved = self.update(|a, _, _| a.settings.ghproxy_url.clone())?;
+        ensure!(
+            saved.is_some() && self.update(|a, _, _| !a.settings.ghproxy_enabled)?,
+            "saving a mirror address should not enable it"
+        );
+        self.click("ghproxy-toggle")?;
+        ensure!(
+            self.update(|a, _, _| a.settings.ghproxy_enabled)?,
+            "GHProxy stayed off"
+        );
+        self.click("ghproxy-toggle")?;
+        ensure!(
+            self.update(|a, _, _| !a.settings.ghproxy_enabled && a.settings.ghproxy_url == saved)?,
+            "disabling GHProxy must retain the address"
+        );
         self.click("settings-package-managers")?;
         self.capture("managers").await?;
         self.index_source().await?;

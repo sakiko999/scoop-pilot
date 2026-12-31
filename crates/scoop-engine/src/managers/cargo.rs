@@ -27,7 +27,7 @@ struct Config {
     root: PathBuf,
     registry: String,
     // Cargo reports the index, not the registry alias, in install --list.
-    // Never send this value to the webview. It can contain credentials.
+    // Never expose this value to the interface. It can contain credentials.
     index: Option<String>,
 }
 

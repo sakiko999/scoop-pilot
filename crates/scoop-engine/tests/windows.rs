@@ -1,5 +1,5 @@
 //! The Windows Actions job creates the fixture and a loopback file server.
-//! Run this separately from the WebView check so a GUI issue can never hide
+//! Run this separately from the GPUI check so a GUI issue can never hide
 //! an integration failure in Scoop itself.
 #![cfg(windows)]
 

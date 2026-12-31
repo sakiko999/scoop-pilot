@@ -10,23 +10,26 @@ fn caption_button(id: &'static str, glyph: &'static str, p: Palette) -> Stateful
     let close = id == "close-window";
     row()
         .id(id)
+        .group(id)
+        .control_id(id)
         .role(Role::Button)
         .tab_index(0)
         .justify_center()
         .flex_none()
         .w(px(44.))
         .h(px(34.))
-        .text_color(p.secondary)
         .cursor_pointer()
         .hover(move |style| {
             if close {
-                style.bg(p.danger).text_color(white())
+                style.bg(p.danger)
             } else {
                 style.bg(p.hover)
             }
         })
         .focus_visible(move |style| style.bg(p.selected))
-        .child(svg().path(format!("icons/{glyph}.svg")).size(px(17.)))
+        .child(icon(glyph, 17., p.secondary).when(close, |svg| {
+            svg.group_hover(id, |style| style.text_color(white()))
+        }))
         .when(cfg!(windows), |s| {
             s.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         })

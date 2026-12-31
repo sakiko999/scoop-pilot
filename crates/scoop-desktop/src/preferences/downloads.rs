@@ -391,20 +391,23 @@ impl Pilot {
         let pending = self.preferences.mirror.checking();
         let test = candidate.is_some() && !pending;
         let save = candidate.is_some() && changed;
+        let toggle = Switch::new("ghproxy-enabled")
+            .accessibility_id("ghproxy-enabled")
+            .accessibility_label(self.t("启用 GHProxy", "Enable GHProxy"))
+            .checked(active)
+            .small()
+            .color(p.accent)
+            .disabled(!active && candidate.is_none())
+            .on_change(cx.listener(|this, checked, window, cx| {
+                this.save_mirror(Some(*checked), window, cx)
+            }));
         let controls = setting(
             "GHProxy",
             self.t(
                 "仅转发带 SHA-256 或 SHA-512 校验的公开 GitHub 下载。代理可以看到文件地址，失败后使用原下载方式。",
                 "The mirror sees public GitHub URLs. Only files with SHA-256 or SHA-512 checksums are eligible. Failed transfers use the original downloader.",
             ),
-            Switch::new("ghproxy-enabled")
-                .accessibility_id("ghproxy-enabled")
-                .accessibility_label(self.t("启用 GHProxy","Enable GHProxy"))
-                .checked(active)
-                .small()
-                .color(p.accent)
-                .disabled(!active && candidate.is_none())
-                .on_change(cx.listener(|this,checked,window,cx|this.save_mirror(Some(*checked),window,cx))),
+            row().id("ghproxy-toggle").control_id("ghproxy-toggle").flex_none().child(toggle),
             p,
         );
         let mut edit =
@@ -428,7 +431,7 @@ impl Pilot {
                                 test,
                                 p,
                             )
-                            .accessibility_id("test-ghproxy")
+                            .control_id("test-ghproxy")
                             .when(test, |button| {
                                 button.on_click(cx.listener(|this, _, _, cx| this.probe_mirror(cx)))
                             }),
@@ -441,7 +444,7 @@ impl Pilot {
                                 save,
                                 p,
                             )
-                            .accessibility_id("save-ghproxy")
+                            .control_id("save-ghproxy")
                             .when(save, |button| {
                                 button.on_click(cx.listener(|this, _, window, cx| {
                                     this.save_mirror(None, window, cx)

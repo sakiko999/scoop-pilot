@@ -6,6 +6,19 @@ $child = $null
 try {
     Expand-Archive -LiteralPath $archive -DestinationPath $stage.FullName
     $exe = Join-Path $stage.FullName 'scoop-pilot.exe'
+    # A successful launch on a development machine can hide missing redistributables.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $dumpbin = & $vswhere -products '*' -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+    if (-not $dumpbin) { throw 'Could not locate the MSVC import inspector' }
+    $imports = & $dumpbin /nologo /dependents $exe
+    if ($LASTEXITCODE -ne 0 -or -not ($imports -match '^\s*kernel32\.dll\s*$')) {
+        throw 'Could not inspect the portable executable'
+    }
+    $external = $imports -match '^\s*(?:(?:vcruntime|msvcp)\d+\w*|webview2loader)\.dll\s*$'
+    if ($external) { throw "Unexpected portable dependencies: $($external -join ', ')" }
+    Write-Host 'Verified that the portable executable imports no VC++ runtime or WebView2 DLL.'
+
     $child = Start-Process -FilePath $exe -WorkingDirectory $stage.FullName -ArgumentList '--demo' -PassThru
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {

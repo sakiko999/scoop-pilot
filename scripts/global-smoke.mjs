@@ -15,8 +15,8 @@ import {
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { checkRunner } from './windows-fixture.mjs'
 
-const desktop = process.argv[2] === '--desktop'
 function buildTests(target) {
   const build = execFileSync(
     'cargo',
@@ -41,15 +41,10 @@ function buildTests(target) {
   if (!binary) throw Error('Missing integration test binary')
   return binary
 }
-if (
-  desktop &&
-  (process.platform !== 'win32' ||
-    process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-    !process.env.PILOT_EXTRA_TOOLS)
-) {
-  throw Error('Desktop checks require the disposable Windows workflow')
-}
-const binary = desktop ? process.execPath : buildTests(process.argv[2])
+const target = process.argv[2]
+const hosted = process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true'
+if (hosted) checkRunner(target)
+const binary = buildTests(target)
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'pilot-tools-')))
 const directory = (name) => {
   const path = join(home, name)
@@ -59,6 +54,37 @@ const directory = (name) => {
 const label = '@pilot-test/sample'
 const crate = 'pilot-test-tool'
 const hash = (algorithm, data, encoding = 'hex') => createHash(algorithm).update(data).digest(encoding)
+
+// npm is itself one of the tools under test and comes with Node. For the two
+// additional CLIs, unpack only the pinned executables in the temporary tree.
+// No package installation, lifecycle scripts or project files are required.
+async function portableTools() {
+  if (!hosted) return []
+  const folder = directory('test tools')
+  for (const [path, integrity, executable] of [
+    [
+      '@pnpm/exe.win32-x64/-/exe.win32-x64-12.31.0.tgz',
+      'Nhj88NukbtfxL4tkH7S050ALVyNWASRIUnWaWccd4QRcDEansWbirYajrm/FeZt+VLz4gmi9lUGNi78wl0vT6Q==',
+      'package/pnpm.exe',
+    ],
+    [
+      '@oven/bun-windows-x64/-/bun-windows-x64-1.4.5.tgz',
+      'FNvply651vcE/GHgNWz6mZvhmkwBuu8Hw54oNzA+CQog+HW+542rXQmZqNHRkFxazD9L3xi+iTtvO3engAgJfw==',
+      'package/bin/bun.exe',
+    ],
+  ]) {
+    const response = await fetch(`https://registry.npmjs.org/${path}`, {
+      signal: AbortSignal.timeout(90000),
+    })
+    if (!response.ok) throw Error(`${path} returned HTTP ${response.status}`)
+    const input = Buffer.from(await response.arrayBuffer())
+    if (hash('sha512', input, 'base64') !== integrity) throw Error(`SHA-512 mismatch for ${path}`)
+    execFileSync('tar', ['-xzf', '-', '-C', folder, executable], { input })
+    if (!existsSync(join(folder, executable))) throw Error(`Missing ${executable}`)
+  }
+  return [join(folder, 'package'), join(folder, 'package', 'bin')]
+}
+
 function pack(folder, files) {
   const base = directory('source')
   for (const [path, data] of Object.entries(files)) {
@@ -179,7 +205,7 @@ try {
     directory('pnpm home/bin'),
     pnpm,
     directory('bun home/bin'),
-    ...(desktop ? [process.env.PILOT_EXTRA_TOOLS] : []),
+    ...(await portableTools()),
     process.env.PATH,
   ].join(delimiter)
   const env = {
@@ -195,7 +221,6 @@ try {
     SCOOP: directory('scoop'),
     SCOOP_GLOBAL: directory('global'),
     CARGO_HOME: cargo,
-    CARGO_INSTALL_ROOT: directory('crates root'),
     RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
     npm_config_registry: `${origin}/`,
     npm_config_userconfig: npmrc,
@@ -212,35 +237,22 @@ try {
     NO_COLOR: '1',
     PATH: path,
   }
-  // Use a different global layout in the engine test than in WebView2.
-  // The package and command paths cannot be derived from the CLI's home.
-  if (!desktop) {
-    // Exercise a config-relative Cargo path directly. WebView2 uses
-    // CARGO_INSTALL_ROOT, which has precedence over install.root.
-    delete env.CARGO_INSTALL_ROOT
-    env.PNPM_CONFIG_GLOBAL_DIR = directory('pnpm packages')
-    env.PNPM_CONFIG_GLOBAL_BIN_DIR = directory('pnpm commands')
-    const packages = directory('bun project')
-    const commands = directory('bun commands')
-    const bunfig = `[install]\nglobalDir = ${JSON.stringify(packages)}\nglobalBinDir = ${JSON.stringify(commands)}\n`
-    for (const dir of [env.HOME, env.XDG_CONFIG_HOME]) writeFileSync(join(dir, '.bunfig.toml'), bunfig)
-    env.PATH = [commands, env.PNPM_CONFIG_GLOBAL_BIN_DIR, env.PATH].join(delimiter)
-  }
-  // WebView2 and WinGet use the runner's Windows profile. Only the four
-  // test registries, install roots and cache directories need to be isolated.
-  if (desktop) {
-    for (const name of ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'HOME']) {
-      if (process.env[name]) env[name] = process.env[name]
-      else delete env[name]
-    }
-  }
+  // Exercise config-relative Cargo paths and separately configured package
+  // and command directories. Neither can be inferred from the CLI's home.
+  delete env.CARGO_INSTALL_ROOT
+  env.PNPM_CONFIG_GLOBAL_DIR = directory('pnpm packages')
+  env.PNPM_CONFIG_GLOBAL_BIN_DIR = directory('pnpm commands')
+  const packages = directory('bun project')
+  const commands = directory('bun commands')
+  const bunfig = `[install]\nglobalDir = ${JSON.stringify(packages)}\nglobalBinDir = ${JSON.stringify(commands)}\n`
+  for (const dir of [env.HOME, env.XDG_CONFIG_HOME]) writeFileSync(join(dir, '.bunfig.toml'), bunfig)
+  env.PATH = [commands, env.PNPM_CONFIG_GLOBAL_BIN_DIR, env.PATH].join(delimiter)
   // Windows environment keys are case-insensitive; avoid inheriting a
   // second spelling of PATH from the host instead of the isolated one.
   if (process.platform === 'win32')
     for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
   for (const k of Object.keys(env)) if (k.toLowerCase() === 'npm_config_prefix') delete env[k]
-  const args = desktop ? ['scripts/windows-smoke.mjs', process.argv[3]] : ['--ignored', '--nocapture']
-  const child = spawn(binary, args, { cwd: desktop ? process.cwd() : cwd, env, stdio: 'inherit' })
+  const child = spawn(binary, ['--ignored', '--nocapture'], { cwd, env, stdio: 'inherit' })
   const [code] = await once(child, 'exit')
   if (code !== 0) throw Error(`Global manager integration failed (${code})`)
 } finally {

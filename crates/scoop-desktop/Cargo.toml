@@ -1,0 +1,40 @@
+[package]
+name = "scoop-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+default-run = "scoop-pilot"
+
+[[bin]]
+name = "scoop-pilot"
+path = "src/main.rs"
+
+[features]
+ui-test = ["gpui/test-support", "gpui_platform/test-support", "gpui-component/test-support"]
+
+[dependencies]
+scoop-engine = { path = "../scoop-engine" }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders", "font-kit", "x11"] }
+gpui-component = "=1.2.0"
+gpui-kit-assets = "=1.2.0"
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+tempfile.workspace = true
+anyhow = "1"
+async-channel = "2"
+time = { version = "0.3", features = ["local-offset", "formatting"] }
+rust-embed = { version = "8", features = ["debug-embed"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader",
+    "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
+] }

@@ -1,0 +1,143 @@
+{
+  "scoop": [
+    {"name": "git", "latest": "2.52.0", "current": "2.51.0", "bucket": "main", "description": "A fast, scalable, distributed revision control system.", "homepage": "https://git-scm.com/", "license": "GPL-2.0-only", "cache": 65850573},
+    {"name": "nodejs-lts", "latest": "22.20.0", "current": "22.19.0", "bucket": "main", "description": "JavaScript runtime built on Chrome’s V8 engine.", "homepage": "https://nodejs.org/", "license": "MIT", "cache": 38273024},
+    {"name": "python", "latest": "3.13.8", "current": "3.13.7", "bucket": "main", "description": "A programming language that lets you work quickly and integrate systems effectively.", "homepage": "https://www.python.org/", "license": "Python-2.0", "cache": 29569843},
+    {"name": "vscode", "latest": "1.105.1", "current": "1.104.2", "bucket": "extras", "description": "Lightweight, powerful source code editor for Windows.", "homepage": "https://code.visualstudio.com/", "license": "Freeware", "cache": 143025766},
+    {"name": "7zip", "latest": "25.01", "current": "25.01", "bucket": "main", "description": "File archiver with a high compression ratio.", "homepage": "https://www.7-zip.org/", "license": "LGPL-2.1-or-later", "cache": 1782579},
+    {"name": "aria2", "latest": "1.37.0", "current": "1.37.0", "bucket": "main", "description": "Lightweight multi-protocol and multi-source command-line download utility.", "homepage": "https://aria2.github.io/", "license": "GPL-2.0-or-later", "cache": 2411725},
+    {"name": "bun", "latest": "1.2.22", "current": "1.2.22", "bucket": "main", "description": "All-in-one JavaScript runtime and toolkit.", "homepage": "https://bun.sh/", "license": "MIT", "cache": 45298483},
+    {"name": "curl", "latest": "8.16.0", "current": "8.16.0", "bucket": "main", "description": "Command-line tool for transferring data with URLs.", "homepage": "https://curl.se/", "license": "curl", "cache": 9227469},
+    {"name": "deno", "latest": "2.5.2", "current": "2.5.2", "bucket": "main", "description": "A modern runtime for JavaScript and TypeScript.", "homepage": "https://deno.com/", "license": "MIT", "cache": 43935334},
+    {"name": "docker", "latest": "28.4.0", "current": "28.4.0", "bucket": "main", "description": "Docker command line client.", "homepage": "https://www.docker.com/", "license": "Apache-2.0", "cache": 37329306},
+    {"name": "fastfetch", "latest": "2.50.2", "current": "2.50.2", "bucket": "main", "description": "A fast system information tool.", "homepage": "https://github.com/fastfetch-cli/fastfetch", "license": "MIT", "cache": 2202010},
+    {"name": "ffmpeg", "latest": "8.0", "current": "8.0", "bucket": "main", "description": "A complete solution to record, convert and stream audio and video.", "homepage": "https://ffmpeg.org/", "license": "GPL-3.0-only", "cache": 108737331},
+    {"name": "firefox", "latest": "143.0.3", "current": "143.0.3", "bucket": "extras", "description": "Independent, open source web browser.", "homepage": "https://www.mozilla.org/firefox/", "license": "MPL-2.0", "cache": 74763469},
+    {"name": "fzf", "latest": "0.65.2", "current": "0.65.2", "bucket": "main", "description": "A command-line fuzzy finder.", "homepage": "https://github.com/junegunn/fzf", "license": "MIT", "cache": 1992294},
+    {"name": "gh", "latest": "2.79.0", "current": "2.79.0", "bucket": "main", "description": "GitHub’s official command line tool.", "homepage": "https://cli.github.com/", "license": "MIT", "cache": 18035507},
+    {"name": "go", "latest": "1.25.1", "current": "1.25.1", "bucket": "main", "description": "The Go programming language.", "homepage": "https://go.dev/", "license": "BSD-3-Clause", "cache": 82103501},
+    {"name": "googlechrome", "latest": "141.0.7390", "current": "141.0.7390", "bucket": "extras", "description": "Fast, secure web browser from Google.", "homepage": "https://www.google.com/chrome/", "license": "Freeware", "cache": 132644864},
+    {"name": "jq", "latest": "1.8.1", "current": "1.8.1", "bucket": "main", "description": "A lightweight and flexible command-line JSON processor.", "homepage": "https://jqlang.org/", "license": "MIT", "cache": 1258291},
+    {"name": "neovim", "latest": "0.11.4", "current": "0.11.4", "bucket": "main", "description": "Hyperextensible Vim-based text editor.", "homepage": "https://neovim.io/", "license": "Apache-2.0", "cache": 12687770},
+    {"name": "obsidian", "latest": "1.9.14", "current": "1.9.14", "bucket": "extras", "description": "A private and flexible writing app.", "homepage": "https://obsidian.md/", "license": "Proprietary", "cache": 109261619},
+    {"name": "pnpm", "latest": "10.17.1", "current": "10.17.1", "bucket": "main", "description": "Fast, disk space efficient package manager.", "homepage": "https://pnpm.io/", "license": "MIT", "cache": 26319258},
+    {"name": "pwsh", "latest": "7.5.3", "current": "7.5.3", "bucket": "main", "description": "PowerShell for Windows.", "homepage": "https://github.com/PowerShell/PowerShell", "license": "MIT", "cache": 101502157},
+    {"name": "redis", "latest": "8.2.1", "current": "8.2.1", "bucket": "main", "description": "In-memory data store.", "homepage": "https://redis.io/", "license": "AGPL-3.0-only", "cache": 9017754},
+    {"name": "ripgrep", "latest": "14.1.1", "current": "14.1.1", "bucket": "main", "description": "Fast line-oriented search tool.", "homepage": "https://github.com/BurntSushi/ripgrep", "license": "MIT", "cache": 1887437},
+    {"name": "rustup", "latest": "1.28.2", "current": "1.28.2", "bucket": "main", "description": "The Rust toolchain installer.", "homepage": "https://rustup.rs/", "license": "MIT OR Apache-2.0", "cache": 13631488},
+    {"name": "sqlite", "latest": "3.50.4", "current": "3.50.4", "bucket": "main", "description": "Small, fast SQL database engine.", "homepage": "https://sqlite.org/", "license": "Public Domain", "cache": 1258291},
+    {"name": "sudo", "latest": "0.2020.01.26", "current": "0.2020.01.26", "bucket": "main", "description": "Run programs with elevated permissions.", "homepage": null, "license": "MIT", "cache": 52429},
+    {"name": "temurin21-jdk", "latest": "21.0.8-9", "current": "21.0.8-9", "bucket": "java", "description": "Temurin JDK 21.", "homepage": "https://adoptium.net/", "license": "GPL-2.0-only", "cache": 198285722},
+    {"name": "wget", "latest": "1.25.0", "current": "1.25.0", "bucket": "main", "description": "Retrieve files via HTTP and FTP.", "homepage": null, "license": "MIT", "cache": 4823450},
+    {"name": "windows-terminal", "latest": "1.23.1", "current": "1.23.1", "bucket": "extras", "description": "A modern terminal application.", "homepage": "https://github.com/microsoft/terminal", "license": "MIT", "cache": 46242202},
+    {"name": "yarn", "latest": "1.22.22", "current": "1.22.22", "bucket": "main", "description": "Fast, reliable dependency management.", "homepage": null, "license": "MIT", "cache": 2936013},
+    {"name": "zig", "latest": "0.15.1", "current": "0.15.1", "bucket": "main", "description": "General purpose programming language.", "homepage": "https://ziglang.org/", "license": "MIT", "cache": 59873690},
+    {"name": "nodejs18", "latest": "18.20.8", "current": "18.20.7", "bucket": "versions", "description": "Node.js 18 runtime.", "homepage": "https://nodejs.org/", "license": "MIT", "cache": 30513562},
+    {"name": "python311", "latest": "3.11.9", "current": "3.11.8", "bucket": "versions", "description": "Python 3.11 runtime.", "homepage": "https://python.org/", "license": "Python-2.0", "cache": 26948403},
+    {"name": "bat", "latest": "0.26.0", "bucket": "main", "description": "A cat clone with syntax highlighting and Git integration.", "homepage": "https://github.com/sharkdp/bat", "license": "MIT", "cache": 0},
+    {"name": "blender", "latest": "4.5.2", "bucket": "extras", "description": "3D creation suite.", "homepage": "https://www.blender.org/", "license": "GPL-3.0-only", "cache": 0},
+    {"name": "brave", "latest": "1.82.2", "bucket": "extras", "description": "Privacy-oriented browser.", "homepage": "https://brave.com/", "license": "MPL-2.0", "cache": 0},
+    {"name": "cmake", "latest": "4.1.1", "bucket": "main", "description": "Cross-platform build system.", "homepage": "https://cmake.org/", "license": "BSD-3-Clause", "cache": 0},
+    {"name": "discord", "latest": "1.0.9", "bucket": "extras", "description": "Voice and text chat application.", "homepage": "https://discord.com/", "license": "Freeware", "cache": 0},
+    {"name": "figma", "latest": "125.5.6", "bucket": "extras", "description": "Design and prototyping application.", "homepage": "https://figma.com/", "license": "Freeware", "cache": 0},
+    {"name": "git-lfs", "latest": "3.7.0", "bucket": "main", "description": "Git extension for versioning large files.", "homepage": "https://git-lfs.com/", "license": "MIT", "cache": 0},
+    {"name": "gradle", "latest": "9.1.0", "bucket": "main", "description": "Build automation system.", "homepage": "https://gradle.org/", "license": "Apache-2.0", "cache": 0},
+    {"name": "kotlin", "latest": "2.2.20", "bucket": "main", "description": "Programming language for JVM and other platforms.", "homepage": "https://kotlinlang.org/", "license": "Apache-2.0", "cache": 0},
+    {"name": "kubectl", "latest": "1.34.1", "bucket": "main", "description": "The Kubernetes command-line tool.", "homepage": "https://kubernetes.io/", "license": "Apache-2.0", "cache": 0},
+    {"name": "microsoft-edge", "latest": "140.0", "bucket": "extras", "description": "Web browser from Microsoft.", "homepage": "https://www.microsoft.com/edge", "license": "Freeware", "cache": 0},
+    {"name": "nginx", "latest": "1.29.1", "bucket": "main", "description": "HTTP and reverse proxy server.", "homepage": "https://nginx.org/", "license": "BSD-2-Clause", "cache": 0},
+    {"name": "nodejs", "latest": "24.8.0", "bucket": "main", "description": "JavaScript runtime.", "homepage": "https://nodejs.org/", "license": "MIT", "cache": 0},
+    {"name": "postgresql", "latest": "18.0", "bucket": "main", "description": "Object-relational database system.", "homepage": "https://www.postgresql.org/", "license": "PostgreSQL", "cache": 0},
+    {"name": "postman", "latest": "11.63.0", "bucket": "extras", "description": "Platform for working with APIs.", "homepage": "https://www.postman.com/", "license": "Freeware", "cache": 0},
+    {"name": "python312", "latest": "3.12.10", "bucket": "versions", "description": "Python 3.12 interpreter.", "homepage": "https://python.org/", "license": "Python-2.0", "cache": 0},
+    {"name": "sublime-text", "latest": "4200", "bucket": "extras", "description": "Sophisticated text editor.", "homepage": "https://www.sublimetext.com/", "license": "Proprietary", "cache": 0},
+    {"name": "temurin17-jdk", "latest": "17.0.16", "bucket": "java", "description": "OpenJDK distribution.", "homepage": "https://adoptium.net/", "license": "GPL-2.0-only", "cache": 0},
+    {"name": "terraform", "latest": "1.13.2", "bucket": "main", "description": "Build, change and version infrastructure.", "homepage": "https://developer.hashicorp.com/terraform", "license": "BUSL-1.1", "cache": 0},
+    {"name": "vim", "latest": "9.1.1", "bucket": "main", "description": "Highly configurable text editor.", "homepage": "https://www.vim.org/", "license": "Vim", "cache": 0},
+    {"name": "vlc", "latest": "3.0.21", "bucket": "extras", "description": "Cross-platform media player.", "homepage": "https://www.videolan.org/vlc/", "license": "GPL-2.0-only", "cache": 0},
+    {"name": "win32diskimager", "latest": "1.0", "bucket": "extras", "description": "Write images to removable drives.", "homepage": null, "license": "MIT", "cache": 0}
+  ],
+  "other": {
+    "winget": {
+      "version": "v1.12.350",
+      "packages": [
+        {"id": "Microsoft.PowerToys", "name": "Microsoft PowerToys", "latest": "0.99.0", "description": "", "current": "0.98.0"},
+        {"id": "Microsoft.VisualStudioCode", "name": "Visual Studio Code", "latest": "1.120.0", "description": "", "current": "1.118.0"},
+        {"id": "Mozilla.Firefox", "name": "Mozilla Firefox", "latest": "155.0", "description": "", "current": "154.0"},
+        {"id": "Microsoft.WindowsTerminal", "name": "Windows Terminal", "latest": "1.24.10621", "description": "", "current": "1.24.10621"},
+        {"id": "Microsoft.PowerShell", "name": "PowerShell", "latest": "7.6.2", "description": "", "current": "7.6.2"},
+        {"id": "7zip.7zip", "name": "7-Zip", "latest": "26.01", "description": "", "current": "26.01"},
+        {"id": "Git.Git", "name": "Git", "latest": "2.54.0", "description": "", "current": "2.54.0"},
+        {"id": "GitHub.cli", "name": "GitHub CLI", "latest": "2.92.0", "description": "", "current": "2.92.0"},
+        {"id": "Microsoft.Edge", "name": "Microsoft Edge", "latest": "150.0.1", "description": "", "current": "150.0.1"},
+        {"id": "VideoLAN.VLC", "name": "VLC media player", "latest": "3.0.23", "description": "", "current": "3.0.23"},
+        {"id": "Docker.DockerDesktop", "name": "Docker Desktop", "latest": "4.61.0", "description": "", "current": "4.61.0"},
+        {"id": "Obsidian.Obsidian", "name": "Obsidian", "latest": "1.12.1", "description": "", "current": "1.12.1"},
+        {"id": "OpenJS.NodeJS.LTS", "name": "Node.js LTS", "latest": "24.15.0", "description": "", "current": "24.15.0"},
+        {"id": "Python.Python.3.14", "name": "Python 3.14", "latest": "3.14.5", "description": "", "current": "3.14.5"},
+        {"id": "BurntSushi.ripgrep.MSVC", "name": "ripgrep", "latest": "15.1.0", "description": "", "current": "15.1.0"},
+        {"id": "Figma.Figma", "name": "Figma", "latest": "126.2.0", "description": "", "current": "126.2.0"},
+        {"id": "GitHub.GitHubDesktop", "name": "GitHub Desktop", "latest": "3.5.5", "description": ""},
+        {"id": "Google.Chrome", "name": "Google Chrome", "latest": "150.0.1", "description": ""},
+        {"id": "JetBrains.IntelliJIDEA.Community", "name": "IntelliJ IDEA Community", "latest": "2025.2.2", "description": ""},
+        {"id": "sharkdp.hexyl", "name": "hexyl", "latest": "0.16.0", "description": ""},
+        {"id": "BlenderFoundation.Blender", "name": "Blender", "latest": "5.1.0", "description": ""},
+        {"id": "Discord.Discord", "name": "Discord", "latest": "1.0.9", "description": ""},
+        {"id": "Microsoft.DotNet.SDK.10", "name": "Microsoft .NET SDK 10", "latest": "10.0.100", "description": ""},
+        {"id": "Microsoft.VisualStudio.2022.Community", "name": "Visual Studio Community 2022", "latest": "17.14.1", "description": ""},
+        {"id": "AhmedNefzaoui.MisterDownloadManager", "name": "Mister Download Manager", "latest": "0.6.1", "description": ""},
+        {"id": "Notepad++.Notepad++", "name": "Notepad++", "latest": "8.9.1", "description": ""}
+      ]
+    },
+    "npm": {
+      "version": "11.21.3",
+      "root": "C:\\Users\\Pilot\\AppData\\Roaming\\npm\\node_modules",
+      "bin": "C:\\Users\\Pilot\\AppData\\Roaming\\npm",
+      "packages": [
+        {"id": "typescript", "name": "typescript", "latest": "6.0.2", "description": "TypeScript compiler and language server.", "current": "5.9.3"},
+        {"id": "prettier", "name": "prettier", "latest": "3.8.1", "description": "Opinionated code formatter.", "current": "3.8.1"},
+        {"id": "@biomejs/biome", "name": "@biomejs/biome", "latest": "2.3.0", "description": "Formatter and linter for web projects."},
+        {"id": "eslint", "name": "eslint", "latest": "10.1.0", "description": "Find and fix problems in JavaScript."},
+        {"id": "vite", "name": "vite", "latest": "8.4.6", "description": "Frontend build tool."},
+        {"id": "http-server", "name": "http-server", "latest": "14.1.1", "description": "Static HTTP server."}
+      ]
+    },
+    "pnpm": {
+      "version": "12.31.0",
+      "root": "C:\\Users\\Pilot\\AppData\\Local\\pnpm\\global\\v11",
+      "bin": "C:\\Users\\Pilot\\AppData\\Local\\pnpm\\bin",
+      "packages": [
+        {"id": "typescript", "name": "typescript", "latest": "6.0.2", "description": "TypeScript compiler and language server.", "current": "6.0.2"},
+        {"id": "prettier", "name": "prettier", "latest": "3.8.1", "description": "Opinionated code formatter."},
+        {"id": "@biomejs/biome", "name": "@biomejs/biome", "latest": "2.3.0", "description": "Formatter and linter for web projects.", "current": "2.2.4"},
+        {"id": "eslint", "name": "eslint", "latest": "10.1.0", "description": "Find and fix problems in JavaScript."},
+        {"id": "vite", "name": "vite", "latest": "8.4.6", "description": "Frontend build tool."},
+        {"id": "http-server", "name": "http-server", "latest": "14.1.1", "description": "Static HTTP server."}
+      ]
+    },
+    "bun": {
+      "version": "1.4.5",
+      "root": "C:\\Users\\Pilot\\.bun\\install\\global\\node_modules",
+      "bin": "C:\\Users\\Pilot\\.bun\\bin",
+      "packages": [
+        {"id": "typescript", "name": "typescript", "latest": "6.0.2", "description": "TypeScript compiler and language server.", "current": "5.8.3"},
+        {"id": "prettier", "name": "prettier", "latest": "3.8.1", "description": "Opinionated code formatter."},
+        {"id": "@biomejs/biome", "name": "@biomejs/biome", "latest": "2.3.0", "description": "Formatter and linter for web projects."},
+        {"id": "eslint", "name": "eslint", "latest": "10.1.0", "description": "Find and fix problems in JavaScript."},
+        {"id": "vite", "name": "vite", "latest": "8.4.6", "description": "Frontend build tool.", "current": "8.4.6"},
+        {"id": "http-server", "name": "http-server", "latest": "14.1.1", "description": "Static HTTP server."}
+      ]
+    },
+    "cargo": {
+      "version": "1.101.0",
+      "root": "C:\\Users\\Pilot\\.cargo",
+      "bin": "C:\\Users\\Pilot\\.cargo\\bin",
+      "packages": [
+        {"id": "cargo-edit", "name": "cargo-edit", "latest": "0.13.9", "description": "Manage Rust crate dependencies.", "current": "0.13.7"},
+        {"id": "bat", "name": "bat", "latest": "0.26.1", "description": "A file viewer with syntax highlighting.", "current": "0.26.1"},
+        {"id": "ripgrep", "name": "ripgrep", "latest": "15.1.0", "description": "Recursive line-oriented search."},
+        {"id": "eza", "name": "eza", "latest": "0.23.4", "description": "A modern file listing tool."}
+      ]
+    }
+  }
+}

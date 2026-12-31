@@ -1,0 +1,29 @@
+#define PILOT_VERSION PILOT_MAJOR,PILOT_MINOR,PILOT_PATCH,0
+#define STRINGIFY_PART(x) #x
+#define STR(x) STRINGIFY_PART(x)
+#define PILOT_VERSION_STR STR(PILOT_MAJOR) "." STR(PILOT_MINOR) "." STR(PILOT_PATCH) "\0"
+
+1 24 "pilot.manifest"
+1 ICON "../../resources/pilot.ico"
+1 VERSIONINFO
+FILEVERSION PILOT_VERSION
+PRODUCTVERSION PILOT_VERSION
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "Scoop Pilot\0"
+      VALUE "ProductName", "Scoop Pilot\0"
+      VALUE "OriginalFilename", "scoop-pilot.exe\0"
+      VALUE "FileVersion", PILOT_VERSION_STR
+      VALUE "ProductVersion", PILOT_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

@@ -7,11 +7,11 @@ Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typesc
 | 生态 `ecosystem` | `npm`、`crates` | 决定包名语法、版本语义和关联展示。不能据此取得另一个管理器的写入权限。 |
 | 管理器 `manager` | `npm`、`pnpm`、`bun`、`cargo`、`scoop`、`winget` | 确定 CLI、参数、能力、软件源和校验方式。 |
 | 软件源 `source` | 系统已登记的索引名称和地址 | 选择由管理器提供的索引。切换软件源会使已查询的操作失效。 |
-| 全局安装环境 `instance` | pnpm 当前的全局根目录、命令目录和仓库 | 区分同一个管理器切换路径前后的目标。由原生端解析，前端只回传标识。 |
+| 全局安装环境 `instance` | pnpm 当前的全局根目录、命令目录和仓库 | 区分同一个管理器切换路径前后的目标。由引擎解析，界面只回传标识。 |
 | 软件包 `id` | `@scope/cli`、`main/git`、`Git.Git` | 保留管理器给出的原始标识，用于查询和执行。 |
 | 安装记录 | 包目录、已安装版本、架构 | 表示实际安装。管理器只允许按名称操作且记录有歧义时，保留全部记录并禁用写入。 |
 
-`ecosystem:npm` 会选中 npm、pnpm 和 Bun。搜索按各自配置访问软件源。同名包的仓库、授权和版本可能不同。平铺搜索结果时，选择目标会同步切换版本、描述、命令和路径。按管理器或来源分组可查看全部结果。收藏、任务、批量勾选和写入按 `manager + instance + id` 隔离。没有独立全局环境的 Scoop 和 WinGet 沿用现有收藏键。
+`ecosystem:npm` 会选中 npm、pnpm 和 Bun。搜索按各自配置访问软件源。同名包的仓库、授权和版本可能不同。平铺搜索结果时，选择目标会同步切换版本、描述、命令和路径。按管理器或来源分组可查看全部结果。收藏、任务、批量勾选和写入按 `manager + instance + id` 隔离。GPUI 使用 `workspace.json` 保存这些收藏键和分组偏好。
 
 ## 如何确定全局路径
 
@@ -28,7 +28,7 @@ Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typesc
 
 ## 软件源与安装环境
 
-每次读操作都带有管理器独立的 `ReadScope`，包含目录快照和当前的源选择。具备可选源的适配器通过 `sources` 和 `test_source` 实现发现与测试。前端只在管理器声明 `defaultSource` 时显示选项。测试和保存均须匹配该管理器最近返回的列表。
+每次读操作都带有管理器独立的 `ReadScope`，包含目录快照和当前的源选择。具备可选源的适配器通过 `sources` 和 `test_source` 实现发现与测试。GPUI 设置页为支持切换索引的管理器提供软件源选择。测试和保存均须匹配该管理器最近返回的列表。
 
 [WinGet](../crates/scoop-engine/src/managers/winget/sources.rs) 支持现有的 HTTPS 预索引源。选择覆盖项后，操作请求必须携带相同的源名称和地址。执行前会再次核对系统配置。源变更使该管理器的快照和在途查询失效。已有任务时禁止中途换源。已安装的 Windows 软件仍按原来的管理器和 ID 标识，切换镜像不会复制安装记录。
 
@@ -37,9 +37,9 @@ npm、pnpm、Bun 和 Cargo 的软件源由各自的 CLI 配置决定。全局环
 ## 从查询到执行
 
 1. [注册表](../crates/scoop-engine/src/managers/mod.rs)把管理器 ID 映射到内置实现。每个实现通过 `detect` 定位可执行文件。所有路径统一通过 `environment.tools` 发布。停用管理器使其在途查询失效，原生端也会拒绝新的操作。
-2. [界面](../src/lib/managers/useLibrary.ts)复用本地清单，独立读取其他管理器的快照。同一环境下的并发读取共享一次扫描。手动检查更新可以满足普通读取，全局工具的普通读取不会主动按包名查询新版本。Scoop 利用已有的详细清单、依赖和缓存。其他工具通过 `manager_inventory`、`manager_search`、`manager_details` 读取。新一轮读取开始后，旧结果只能浏览。
+2. [桌面运行时](../crates/scoop-desktop/src/runtime.rs)直接调用 `Engine::inventory`、`Engine::search` 和 `Engine::details`。每个包管理器独立执行阻塞读取，结果通过通道送回 GPUI。更换来源、停用管理器或切换查询后，旧结果无法覆盖新快照。读取失败的管理器仅保留只读信息，其他管理器仍可操作。Scoop 复用本地清单、依赖和缓存。
 3. [全局工具](../crates/scoop-engine/src/managers/developer.rs)在独立临时工作目录调用 CLI，避免读取启动目录的项目配置。仅当用户手动检查更新时才按已安装的包名查询版本。搜索到新版不会直接产生升级权限。刷新时，仅在环境、包名、安装位置、版本都相同且依然可管理的情况下复用已查到的版本。
-4. [适配器](../src/lib/managers/model.ts)按当前记录提供可用操作。以下请求都使用同一个 `update`，各适配器负责翻译为自己的命令。全局工具使用已核对的版本，前端不能指定可执行文件、目录或脚本。
+4. [软件包索引](../crates/scoop-desktop/src/catalog.rs)将快照和在线匹配合并，按可用能力生成 `Row::request`。已安装、可更新和发现视图均由同一组索引生成。以下请求都使用同一个 `update`，各适配器负责翻译为自己的命令。全局工具使用已核对的版本，界面只提交结构化请求，命令和参数由引擎生成。
 
 ```json
 [
@@ -55,13 +55,13 @@ npm、pnpm、Bun 和 Cargo 的软件源由各自的 CLI 配置决定。全局环
 
 软件包工作区只展示安装、版本和来源等信息。下载面板使用 `(task.id, download.id)` 定位单次传输，包括同一任务中的多个文件和镜像重试。接入预下载的适配器通过 `mdm::fetch_verified` 发出开始、进度、校验和完成事件。原生下载没有可观测的速度时，保留任务日志即可。
 
-任务通知仅携带传输摘要。只有当前打开的文件详情会调用 `download_samples`。引擎使用单调时钟，每 250 毫秒保留一条读数，维护最近 60 秒的样本和整次传输的峰值。界面按实际时间绘图，速度缺失时保留空白。清除任务历史会一起释放样本。
+[任务和下载](../crates/scoop-desktop/src/transfers.rs)共享任务快照。每次通知只更新任务状态，下载面板按需读取所选传输的 `Download::samples`。下载进度变化不会触发整个软件包索引重建。引擎使用单调时钟，每 250 毫秒保留一条读数，维护最近 60 秒的样本和整次传输的峰值。界面按实际时间绘图，速度缺失时保留空白。清除任务历史会一起释放样本。
 
 ## 增加一个管理器
 
 - 在 [Rust 注册表](../crates/scoop-engine/src/managers/mod.rs)声明稳定 ID 并实现 `PackageManager`。复用已有 `Action`，为可写操作实现来源校验、目标冲突检查、执行和结果验证，按需提供搜索或详情。对仅支持读取的适配器拒绝写入。
 - 对 npm 兼容的全局工具，参考 [JavaScript 适配器](../crates/scoop-engine/src/managers/javascript.rs)复用包名、元数据和版本解析，单独实现 CLI 探测、路径解析、安装清单和命令参数。不同仓库之间不能替换搜索结果。
-- 在[前端注册表](../src/lib/managers/index.ts)加入适配器。`features` 声明附加能力。例如 `prefetch` 表示支持 MDM 或 GHProxy 的安装包预下载，适配器负责选定文件、提供原始校验值并将验证后的文件交给原生工具。管理器可以共享动作名，必须使用唯一的管理器 ID。命令字符串用于预览和复制，原生端根据结构化请求自行构造参数。
-- 增加独立的[预览数据](../src/preview/developer.ts)、[适配器测试](../tests/developer.test.ts)及[界面回归](../tests/developer.spec.ts)。用 `node scripts/global-smoke.mjs` 验证真实工具。脚本在临时目录启动本机测试仓库，安装两个版本，模拟 npm 切换目录，检查同名包隔离并清理。请确保本机可调用 npm、pnpm、Bun、Cargo 和 tar。
+- 在[统一索引](../crates/scoop-desktop/src/catalog.rs)中确认新管理器映射到合适的记录类型和可用操作。在[操作预览](../crates/scoop-desktop/src/catalog/commands.rs)中补全命令、协议和风险提示。窗口及各页面复用管理器注册表和统一记录。接入预下载时，适配器负责选择文件、提供可信校验值并将验证后的文件交给原生工具。
+- 增加[预览数据](../crates/scoop-desktop/fixtures/demo.json)、[目录测试](../crates/scoop-desktop/src/catalog/tests.rs)及[原生窗口回归](../crates/scoop-desktop/src/walkthrough.rs)。用 `node scripts/global-smoke.mjs` 验证实际全局工具。脚本在临时目录启动本机测试仓库，安装两个版本，模拟 npm 切换目录，检查同名包隔离并清理。请确保本机可调用 npm、pnpm、Bun、Cargo 和 tar。
 
 更多构建与验证命令见 [README](../README.md#开发与验证)。

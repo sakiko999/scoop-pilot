@@ -1,8 +1,8 @@
 # Scoop Pilot
 
-在一套 Windows 界面里管理应用和全局命令行工具。当前分支支持 Scoop、WinGet、npm、pnpm、Bun 和 Cargo，支持跨管理器搜索、批量更新和任务日志。适用于 Windows x64，提供简体中文和英语界面。
+用一张表管理 Windows 应用和全局命令行工具。Scoop Pilot 使用 Rust 和 [GPUI](https://github.com/zed-industries/gpui) 绘制原生桌面界面，支持 Scoop、WinGet、npm、pnpm、Bun 和 Cargo。可以跨管理器搜索、批量更新、查看下载进度和任务日志。提供简体中文和英语界面。
 
-> 软件包工作区、下载面板和全局工具支持在本分支中测试。下方下载链接指向正式发布版，功能以相应版本的发布说明为准。
+> 本分支提供 GPUI 重写版。在 [Actions](https://github.com/sakiko999/scoop-pilot/actions/workflows/ci.yml?query=branch%3Arewrite%2Fpackage-managers) 中选择成功的运行，下载 `scoop-pilot-x64` 产物即可试用。下方 Releases 链接指向已发布版本，功能和运行要求以对应版本说明为准。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark.png">
@@ -21,8 +21,8 @@
 scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/scoop-pilot.json
 ```
 
-- Windows 10/11 x64 需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。只需安装准备使用的管理器。Scoop 功能需要 [Scoop](https://github.com/ScoopInstaller/Install) 和 PowerShell，优先使用 `pwsh.exe`，也支持 Windows PowerShell 5.1。WinGet 功能需要 [应用安装程序](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/#install-winget)。
-- 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。重写版兼容旧版的语言、主题、下载参数和窗口尺寸。
+- GPUI 版面向 Windows 10/11 x64，使用 Direct3D 11 渲染，图标随程序内置，无需安装 WebView2。只需安装准备使用的管理器。Scoop 功能需要 [Scoop](https://github.com/ScoopInstaller/Install) 和 PowerShell，优先使用 `pwsh.exe`，也支持 Windows PowerShell 5.1。WinGet 功能需要 [应用安装程序](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/#install-winget)。
+- 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。沿用 `%APPDATA%\scoop-pilot` 中的语言、主题、下载参数和窗口尺寸。收藏、分组和扩展列保存在 `workspace.json`。旧版网页存储中的收藏不会自动导入。
 - 按 `Ctrl+F` 搜索，`Ctrl+1`、`Ctrl+2`、`Ctrl+3` 切换已安装、全部软件包和可更新范围，`Ctrl+J` 打开下载面板。`F5` 刷新，`F1` 查看快捷键。使用 `--opaque-window` 禁用窗口材质，`--demo` 打开交互预览。通过 `--diagnostics` 启动时会向标准错误输出启动进度，适合排查窗口加载问题。
 
 ## 统一管理软件
@@ -31,7 +31,7 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 
 - **搜索**　在已安装或全部软件包范围输入关键词时，只筛选已载入的数据。按 Enter 或点搜索框中的箭头，才会将关键词发给所选范围内支持在线搜索的管理器。结果会合并到同一张表中。WinGet 每次最多返回 200 条，npm、pnpm 和 Cargo 最多各返回 30 条，Bun 按完整包名查询。
 - **查看详情**　单击一行查看来源、版本和安装位置，按 Esc 关闭详情。用「全部管理器」筛选，或按状态、管理器、软件源分组。「更多选项」可切换紧凑行高或显示缓存和日期列。窄窗口会自动收起部分列。
-- **批量操作**　勾选复选框，或按住 Ctrl 点击多项，按住 Shift 连续选择。点击「全部更新」或「更新筛选结果」核对目标、版本和协议，展开「查看执行命令」逐条检查。锁定、安装不完整、架构不兼容、权限不足或版本不明确的项目不会加入批量更新。部分管理器仍在加载或查询失败时，「更新就绪项」只包含已确认可以更新的软件。
+- **批量操作**　勾选复选框，或按住 Ctrl 点击多项，按住 Shift 连续选择。点击「全部更新」或「更新筛选结果」核对目标、版本和协议，展开「查看执行命令」逐条检查。锁定、安装不完整、架构不兼容、权限不足或版本不明确的项目不会加入批量更新。部分管理器仍在加载时，「更新就绪项」只包含已确认可以更新的软件。
 - **任务**　默认显示等待和执行中的任务。切换至「全部」或「失败」可按管理器或 ID 查找日志、重试单项。任务逐一执行，中止任务可能留下部分文件，已完成的操作不会自动回滚。
 - **下载**　按 `Ctrl+J` 或在任务中点击「查看下载详情」，可查看单个文件的进度、速度和校验状态。点击「查看任务日志」能返回对应任务。
 - **软件源** 按包管理器分组展示本地仓库和在线源，可以独立折叠。可以一起同步，也可以只同步选中来源所属的管理器。Scoop 执行 `scoop update`，WinGet 对所选索引执行 `winget source update --name <源名称>`。只有 Scoop 支持添加和移除仓库。
@@ -113,32 +113,27 @@ MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌�
 
 ## 开发与验证
 
-使用 Node.js 24 和稳定版 Rust。Windows 桌面构建还需要 Visual Studio 的 C++ 桌面开发工具与 Windows SDK，参见 [Tauri 环境准备](https://v2.tauri.app/start/prerequisites/)。
+使用稳定版 Rust 和 Cargo，Windows 需安装 Visual Studio 的 C++ 桌面开发工具和 Windows SDK。项目根目录的默认程序是 `scoop-pilot`。桌面构建无需 Node.js 或前端开发服务器。
 
 ```sh
-npm ci
-npm run desktop
+cargo run --locked -- --demo
+cargo build --locked --release --target x86_64-pc-windows-msvc
 ```
 
-`npm run package` 在 `target/release/` 生成便携程序。在 macOS、Linux 或普通浏览器中仅可使用示例数据。运行 `npm run dev` 可在浏览器调试界面，或运行 `npm run build:preview` 后直接打开 `artifacts/Scoop-Pilot-preview.html`。预览中安装、更新和删除等操作均为模拟，截图也使用预览数据。
+Windows 上直接运行 `target\x86_64-pc-windows-msvc\release\scoop-pilot.exe` 即可连接本机管理器。传入 `--demo` 使用隔离的示例清单。macOS 和 Linux 自动使用预览模式，安装、更新、卸载和传输均为模拟。预览模式下仍可通过系统文件对话框显式导入或导出 Scoopfile。
 
 ```sh
 cargo fmt --all --check
-cargo clippy --locked -p scoop-engine --all-targets -- -D warnings
-cargo test --locked -p scoop-engine
-npm run check
-npm test
-npm run build:preview
-npx playwright install chromium --only-shell
-npm run test:ui
+cargo clippy --locked --workspace --all-targets --features ui-test -- -D warnings
+cargo test --locked --workspace
+cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --snapshots artifacts/ui
 ```
 
-- `crates/scoop-engine` 负责管理器注册、安装环境识别、清单与版本索引、命令校验、任务队列、GHProxy、MDM 与缓存。可用 `cargo run --locked --example inspect -- <Scoop根目录>` 只读检查目录。
-- `src-tauri` 负责桌面窗口、托盘、系统对话框和限定用途的命令接口。
-- `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
-- 已安装 npm、pnpm、Bun、Cargo 和 tar 时，可运行 `node scripts/global-smoke.mjs`。Windows CI 也会使用这些真实 CLI，对本机回环测试仓库进行查询、安装、升级、卸载和跨管理器隔离验证。成品窗口还会从旧设置启用这四个管理器，切换同名包的安装目标、核对确认框中的目录，再批量升级并单独卸载 npm 的副本。
-- Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 curl 分段传输的真实速度采样、曲线与日志跳转、CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
-- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试检查 WinGet 返回的源、拒绝未经配置的探测地址，验证切换源后旧查询失效。使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。另行关闭 GHProxy 验证 MDM 直连预下载和 WinGet 缓存复用。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
+- [桌面程序](crates/scoop-desktop/src/main.rs)用 GPUI 和 [GPUI Component](https://github.com/longbridge/gpui-kit) 实现原生窗口、虚拟列表、输入和弹窗。Windows 托盘、单实例唤醒、窗口置顶和材质由 [host](crates/scoop-desktop/src/host/windows.rs) 处理。
+- [引擎](crates/scoop-engine/src/lib.rs)负责检测安装环境、读取清单、验证请求、串行执行任务和记录传输。界面直接调用 Rust 接口，后台读取按管理器独立调度。[扩展包管理器](docs/package-managers.md)介绍了请求如何绑定到管理器、软件源和安装位置。
+- `ui-test` 仅供自动验收使用。原生窗口测试派发键盘和鼠标事件，读取平台渲染结果并保存 PNG。正式可执行文件不带此功能。文中的界面截图使用预览数据。
+- 集成测试脚本使用 Node.js 24，直接运行即可。已安装 npm、pnpm、Bun、Cargo 和 tar 时，可执行 `node scripts/global-smoke.mjs`。测试在临时目录中使用本地仓库，验证查询、安装、更新、卸载和路径隔离。
+- Windows CI 另行在临时托管运行器验证 Scoop、WinGet、MDM 和 GHProxy。使用真实引擎和本地回环服务测试包校验、缓存复用、预下载失败回退、版本切换和批量操作。系统包管理器测试限定在一次性的 GitHub 托管 Windows x64 运行器上。验证通过后构建便携 ZIP 和 SHA-256 校验文件。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。
 
 ## 许可

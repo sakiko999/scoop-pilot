@@ -130,7 +130,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub(crate) fn enabled(&self, manager: ManagerId) -> bool {
+    pub fn enabled(&self, manager: ManagerId) -> bool {
         !self.disabled_managers.iter().any(|id| id == manager.id())
     }
 

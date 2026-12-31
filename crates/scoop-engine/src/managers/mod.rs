@@ -74,6 +74,16 @@ impl ManagerId {
         }
     }
 
+    /// Catalog-backed managers already have a local scan, including available packages.
+    pub fn uses_catalog(self) -> bool {
+        self.provider().uses_catalog()
+    }
+
+    /// Global tools bind actions to a specific resolved installation.
+    pub fn requires_instance(self) -> bool {
+        self.provider().requires_instance()
+    }
+
     pub(crate) fn provider(self) -> &'static dyn PackageManager {
         use developer::Developer;
         match self {

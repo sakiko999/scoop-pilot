@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/scoop-engine", "src-tauri"]
-default-members = ["crates/scoop-engine"]
+members = ["crates/scoop-engine", "crates/scoop-desktop"]
+default-members = ["crates/scoop-desktop"]
 
 [workspace.package]
 version = "0.2.0"
@@ -19,5 +19,6 @@ tempfile = "3"
 
 [profile.release]
 strip = true
-lto = "thin"
-codegen-units = 8
+
+[profile.dev]
+debug = 0

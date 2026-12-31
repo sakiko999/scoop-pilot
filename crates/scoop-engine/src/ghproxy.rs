@@ -15,7 +15,7 @@ use std::{
 };
 use url::{Host, Url};
 
-pub(crate) fn base(input: &str) -> Result<String, String> {
+pub fn base(input: &str) -> Result<String, String> {
     const INVALID: &str = "GHProxy requires an HTTPS prefix without credentials, query or fragment. HTTP is allowed for loopback only.";
     let raw = input.trim();
     let url = web_address(raw).ok_or(INVALID)?;

@@ -17,47 +17,29 @@ concurrency:
 
 jobs:
   core:
-    name: Engine and browser tests
+    name: Engine · Unix
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
-      - run: cargo fmt --all --check
+          components: clippy
       - run: cargo clippy --locked -p scoop-engine --all-targets -- -D warnings
       - run: cargo test --locked -p scoop-engine
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
-      - run: npm run build:preview
-      - run: npx playwright install --with-deps chromium --only-shell
-      - run: npm run test:ui
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure()
-        with:
-          name: browser-failure
-          path: test-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preview
-          path: artifacts/Scoop-Pilot-preview.html
-          if-no-files-found: error
 
   windows:
-    name: Windows x64 · desktop and six package managers
+    name: Windows x64 · GPUI and six package managers
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 100
     env:
       WINDOWS_TARGET: x86_64-pc-windows-msvc
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,76 +50,70 @@ jobs:
           ref: fdd8f6a77e42e9650a53b0a6f033b92f263e6dc5
           path: target/scoop-upstream
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ env.WINDOWS_TARGET }}
-      - run: npm ci
-      - run: npm run build
-      - run: cargo test -p scoop-engine --locked --target ${{ env.WINDOWS_TARGET }}
-      - name: Exercise npm, pnpm, Bun and Cargo with isolated registries
-        shell: pwsh
-        run: |
-          $tools = Join-Path $env:RUNNER_TEMP 'pilot-tools-bin'
-          npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts '@pnpm/exe.win32-x64@12.31.0' '@oven/bun-windows-x64@1.4.5'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $pnpm = Get-ChildItem "$tools\node_modules\@pnpm" -Filter pnpm.exe -Recurse | Select-Object -First 1
-          $bun = Get-ChildItem "$tools\node_modules\@oven" -Filter bun.exe -Recurse | Select-Object -First 1
-          if (!$pnpm -or !$bun) { throw 'Missing a global tool executable' }
-          $testTools = "$($pnpm.DirectoryName);$($bun.DirectoryName)"
-          $env:PATH = "$testTools;$env:PATH"
-          "PILOT_EXTRA_TOOLS=$testTools" >> $env:GITHUB_ENV
-          node scripts/global-smoke.mjs ${{ env.WINDOWS_TARGET }}
-      - name: Verify real Scoop with the Rust queue
-        id: engine
+          components: clippy, rustfmt
+      - name: Check workspace formatting
+        run: cargo fmt --all --check
+      - name: Lint the workspace including the GPUI walkthrough
+        run: cargo clippy --locked --workspace --all-targets --features ui-test --target $env:WINDOWS_TARGET -- -D warnings
+      - name: Run workspace tests with default features
+        run: cargo test --locked --workspace --target $env:WINDOWS_TARGET
+      - name: Build the native GPUI test executable
+        run: cargo build --locked -p scoop-desktop --bin scoop-pilot --features ui-test --target $env:WINDOWS_TARGET
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Exercise the GPUI window and capture snapshots
+        id: ui
         continue-on-error: true
-        run: node scripts/windows-smoke.mjs --engine ${{ env.WINDOWS_TARGET }}
-      - run: cargo build -p scoop-desktop --release --locked --target ${{ env.WINDOWS_TARGET }}
-      - name: Check WebView2 runtime
-        shell: pwsh
-        run: |
-          $paths = @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:ProgramFiles\Microsoft\EdgeWebView\Application")
-          if (-not ($paths | Where-Object { Test-Path $_ })) {
-            $setup = Join-Path $env:RUNNER_TEMP 'WebView2Setup.exe'
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
-            $signature = Get-AuthenticodeSignature $setup
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-              throw 'Invalid WebView2 installer signature'
-            }
-            Start-Process $setup -ArgumentList '/silent','/install' -Wait
-          }
-      - name: Check WinGet App Installer on the disposable runner
-        shell: pwsh
-        run: ./scripts/winget-fixture.ps1
-      - name: Verify and unpack portable MDM for CLI and IPC tests
-        shell: pwsh
-        run: ./scripts/mdm-fixture.ps1
-      - name: Exercise all six managers in the packaged WebView2 window
-        shell: pwsh
-        run: ./scripts/webview-test.ps1 target/${{ env.WINDOWS_TARGET }}/release/scoop-pilot.exe
+        timeout-minutes: 6
+        run: node scripts/native-ui.mjs "target/$env:WINDOWS_TARGET/debug/scoop-pilot.exe" artifacts/windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-ui-x64
-          path: artifacts/windows/*.png
+          path: |
+            artifacts/windows/*.png
+            artifacts/windows/*.log
           if-no-files-found: ignore
-      - name: Check independent engine test
-        if: steps.engine.outcome != 'success'
-        run: throw 'The Rust queue integration failed'
-      - name: Package verified executable
-        shell: pwsh
+      - name: Exercise npm, pnpm, Bun and Cargo with isolated registries
+        id: globals
+        continue-on-error: true
+        timeout-minutes: 15
+        run: node scripts/global-smoke.mjs $env:WINDOWS_TARGET
+      - name: Verify real Scoop via Windows PowerShell 5.1
+        id: engine
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/windows-smoke.mjs --engine $env:WINDOWS_TARGET
+      - name: Check WinGet App Installer on the disposable runner
+        run: ./scripts/winget-fixture.ps1
+      - name: Verify and unpack portable MDM for CLI and IPC tests
+        run: ./scripts/mdm-fixture.ps1
+      - name: Exercise real Scoop, WinGet, GHProxy and MDM via the native queue
+        timeout-minutes: 20
+        run: node scripts/native-engine.mjs $env:WINDOWS_TARGET
+      - name: Require every independent integration check
+        if: steps.ui.outcome != 'success' || steps.globals.outcome != 'success' || steps.engine.outcome != 'success'
+        run: throw 'A GPUI, global manager or Scoop integration check failed'
+      - name: Build the production executable without test features
+        run: cargo build --release --locked -p scoop-desktop --bin scoop-pilot --target $env:WINDOWS_TARGET
+      - name: Package the portable x64 executable
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Compress-Archive -Path 'target/${{ env.WINDOWS_TARGET }}/release/scoop-pilot.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md' -DestinationPath 'artifacts/scoop-pilot-x64.zip' -Force
-      - name: Check the x64 Scoop manifest
+          $exe = "target/$env:WINDOWS_TARGET/release/scoop-pilot.exe"
+          Compress-Archive -Path $exe, 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md' -DestinationPath 'artifacts/scoop-pilot-x64.zip' -Force
+      - name: Generate SHA-256 and validate the x64 Scoop manifest
         run: node scripts/manifest.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scoop-pilot-x64
-          path: artifacts/scoop-pilot-x64.zip
+          path: |
+            artifacts/scoop-pilot-x64.zip
+            artifacts/SHA256SUMS.txt
           if-no-files-found: error
 
   release:

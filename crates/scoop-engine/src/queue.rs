@@ -54,7 +54,7 @@ pub struct Task {
 }
 
 impl Task {
-    fn new(id: u64, request: Request) -> Self {
+    pub fn new(id: u64, request: Request) -> Self {
         Self {
             id,
             request,

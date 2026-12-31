@@ -1,0 +1,750 @@
+use crate::{Page, Pilot, catalog::View, ui::*};
+use gpui::{prelude::*, *};
+use gpui_component::input::Input;
+use scoop_engine::{ManagerId, Theme};
+use time::{OffsetDateTime, UtcOffset};
+
+impl Page {
+    pub fn label(self, zh: bool) -> &'static str {
+        let (cn, en) = match self {
+            Self::Packages => ("软件包", "Packages"),
+            Self::Tasks => ("任务", "Tasks"),
+            Self::Downloads => ("下载", "Downloads"),
+            Self::Sources => ("软件源", "Sources"),
+            Self::Cache => ("缓存", "Cache"),
+            Self::Settings => ("设置", "Settings"),
+            Self::About => ("关于", "About"),
+        };
+        if zh { cn } else { en }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Packages => "boxes",
+            Self::Tasks => "list-todo",
+            Self::Downloads => "download",
+            Self::Sources => "inbox",
+            Self::Cache => "database",
+            Self::Settings => "settings-2",
+            Self::About => "info",
+        }
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Self::Packages => "packages",
+            Self::Tasks => "tasks",
+            Self::Downloads => "downloads",
+            Self::Sources => "sources",
+            Self::Cache => "cache",
+            Self::Settings => "settings",
+            Self::About => "about",
+        }
+    }
+    fn shortcut(self) -> &'static str {
+        match self {
+            Self::Packages => "1",
+            Self::Tasks => "4",
+            Self::Downloads => "J",
+            Self::Sources => "5",
+            Self::Cache => "6",
+            Self::Settings => "7",
+            Self::About => "8",
+        }
+    }
+}
+pub(super) fn time_label(stamp: u64) -> String {
+    let Ok(time) = OffsetDateTime::from_unix_timestamp_nanos(i128::from(stamp) * 1_000_000) else {
+        return "—".into();
+    };
+    let t = time.to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC));
+    format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second())
+}
+impl Pilot {
+    fn key_down(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        let cmd = m.control || m.platform;
+        if e.prefer_character_input || m.alt {
+            return;
+        }
+        if self.dialog.is_some() {
+            if key == "escape" {
+                self.dialog = None;
+                w.focus(&self.focus, cx);
+                cx.notify()
+            } else if key == "tab" {
+                if m.shift {
+                    w.focus_prev(cx)
+                } else {
+                    w.focus_next(cx)
+                }
+                if !self.modal.contains_focused(w, cx) {
+                    w.focus(&self.modal, cx);
+                }
+            } else {
+                return;
+            }
+        } else if self.library.menu.is_some() {
+            if !self.menu_key(key, w, cx) {
+                return;
+            }
+        } else if (cmd && key == "f")
+            || (!cmd && key == "/" && w.focused(cx) == Some(self.focus.clone()))
+        {
+            self.search.update(cx, |s, cx| {
+                s.focus(w, cx);
+                s.select_all(w, cx)
+            });
+        } else if key == "f5" || (cmd && key == "r") {
+            self.refresh(cx);
+        } else if key == "f1" {
+            self.help(cx)
+        } else if cmd && matches!(key, "1" | "2" | "3") {
+            if self.page != Page::Packages {
+                self.go(Page::Packages, w, cx);
+            }
+            self.change_view(
+                match key {
+                    "1" => View::Installed,
+                    "2" => View::Catalog,
+                    _ => View::Updates,
+                },
+                cx,
+            );
+            w.focus(&self.focus, cx);
+        } else if cmd && key == "tab" {
+            let i = Page::ALL.iter().position(|v| *v == self.page).unwrap_or(0);
+            self.go(Page::ALL[(i + if m.shift { 6 } else { 1 }) % 7], w, cx);
+        } else if cmd
+            && let Some(to) = Page::ALL
+                .into_iter()
+                .find(|v| v.shortcut().eq_ignore_ascii_case(key))
+        {
+            self.go(to, w, cx)
+        } else if key == "escape" {
+            if self.search.read(cx).focus_handle(cx).is_focused(w) {
+                self.set_query("", w, cx);
+                w.focus(&self.focus, cx);
+            } else if self.page == Page::Packages {
+                if self.library.focused.take().is_none() {
+                    if self.library.marks.is_empty() {
+                        self.set_query("", w, cx)
+                    } else {
+                        self.library.clear_marks()
+                    }
+                }
+                w.focus(&self.focus, cx);
+                cx.notify();
+            } else {
+                return;
+            }
+        } else if self.page != Page::Packages
+            || !self.focus.is_focused(w)
+            || !self.package_key(key, cmd, m.shift, cx)
+        {
+            return;
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+    }
+    fn search_hint(&self) -> &'static str {
+        match self.page {
+            Page::Packages if self.library.filters.view == View::Updates => {
+                self.t("筛选可更新的软件包", "Filter updates")
+            }
+            Page::Packages
+                if !ManagerId::ALL
+                    .iter()
+                    .copied()
+                    .any(|id| !id.uses_catalog() && self.in_scope(id)) =>
+            {
+                self.t(
+                    "搜索软件包，按 Enter 搜索全部",
+                    "Filter packages, Enter to search all",
+                )
+            }
+            Page::Packages => self.t(
+                "搜索软件包，按 Enter 在线搜索",
+                "Filter packages, Enter to search online",
+            ),
+            Page::Tasks => self.t("搜索任务、软件包或命令", "Find tasks, packages or commands"),
+            Page::Downloads => self.t(
+                "搜索下载文件、软件包或下载器",
+                "Find files, packages or downloaders",
+            ),
+            Page::Sources => self.t("搜索软件源或仓库地址", "Find sources or repositories"),
+            Page::Cache => self.t("搜索缓存文件或软件包", "Find cache files or packages"),
+            _ => self.t("搜索软件包", "Search packages"),
+        }
+    }
+    fn title_bar(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let p = self.palette(cx);
+        let mac = cfg!(target_os = "macos");
+        let width = f32::from(w.viewport_size().width);
+        let hint = self.search_hint();
+        if self.search_hint != hint {
+            self.search_hint = hint;
+            self.search
+                .update(cx, |s, cx| s.set_placeholder(hint, w, cx));
+        }
+        let focused = self.search.read(cx).focus_handle(cx).is_focused(w);
+        let can_search = self.page == Page::Packages && self.library.filters.view != View::Updates;
+        let search = row()
+            .w(px((width * 0.44)
+                .clamp(260., 600.)
+                .min(width - if mac { 394. } else { 422. })))
+            .h(px(35.))
+            .id("search-area")
+            .control_id("search")
+            .role(Role::Search)
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(px(7.))
+            .border_1()
+            .border_color(if focused { p.accent } else { p.border })
+            .bg(if focused {
+                p.canvas
+            } else {
+                p.canvas.opacity(0.72)
+            })
+            .child(icon("search", 16., p.secondary))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.search)
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false)
+                        .cleanable(false)
+                        .text_size(px(13.)),
+                ),
+            )
+            .when(self.query.is_empty() && width > 920., |s| {
+                s.child(
+                    caption(if mac { "⌘ F" } else { "Ctrl+F" }, p)
+                        .border_1()
+                        .border_color(p.border)
+                        .rounded(px(4.))
+                        .px(px(4.))
+                        .text_size(px(11.)),
+                )
+            })
+            .when(!self.query.is_empty(), |s| {
+                s.when(can_search, |s| {
+                    s.child(
+                        labelled(
+                            tool("search-online", "arrow-right", p).size(px(25.)),
+                            self.t("搜索全部软件包", "Search all packages"),
+                        )
+                        .control_id("search-online")
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.search_online(cx);
+                            w.focus(&this.focus, cx)
+                        })),
+                    )
+                })
+                .child(
+                    labelled(
+                        tool("clear-search", "x", p).size(px(25.)),
+                        self.t("清空搜索", "Clear search"),
+                    )
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.set_query("", w, cx);
+                        this.search.update(cx, |s, cx| s.focus(w, cx))
+                    })),
+                )
+            });
+        let brand = row()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .pl(px(if mac && !w.is_fullscreen() { 82. } else { 17. }))
+            .gap(px(9.))
+            .window_control_area(WindowControlArea::Drag)
+            .child(img("pilot.png").size(px(23.)).flex_shrink_0())
+            .when(width > 825. || !mac, |s| {
+                s.child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Scoop Pilot"),
+                )
+            });
+        let controls = row()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .items_start()
+            .child(
+                spacer()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .when(mac || width > 900., |s| {
+                s.child(
+                    labelled(
+                        tool("theme", if p.dark { "sun" } else { "moon" }, p).mt(px(3.)),
+                        self.t("切换主题", "Switch theme"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let theme = if this.palette(cx).dark {
+                            Theme::Light
+                        } else {
+                            Theme::Dark
+                        };
+                        this.configure(
+                            scoop_engine::Settings {
+                                theme,
+                                ..this.settings.clone()
+                            },
+                            cx,
+                        )
+                    })),
+                )
+            })
+            .when(mac, |s| s.pr(px(14.)).items_center())
+            .when(!mac, |s| {
+                // Windows handles mouse clicks in caption areas via WM_NCLBUTTONUP.
+                let control = |name, id| {
+                    tool(id, name, p)
+                        .w(px(44.))
+                        .h(px(34.))
+                        .rounded_none()
+                        .when(cfg!(windows), |s| {
+                            s.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                        })
+                };
+                s.when(cfg!(windows), |s| {
+                    s.child(
+                        labelled(
+                            tool(
+                                "pin-window",
+                                if self.settings.pinned {
+                                    "pin-off"
+                                } else {
+                                    "pin"
+                                },
+                                p,
+                            )
+                            .mt(px(2.)),
+                            self.t("窗口置顶", "Always on top"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.configure(
+                                scoop_engine::Settings {
+                                    pinned: !this.settings.pinned,
+                                    ..this.settings.clone()
+                                },
+                                cx,
+                            )
+                        })),
+                    )
+                })
+                .child(
+                    control("minus", "minimize")
+                        .aria_label(self.t("最小化", "Minimize"))
+                        .window_control_area(WindowControlArea::Min)
+                        .on_click(|e, w, _| {
+                            if !cfg!(windows) || e.is_keyboard() {
+                                w.minimize_window()
+                            }
+                        }),
+                )
+                .child(
+                    control(if w.is_maximized() { "copy" } else { "square" }, "maximize")
+                        .aria_label(self.t("最大化或还原", "Maximize or restore"))
+                        .window_control_area(WindowControlArea::Max)
+                        .on_click(|e, w, _| {
+                            if !cfg!(windows) || e.is_keyboard() {
+                                w.zoom_window()
+                            }
+                        }),
+                )
+                .child(
+                    control("x", "close-window")
+                        .aria_label(self.t("关闭", "Close"))
+                        .window_control_area(WindowControlArea::Close)
+                        .hover(move |s| s.bg(p.danger).text_color(white()))
+                        .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                            if (!cfg!(windows) || e.is_keyboard()) && this.may_close(false, cx) {
+                                w.remove_window()
+                            }
+                        })),
+                )
+            });
+        row()
+            .flex_none()
+            .w_full()
+            .h(px(56.))
+            .child(brand)
+            .child(search)
+            .child(controls)
+    }
+    fn rail(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let p = self.palette(cx);
+        let short = f32::from(w.viewport_size().height) < 635.;
+        let mut rail = col()
+            .w(px(78.))
+            .pt(px(6.))
+            .pb(px(9.))
+            .px(px(8.))
+            .h_full()
+            .flex_none()
+            .gap(px(2.));
+        for to in Page::ALL {
+            if to == Page::Settings {
+                rail = rail.child(spacer());
+            }
+            let selected = self.page == to;
+            let fg = if selected { p.link } else { p.secondary };
+            let count = if to == Page::Tasks {
+                self.tasks.iter().filter(|t| t.phase.active()).count()
+            } else {
+                0
+            };
+            let transfer = to == Page::Downloads
+                && self
+                    .tasks
+                    .iter()
+                    .any(|t| t.phase == scoop_engine::Phase::Downloading);
+            let text = to.label(self.zh());
+            let name = format!(
+                "{}  ·  {}{}",
+                text,
+                if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl+"
+                },
+                to.shortcut()
+            );
+            rail = rail.child(
+                labelled(
+                    col()
+                        .id(to.id())
+                        .role(Role::Button)
+                        .aria_selected(selected)
+                        .tab_index(0)
+                        .relative()
+                        .cursor_pointer()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.))
+                        .flex_none()
+                        .w_full()
+                        .h(px(if short { 51. } else { 59. }))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .bg(if selected {
+                            p.selected
+                        } else {
+                            transparent_black()
+                        })
+                        .when(!selected, |s| s.hover(move |s| s.bg(p.hover)))
+                        .focus_visible(move |s| s.border_color(p.link))
+                        .active(move |s| s.bg(p.pressed))
+                        .child(icon(to.icon(), 19., fg))
+                        .child(
+                            div()
+                                .text_color(fg)
+                                .whitespace_nowrap()
+                                .text_size(px(if self.zh() { 12. } else { 11. }))
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(text),
+                        )
+                        .when(transfer, |s| {
+                            s.child(dot(p.success).absolute().right(px(8.)).top(px(9.)))
+                        })
+                        .when(count > 0, |s| {
+                            s.child(
+                                row()
+                                    .absolute()
+                                    .right(px(2.))
+                                    .top(px(2.))
+                                    .min_w(px(16.))
+                                    .h(px(16.))
+                                    .px(px(3.))
+                                    .rounded_full()
+                                    .bg(p.accent)
+                                    .text_color(p.on_accent)
+                                    .text_size(px(10.))
+                                    .justify_center()
+                                    .child(count.to_string()),
+                            )
+                        }),
+                    name,
+                )
+                .aria_label(text)
+                .control_id(to.id())
+                .on_click(cx.listener(move |this, _, w, cx| this.go(to, w, cx))),
+            );
+        }
+        rail
+    }
+
+    pub(crate) fn settings_at(&mut self, section: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.go(Page::Settings, w, cx);
+        self.preferences.section(section);
+        cx.notify();
+    }
+    fn status_bar(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let p = self.palette(cx);
+        let narrow = f32::from(w.viewport_size().width) < 965.;
+        let busy = self.loading || self.refreshing || !self.pending.is_empty();
+        let count = ManagerId::ALL
+            .into_iter()
+            .filter(|&id| self.active_manager(id))
+            .count();
+        let warnings = self.issue_messages();
+        let pending = self.tasks.iter().filter(|t| t.phase.active()).count();
+        let last = self
+            .inventories
+            .values()
+            .map(|inv| inv.checked_at)
+            .chain(self.catalog.as_ref().map(|c| c.scanned_at))
+            .max()
+            .unwrap_or_default();
+        let item = |id| {
+            button(id, "", Kind::Quiet, p)
+                .h(px(24.))
+                .px(px(5.))
+                .text_color(p.muted)
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+        };
+        row()
+            .h(px(31.))
+            .flex_none()
+            .border_t_1()
+            .border_color(p.border)
+            .px(px(10.))
+            .gap(px(4.))
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .when(!narrow, |s| {
+                s.child(
+                    item("status-about")
+                        .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .on_click(cx.listener(|this, _, w, cx| this.go(Page::About, w, cx))),
+                )
+            })
+            .when(self.demo, |s| {
+                s.child(
+                    div()
+                        .text_color(p.link)
+                        .px(px(4.))
+                        .child(self.t("交互预览", "Preview")),
+                )
+            })
+            .child(
+                item("manager-status")
+                    .child(format!("{} {count}", self.t("包管理器", "Managers")))
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.settings_at("package-managers", w, cx)),
+                    ),
+            )
+            .when(!warnings.is_empty(), |s| {
+                s.child(
+                    item("issues")
+                        .child(icon("triangle-alert", 14., p.warning))
+                        .text_color(p.warning)
+                        .child(format!(
+                            "{} {}",
+                            warnings.len(),
+                            self.t("条提示", "warnings")
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.show_issues(cx))),
+                )
+            })
+            .when(pending > 0, |s| {
+                s.child(
+                    item("active-jobs")
+                        .text_color(p.link)
+                        .child(icon("list-todo", 14., p.link))
+                        .child(format!("{pending} {}", self.t("项任务", "active")))
+                        .on_click(cx.listener(|this, _, w, cx| this.go(Page::Tasks, w, cx))),
+                )
+            })
+            .child(spacer())
+            .child(
+                item("ghproxy-status")
+                    .child(format!(
+                        "GHProxy · {}",
+                        if self.settings.ghproxy_enabled {
+                            self.t("已开启", "On")
+                        } else {
+                            self.t("已关闭", "Off")
+                        }
+                    ))
+                    .on_click(
+                        cx.listener(|this, _, w, cx| {
+                            this.settings_at("github-acceleration", w, cx)
+                        }),
+                    ),
+            )
+            .child(dot(if busy {
+                p.link
+            } else if warnings.is_empty() && count > 0 {
+                p.success
+            } else {
+                p.warning
+            }))
+            .child(if busy {
+                self.t("扫描中", "Scanning").to_string()
+            } else if last == 0 {
+                self.t("未就绪", "Not ready").to_string()
+            } else {
+                format!("{} {}", time_label(last), self.t("已刷新", "refreshed"))
+            })
+            .when(!narrow, |s| {
+                s.child(
+                    item("privilege")
+                        .child(icon("shield-check", 14., p.secondary))
+                        .child(
+                            if self.catalog.as_ref().is_some_and(|c| c.environment.admin) {
+                                self.t("管理员", "Admin")
+                            } else {
+                                self.t("标准权限", "Standard user")
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.settings_at("package-managers", w, cx)
+                        })),
+                )
+            })
+    }
+    fn toast_view(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let toast = self.toast.as_ref()?;
+        let p = self.palette(cx);
+        let task = toast.task;
+        Some(
+            row()
+                .absolute()
+                .bottom(px(44.))
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    row()
+                        .max_w(px((f32::from(w.viewport_size().width) - 140.).min(760.)))
+                        .gap(px(12.))
+                        .pl(px(16.))
+                        .pr(px(6.))
+                        .py(px(7.))
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.canvas)
+                        .shadow_md()
+                        .occlude()
+                        .text_size(px(13.))
+                        .child(icon(
+                            if task.is_some() {
+                                "circle-check"
+                            } else {
+                                "info"
+                            },
+                            16.,
+                            p.link,
+                        ))
+                        .child(div().min_w_0().line_clamp(3).child(toast.message.clone()))
+                        .when_some(task, |s, id| {
+                            s.child(
+                                button(
+                                    "view-task",
+                                    self.t("查看任务", "View task"),
+                                    Kind::Quiet,
+                                    p,
+                                )
+                                .text_color(p.link)
+                                .on_click(cx.listener(
+                                    move |this, _, w, cx| {
+                                        this.go(Page::Tasks, w, cx);
+                                        this.transfers.focus_task(id);
+                                        cx.notify()
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
+                            labelled(tool("dismiss", "x", p), self.t("关闭", "Dismiss")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.toast = None;
+                                    cx.notify()
+                                }),
+                            ),
+                        ),
+                ),
+        )
+    }
+}
+
+impl Render for Pilot {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette(cx);
+        let page = match self.page {
+            Page::Packages => self.packages_page(window, cx),
+            Page::Tasks => self.tasks_page(window, cx),
+            Page::Downloads => self.downloads_page(window, cx),
+            Page::Sources => self.sources_page(window, cx),
+            Page::Cache => self.cache_page(window, cx),
+            Page::Settings => self.settings_page(window, cx),
+            Page::About => self.about_page(window, cx),
+        };
+        col()
+            .id("scoop-pilot")
+            .key_context("Pilot")
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::key_down))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(if self.host.mica() {
+                p.base.opacity(0.68)
+            } else {
+                p.base
+            })
+            .text_size(px(14.))
+            .text_color(p.text)
+            .when(cfg!(windows), |s| s.font_family("Segoe UI"))
+            .child(self.title_bar(window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.rail(window, cx))
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .bg(p.canvas)
+                            .rounded_tl(px(12.))
+                            .border_l_1()
+                            .border_t_1()
+                            .border_color(p.border)
+                            .child(
+                                col()
+                                    .relative()
+                                    .flex_1()
+                                    .w_full()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(page),
+                            )
+                            .child(self.status_bar(window, cx)),
+                    ),
+            )
+            .when(self.dialog.is_none(), |s| {
+                s.children(self.toast_view(window, cx))
+                    .children(self.menu_layer(window, cx))
+            })
+            .children(self.dialog_view(window, cx))
+    }
+}

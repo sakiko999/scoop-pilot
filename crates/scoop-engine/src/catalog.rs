@@ -23,7 +23,7 @@ pub struct Installed {
     pub broken: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
     pub id: String,
@@ -67,7 +67,7 @@ pub struct Bucket {
     pub path: PathBuf,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
     pub environment: Environment,
@@ -320,7 +320,7 @@ fn origin(path: &Path) -> Option<String> {
             && let Some((key, value)) = line.split_once('=')
             && key.trim().eq_ignore_ascii_case("url")
         {
-            // No embedded private Git credentials in the webview or export.
+            // No embedded private Git credentials in the desktop UI or export.
             let mut url = url::Url::parse(value.trim()).ok()?;
             if !matches!(url.scheme(), "http" | "https") {
                 return None;

@@ -1,6 +1,6 @@
 {
     "version": "$version",
-    "description": "Manage Scoop and WinGet packages, updates and downloads on Windows with optional GHProxy support",
+    "description": "A unified Windows desktop app for Scoop, WinGet, npm, pnpm, Bun and Cargo",
     "homepage": "https://github.com/sakiko999/scoop-pilot",
     "license": "MIT",
     "architecture": {

@@ -46,7 +46,7 @@ pub struct Download {
 }
 
 impl Download {
-    pub(crate) fn new(id: u64, file: String, transport: &'static str, via_proxy: bool) -> Self {
+    pub fn new(id: u64, file: String, transport: &'static str, via_proxy: bool) -> Self {
         Self {
             id,
             file,
@@ -62,11 +62,11 @@ impl Download {
         }
     }
 
-    pub(crate) fn samples(&self) -> Vec<SpeedPoint> {
+    pub fn samples(&self) -> Vec<SpeedPoint> {
         self.samples.iter().cloned().collect()
     }
 
-    pub(crate) fn record(&mut self, progress: Progress) {
+    pub fn record(&mut self, progress: Progress) {
         self.record_at(progress, self.start.elapsed().as_millis() as u64);
     }
 
@@ -96,7 +96,7 @@ impl Download {
         self.progress = Some(progress);
     }
 
-    pub(crate) fn verifying(&mut self, size: Option<u64>) {
+    pub fn verifying(&mut self, size: Option<u64>) {
         if let Some(size) = size {
             self.record(Progress {
                 downloaded: size,
@@ -107,7 +107,7 @@ impl Download {
         self.transition(DownloadState::Verifying);
     }
 
-    pub(crate) fn transition(&mut self, state: DownloadState) {
+    pub fn transition(&mut self, state: DownloadState) {
         if self.state == DownloadState::Downloading {
             self.elapsed = self.start.elapsed().as_millis() as u64;
         } else if self.state != DownloadState::Verifying {

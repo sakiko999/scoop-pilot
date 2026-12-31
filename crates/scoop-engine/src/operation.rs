@@ -1,12 +1,15 @@
 //! The wire protocol describes an action and the exact manager that owns it.
 //! Command lines, working directories and executable paths never come from the UI.
-use crate::{CacheFile, ManagerId};
+use crate::{CacheFile, ManagerId, PackageSource};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub manager: ManagerId,
+    /// An override binds the request to the source displayed at confirmation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PackageSource>,
     /// Opaque identity of the resolved global installation, never a path argument.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
@@ -38,6 +41,7 @@ impl Action {
     pub fn on(self, manager: ManagerId) -> Request {
         Request {
             manager,
+            source: None,
             instance: None,
             target_version: None,
             action: self,

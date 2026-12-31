@@ -93,7 +93,12 @@ impl PackageManager for Developer {
         cli::detect(self.0)
     }
 
-    fn inventory(&self, catalog: &Catalog, check_updates: bool) -> Result<Inventory, String> {
+    fn inventory(
+        &self,
+        scope: &super::ReadScope,
+        check_updates: bool,
+    ) -> Result<Inventory, String> {
+        let catalog = scope.catalog.as_ref();
         let tool = Tool::new(catalog, self.0)?;
         let stop = AtomicBool::new(false);
         let eco = self.ecosystem();
@@ -103,6 +108,10 @@ impl PackageManager for Developer {
             .next()
             .unwrap_or_default()
             .to_owned();
+        let version = version
+            .strip_prefix(&format!("{} ", self.0.id()))
+            .unwrap_or(&version)
+            .to_string();
         let (instance, packages) = eco.installed(&tool, &stop)?;
         let mut packages = by_id(packages);
         // Local startup never discloses the installed package list to a
@@ -139,7 +148,8 @@ impl PackageManager for Developer {
         })
     }
 
-    fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String> {
+    fn search(&self, scope: &super::ReadScope, query: &str) -> Result<Inventory, String> {
+        let catalog = scope.catalog.as_ref();
         if !cli::valid_query(query) {
             return Err("Enter a package name or keywords (no flags, URLs or paths)".into());
         }
@@ -156,7 +166,8 @@ impl PackageManager for Developer {
         })
     }
 
-    fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String> {
+    fn details(&self, scope: &super::ReadScope, id: &str) -> Result<String, String> {
+        let catalog = scope.catalog.as_ref();
         if !self.ecosystem().valid(id) {
             return Err("Invalid package name".into());
         }

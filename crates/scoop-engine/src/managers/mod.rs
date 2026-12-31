@@ -172,7 +172,26 @@ pub struct Inventory {
     pub limited: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageSource {
+    pub name: String,
+    pub url: String,
+}
+
+/// The engine snapshots just the settings that affect this manager's reads.
+pub(crate) struct ReadScope {
+    pub catalog: std::sync::Arc<Catalog>,
+    pub source: Option<PackageSource>,
+}
+
 pub(crate) trait PackageManager: Sync {
+    fn sources(&self, _catalog: &Catalog) -> Result<Vec<PackageSource>, String> {
+        Err("This manager does not expose selectable sources".into())
+    }
+    fn test_source(&self, _source: &PackageSource) -> Result<u64, String> {
+        Err("Source checks unavailable".into())
+    }
     /// Local adapters can serve details and authorize changes from Catalog.
     fn uses_catalog(&self) -> bool {
         false
@@ -195,9 +214,9 @@ pub(crate) trait PackageManager: Sync {
         None
     }
     fn detect(&self, environment: &crate::Environment) -> Option<PathBuf>;
-    fn inventory(&self, catalog: &Catalog, check_updates: bool) -> Result<Inventory, String>;
-    fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String>;
-    fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String>;
+    fn inventory(&self, scope: &ReadScope, check_updates: bool) -> Result<Inventory, String>;
+    fn search(&self, scope: &ReadScope, query: &str) -> Result<Inventory, String>;
+    fn details(&self, scope: &ReadScope, id: &str) -> Result<String, String>;
     fn authorize(&self, req: &Request, catalog: &Catalog, index: &Index) -> Result<(), String>;
     /// The unit of mutual exclusion inside an installation.
     fn destination(&self, req: &Request, _catalog: &Catalog) -> Option<String> {

@@ -477,3 +477,32 @@ test('multi-install rows keep every architecture without making an ambiguous ID 
   await toggle.click()
   await expect(page.locator('.installation-record')).toHaveCount(0)
 })
+
+test('a stalled index cannot block source selection or replace the new inventory', async ({ page }) => {
+  await fixture(
+    page,
+    `
+    const list=client.inventory
+    client.inventory=async (manager)=>{
+      if(!(await client.settings()).managerSources[manager]) {
+        await new Promise(resolve=>{window.releaseIndex=resolve})
+        return {...await list(manager),packages:[]}
+      }
+      return list(manager)
+    }
+  `,
+  )
+  await page.waitForFunction('typeof window.releaseIndex === "function"')
+  await page.keyboard.press('Control+7')
+  const group = page.locator('.source-picker')
+  await group.getByRole('combobox').selectOption('demo-mirror')
+  await group.getByRole('button', { name: '使用此源' }).click()
+  await expect(group.getByRole('button', { name: '恢复默认源' })).toBeVisible()
+  await page.keyboard.press('Control+1')
+  const tool = page.getByRole('button', { name: 'Microsoft.PowerToys', exact: true })
+  await expect(tool).toBeVisible()
+  await page.evaluate('window.releaseIndex()')
+  await tool.click()
+  await page.getByRole('button', { name: '更新至 0.99.0' }).click()
+  await expect(page.locator('dialog code')).toContainText(' --source demo-mirror ')
+})

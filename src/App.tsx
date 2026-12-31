@@ -549,6 +549,11 @@ export function App({ initial }: { initial: Initial }) {
                   return (
                     <div key={JSON.stringify(request)}>
                       <code>{command(request)}</code>
+                      {request.source && (
+                        <small className="review-path">
+                          {request.source.name} · {request.source.url}
+                        </small>
+                      )}
                       {request.instance && (
                         <small className="review-path">
                           {path ??

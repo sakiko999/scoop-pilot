@@ -30,7 +30,7 @@ const examples: [string, string, string, string?][] = [
   ['Notepad++.Notepad++', 'Notepad++', '8.9.1'],
 ]
 const wait = () => new Promise((resolve) => setTimeout(resolve, 160))
-export function winGetDemo() {
+export function winGetDemo(activeSource: () => string = () => 'winget') {
   const all = examples.map(([id, name, version]) => ({
     id,
     name,
@@ -78,7 +78,7 @@ export function winGetDemo() {
       await wait()
       const item = all.find((p) => p.id === id)
       if (!item) throw Error('Unknown WinGet ID')
-      return `${item.name} [${id}]\nVersion: ${item.version}\nPublisher: ${id.split('.')[0]}\nSource: winget\n\nwinget show --id ${id} --exact --source winget`
+      return `${item.name} [${id}]\nVersion: ${item.version}\nPublisher: ${id.split('.')[0]}\nSource: ${activeSource()}\n\nwinget show --id ${id} --exact --source ${activeSource()}`
     },
   }
   return {

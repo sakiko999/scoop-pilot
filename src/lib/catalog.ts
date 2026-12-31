@@ -148,6 +148,11 @@ export function offers(rows: Row[], selected: string | null, combine: boolean) {
       visible.push(row)
     } else if (item.key === selected) visible[index] = row
   }
+  // Registry hits can resolve out of order and installed entries arrive
+  // before online offers. Keep every target button in its registered slot.
+  for (const items of related.values()) {
+    if (items.length > 1) items.sort((a, b) => managers.indexOf(a.manager) - managers.indexOf(b.manager))
+  }
   return { visible, related }
 }
 

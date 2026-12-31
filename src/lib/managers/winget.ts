@@ -1,8 +1,14 @@
-import type { ManagerInventory, ManagerRecord, Translate } from '../types.ts'
+import type { ManagerInventory, ManagerRecord, PackageSource, Translate } from '../types.ts'
 import type { Capabilities, ManagedPackage, PackageManager, Status } from './model.ts'
 import { packageKey } from './model.ts'
 
-function normalize(p: ManagerRecord, inventory?: ManagerInventory): ManagedPackage {
+const defaultSource = { name: 'winget', url: 'https://cdn.winget.microsoft.com/cache' }
+
+function normalize(
+  p: ManagerRecord,
+  inventory?: ManagerInventory,
+  source?: PackageSource,
+): ManagedPackage {
   const { id, multiple, pin } = p
   const installed = inventory ? { version: p.version, held: !!pin, pin: pin ?? undefined } : null
   const updatable = !!installed && !!p.available && !multiple && !pin
@@ -16,14 +22,15 @@ function normalize(p: ManagerRecord, inventory?: ManagerInventory): ManagedPacka
           ? 'update'
           : 'current'
   const actions: Capabilities = {}
+  const target = source ? { manager: winget.id, source, id } : { manager: winget.id, id }
   if (!multiple) {
-    if (!installed) actions.install = { manager: 'winget', kind: 'install', id }
+    if (!installed) actions.install = { ...target, kind: 'install' }
     else {
-      if (updatable) actions.update = { manager: 'winget', kind: 'update', id }
-      actions.uninstall = { manager: 'winget', kind: 'uninstall', id }
+      if (updatable) actions.update = { ...target, kind: 'update' }
+      actions.uninstall = { ...target, kind: 'uninstall' }
       if (inventory?.supportsPins) {
-        if (pin) actions.unhold = { manager: 'winget', kind: 'unhold', id }
-        else actions.hold = { manager: 'winget', kind: 'hold', id }
+        if (pin) actions.unhold = { ...target, kind: 'unhold' }
+        else actions.hold = { ...target, kind: 'hold' }
       }
     }
   }
@@ -33,7 +40,7 @@ function normalize(p: ManagerRecord, inventory?: ManagerInventory): ManagedPacka
     name: p.name,
     icon: appIcon(id),
     manager: winget,
-    source: 'winget',
+    source: source?.name ?? defaultSource.name,
     status,
     latest: installed ? p.available : p.version,
     installed,
@@ -52,14 +59,14 @@ function normalize(p: ManagerRecord, inventory?: ManagerInventory): ManagedPacka
 
 const agreement = (t: Translate) =>
   t(
-    '将使用 WinGet 社区源并接受下列软件包和来源的协议。请先在软件详情中核对发布者和许可。安装时可能需要管理员授权。',
-    'This uses the WinGet community source and accepts the listed packages’ and source agreements. Check the publisher and license in Details. Windows may ask for administrator approval.',
+    '将使用所选 WinGet 源并接受下列软件包和来源的协议。请先在软件详情中核对发布者和许可。安装时可能需要管理员授权。',
+    'This uses the selected WinGet source and accepts the listed packages’ and source agreements. Check the publisher and license in Details. Windows may ask for administrator approval.',
   )
 const mdm = 'AhmedNefzaoui.MisterDownloadManager'
-const preview = (action: string, id: string) =>
-  `winget ${action} --id ${id} --exact --source winget --disable-interactivity`
-const download = (action: 'install' | 'upgrade', id: string) =>
-  `${preview(action, id)}${action === 'install' ? ' --no-upgrade' : ''} --silent --accept-package-agreements --accept-source-agreements`
+const preview = (action: string, id: string, source = defaultSource) =>
+  `winget ${action} --id ${id} --exact --source ${source.name} --disable-interactivity`
+const download = (action: 'install' | 'upgrade', id: string, source?: PackageSource) =>
+  `${preview(action, id, source)}${action === 'install' ? ' --no-upgrade' : ''} --silent --accept-package-agreements --accept-source-agreements`
 
 export const winget: PackageManager = {
   id: 'winget',
@@ -68,32 +75,33 @@ export const winget: PackageManager = {
   name: 'WinGet',
   describe: (t) =>
     t(
-      '通过社区源查询已安装软件、更新和在线搜索结果',
-      'Query installed apps, updates and online matches using the community source',
+      '通过所选索引查询已安装软件、更新和在线搜索结果',
+      'Query installed apps, updates and online matches using the selected index',
     ),
   icon: appIcon,
-  sources: () => [
-    { manager: winget, name: 'winget', source: 'https://cdn.winget.microsoft.com/cache', count: null },
+  defaultSource,
+  sources: (_, __, source = defaultSource) => [
+    { manager: winget, name: source.name, source: source.url, count: null },
   ],
   sync: { manager: 'winget', kind: 'sync' },
   operations: {
-    sync: () => ({
+    sync: ({ source = defaultSource }) => ({
       action: 'sync',
-      command: 'winget source update --name winget --disable-interactivity',
+      command: `winget source update --name ${source.name} --disable-interactivity`,
     }),
-    install: ({ id }) => ({
+    install: ({ id, source }) => ({
       action: 'install',
-      command: download('install', id),
+      command: download('install', id, source),
       notice: agreement,
     }),
-    update: ({ id }) => ({
+    update: ({ id, source }) => ({
       action: 'update',
-      command: download('upgrade', id),
+      command: download('upgrade', id, source),
       notice: agreement,
     }),
-    uninstall: ({ id }) => ({
+    uninstall: ({ id, source }) => ({
       action: 'uninstall',
-      command: preview('uninstall', id),
+      command: preview('uninstall', id, source),
       destructive: true,
       notice: (t) =>
         t(
@@ -101,28 +109,28 @@ export const winget: PackageManager = {
           'WinGet will run the uninstaller. Save your work first. Application data may be removed.',
         ),
     }),
-    hold: ({ id }) => ({
+    hold: ({ id, source }) => ({
       action: 'hold',
-      command: `${preview('pin add', id)} --blocking`,
+      command: `${preview('pin add', id, source)} --blocking`,
       notice: (t) =>
         t(
           '将在 WinGet 中锁定当前版本，阻止单独和批量升级。软件自身的自动更新仍可能生效。',
           'This blocking pin prevents individual and bulk upgrades through WinGet. Apps may still update themselves.',
         ),
     }),
-    unhold: ({ id }) => ({
+    unhold: ({ id, source }) => ({
       action: 'unhold',
-      command: preview('pin remove', id),
+      command: preview('pin remove', id, source),
       notice: (t) =>
         t(
           '将移除此软件在 WinGet 中的锁定规则，包括已有的版本范围。解除后不会立即升级。',
           'This removes the WinGet pin, including any version constraint. The app will stay at its current version.',
         ),
     }),
-    installMdm: () => ({
+    installMdm: ({ source }) => ({
       action: (t) => t('安装 MDM', 'Install MDM'),
       targetId: mdm,
-      command: download('install', mdm),
+      command: download('install', mdm, source),
       notice: (t) =>
         t(
           '将使用 WinGet 安装并接受其软件包和来源协议。请先阅读相关协议。',
@@ -130,13 +138,13 @@ export const winget: PackageManager = {
         ),
     }),
   },
-  load: async (client) => {
+  load: async (client, _, source) => {
     const data = await client.inventory('winget')
-    return { ...data, packages: data.packages.map((p) => normalize(p, data)) }
+    return { ...data, packages: data.packages.map((p) => normalize(p, data, source)) }
   },
-  search: async (client, term) => {
+  search: async (client, term, _, source) => {
     const data = await client.search('winget', term)
-    return { ...data, packages: data.packages.map((p) => normalize(p)) }
+    return { ...data, packages: data.packages.map((p) => normalize(p, undefined, source)) }
   },
   details: {
     label: (t) => t('查看详情与许可', 'Details & license'),

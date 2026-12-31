@@ -114,6 +114,8 @@ impl<'a> Tool<'a> {
             .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
             .env("COREPACK_ENABLE_AUTO_PIN", "0")
             .env("npm_config_update_notifier", "false")
+            .env("PNPM_CONFIG_UPDATE_NOTIFIER", "false")
+            .env("NO_UPDATE_NOTIFIER", "1")
             .args(args);
         cmd
     }
@@ -203,8 +205,8 @@ impl<'a> Tool<'a> {
         }
         Ok(Instance {
             key: format!("{:x}", digest.finalize()),
-            root,
-            bin,
+            root: dunce::simplified(&root).to_owned(),
+            bin: dunce::simplified(&bin).to_owned(),
             registry,
         })
     }

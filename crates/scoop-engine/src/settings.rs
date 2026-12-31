@@ -1,5 +1,6 @@
-use crate::ManagerId;
+use crate::{ManagerId, PackageSource};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -82,6 +83,8 @@ pub struct Settings {
     pub backend: Backend,
     /// Stable adapter IDs. New managers are discovered unless explicitly disabled.
     pub disabled_managers: Vec<String>,
+    /// Per-application selections. Never add/remove a system source here.
+    pub manager_sources: BTreeMap<ManagerId, PackageSource>,
     pub ghproxy_enabled: bool,
     #[serde(deserialize_with = "optional")]
     pub ghproxy_url: Option<String>,
@@ -115,6 +118,7 @@ impl Default for Settings {
             root: None,
             backend: Backend::Auto,
             disabled_managers: Vec::new(),
+            manager_sources: BTreeMap::new(),
             ghproxy_enabled: false,
             ghproxy_url: None,
             mode: Mode::Cli,

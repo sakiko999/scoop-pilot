@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { active } from '../catalog.ts'
-import type { Catalog, Client, Settings, Task } from '../types.ts'
+import type { Catalog, Client, PackageSource, Settings, Task } from '../types.ts'
 import { managers, owner, requestKey } from './index.ts'
 import type { Feature, Inventory, ManagedPackage, Matches, PackageManager, Source } from './model.ts'
 
@@ -63,6 +63,8 @@ export type Connection = {
   inventory?: Inventory
   error?: string
   sources: Source[]
+  selection?: PackageSource
+  sourceOptions?: Result<PackageSource[]>
   finished: number
 }
 
@@ -87,12 +89,13 @@ export function useLibrary(
         return {
           manager,
           enabled,
+          selection: prefs.managerSources?.[manager.id],
           path,
           ready,
           inventory: connected ? manager.local?.(catalog) : undefined,
         }
       }),
-    [catalog, prefs.disabledManagers],
+    [catalog, prefs.disabledManagers, prefs.managerSources],
   )
 
   const { plans, states } = useMemo(() => {
@@ -102,7 +105,7 @@ export function useLibrary(
       const tasks = jobs.filter((job) => owner(job.request) === manager)
       const busy = tasks.some(active)
       const finished = tasks.find((job) => !active(job))?.id ?? 0
-      const base = JSON.stringify([path, refreshId, finished])
+      const base = JSON.stringify([path, refreshId, finished, state.selection])
       const check = checks[manager.id]
       const checkUpdates = ready && check?.base === base
       const stamp = JSON.stringify([base, checkUpdates ? check.serial : 0])
@@ -115,7 +118,7 @@ export function useLibrary(
           read: () => {
             const requested = checkUpdates && consumedChecks.current.get(manager.id) !== check.serial
             if (requested) consumedChecks.current.set(manager.id, check.serial)
-            return read(client, requested)
+            return read(client, requested, state.selection)
           },
         })
       }
@@ -124,15 +127,40 @@ export function useLibrary(
     return { plans, states }
   }, [local, client, jobs, refreshId, checks])
 
+  // Resolve local source aliases independently of the online inventory.
+  // A broken index must not prevent selecting a different one in Settings.
+  const [sourceReads, updateSourceReads] = useState<Record<string, number>>({})
+  const sourcePlans = useMemo(
+    () =>
+      local.flatMap(({ manager, path, ready }) => {
+        if (!ready || !manager.defaultSource) return []
+        return [
+          {
+            id: manager.id,
+            stamp: JSON.stringify([path, refreshId, sourceReads[manager.id]]),
+            read: () => client.sources(manager.id),
+          },
+        ]
+      }),
+    [local, refreshId, sourceReads, client],
+  )
+  const options = useReads<PackageSource[]>(sourcePlans, false)
   const snapshots = useReads(plans, true)
   return useMemo(() => {
     const connections: Connection[] = states.map((state) => {
       const snapshot = state.ready && state.manager.load ? snapshots[state.manager.id] : undefined
       const inventory = state.inventory ?? snapshot?.data
+      const sourceOptions = options[state.manager.id]
+      const source =
+        state.selection ??
+        sourceOptions?.data?.find(
+          (s) => s.name.toLowerCase() === state.manager.defaultSource?.name.toLowerCase(),
+        )
       return {
         ...state,
         inventory,
-        sources: state.enabled && state.path ? state.manager.sources(catalog, inventory) : [],
+        sourceOptions,
+        sources: state.enabled && state.path ? state.manager.sources(catalog, inventory, source) : [],
         pending: !!(
           state.ready &&
           state.manager.load &&
@@ -156,13 +184,13 @@ export function useLibrary(
       const key = requestKey(job.request)
       if (key) pending.set(key, job.id)
     }
-    const sync = connected.flatMap(({ manager, ready }) =>
+    const sync = connected.flatMap(({ manager, ready, selection }) =>
       ready &&
       manager.sync &&
       !running.some(
         (job) => job.request.manager === manager.id && job.request.kind === manager.sync?.kind,
       )
-        ? [manager.sync]
+        ? [selection ? { ...manager.sync, source: selection } : manager.sync]
         : [],
     )
     const provider = (feature: Feature) => connected.find((c) => c.manager.features?.includes(feature))
@@ -193,11 +221,12 @@ export function useLibrary(
       pending,
       provider,
       checkUpdates,
+      refreshSources: (id: string) => updateSourceReads((old) => ({ ...old, [id]: (old[id] ?? 0) + 1 })),
       isReady,
       loading: connected.some((c) => c.pending),
       refreshId,
     }
-  }, [states, snapshots, jobs, refreshId, catalog])
+  }, [states, snapshots, jobs, refreshId, catalog, options])
 }
 
 export type Library = ReturnType<typeof useLibrary>
@@ -211,7 +240,7 @@ export function useSearch(
 ) {
   const plans = useMemo(() => {
     if (!search?.term) return []
-    return scope.flatMap(({ manager, finished, busy, path, inventory }) => {
+    return scope.flatMap(({ manager, finished, busy, path, inventory, selection }) => {
       const instance = inventory?.instance ?? undefined
       const read = manager.search
       if (!read || (manager.globalTools && !instance)) return []
@@ -219,8 +248,8 @@ export function useSearch(
         {
           id: manager.id,
           paused: busy,
-          stamp: JSON.stringify([search, library.refreshId, finished, path, instance?.key]),
-          read: () => read(client, search.term, instance),
+          stamp: JSON.stringify([search, library.refreshId, finished, path, instance?.key, selection]),
+          read: () => read(client, search.term, instance, selection),
         },
       ]
     })

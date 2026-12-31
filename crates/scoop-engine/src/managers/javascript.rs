@@ -140,7 +140,9 @@ fn list_json(text: &str, root: &Path, manager: ManagerId) -> Result<Vec<Record>,
                 } else {
                     linked = true;
                 }
-                folder
+                // pnpm on Windows can report a verbatim path. Preserve
+                // symbolic links and keep the prefix when Win32 requires it.
+                folder.map(|path| dunce::simplified(&path).to_owned())
             };
             let version = dep["version"].as_str().unwrap_or("unknown");
             packages.push(Record {

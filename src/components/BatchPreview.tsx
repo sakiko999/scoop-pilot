@@ -24,7 +24,7 @@ export function BatchPreview({ items, requests }: { items: ManagedPackage[]; req
                 <PackageIcon name={item.icon} size={22} />
                 <div className="review-name">
                   <b>{item.name}</b>
-                  <small>{item.id}</small>
+                  {item.id !== item.name && <small>{item.id}</small>}
                 </div>
                 <span className="manager-tag" data-manager={item.manager.id}>
                   {item.manager.name}
@@ -39,6 +39,11 @@ export function BatchPreview({ items, requests }: { items: ManagedPackage[]; req
                   )}
                 </span>
               </div>
+              {req.source && (
+                <small className="review-path">
+                  {req.source.name} · {req.source.url}
+                </small>
+              )}
               {item.instance && (
                 <small className="review-path">{item.installed?.location ?? item.instance.root}</small>
               )}

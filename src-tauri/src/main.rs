@@ -75,6 +75,8 @@ fn main() {
             commands::configure,
             commands::catalog,
             commands::test_ghproxy,
+            commands::manager_sources,
+            commands::test_manager_source,
             commands::manager_inventory,
             commands::manager_search,
             commands::manager_details,

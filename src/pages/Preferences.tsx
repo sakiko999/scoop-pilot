@@ -23,6 +23,7 @@ import logo from '../../resources/pilot.svg'
 import { Button, Segment, Select, Switch, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
 import { InstallationPaths } from '../components/InstallationPaths.tsx'
+import { SourcePicker } from '../components/SourcePicker.tsx'
 import { usePilot } from '../lib/context.ts'
 import { proxyPrefix, publicPrefix } from '../lib/ghproxy.ts'
 import { managers } from '../lib/managers/index.ts'
@@ -468,6 +469,16 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                 </Setting>
               ),
             )}
+            {library.connected.map(
+              (connection) =>
+                connection.manager.defaultSource && (
+                  <SourcePicker
+                    key={JSON.stringify([connection.manager.id, connection.path, library.refreshId])}
+                    connection={connection}
+                    fallback={connection.manager.defaultSource}
+                  />
+                ),
+            )}
             <Setting
               label={t('重新检测', 'Detect managers')}
               detail={t(
@@ -592,7 +603,15 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
               {!env.mdm && mdmProvider?.ready ? (
                 <Button
                   icon={Download}
-                  onClick={() => submit([{ manager: mdmProvider.manager.id, kind: 'installMdm' }])}
+                  onClick={() =>
+                    submit([
+                      {
+                        manager: mdmProvider.manager.id,
+                        source: mdmProvider.selection,
+                        kind: 'installMdm',
+                      },
+                    ])
+                  }
                 >
                   {t(`通过 ${mdmProvider.manager.name} 安装`, `Install via ${mdmProvider.manager.name}`)}
                 </Button>

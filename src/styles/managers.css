@@ -361,3 +361,25 @@
     padding-inline: 3px;
   }
 }
+
+.source-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.source-picker .button-row {
+  flex-wrap: wrap;
+}
+.source-picker .select {
+  max-width: 100%;
+  min-width: 150px;
+}
+.source-picker small:empty {
+  display: none;
+}
+.source-picker small.error {
+  color: var(--danger);
+}
+.source-picker small.success {
+  color: var(--accent-ink);
+}

@@ -108,7 +108,7 @@ fn curl() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn request(url: &str, file: &Path) -> Result<Command, String> {
+pub(crate) fn request(url: &str, file: &Path) -> Result<Command, String> {
     let mut cmd = Command::new(curl()?);
     let protocols = if url.starts_with("http://") {
         "=http,https"

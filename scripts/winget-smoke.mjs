@@ -68,6 +68,29 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   assert.ok(snapshot.environment.tools.winget, 'Expected App Installer')
   const exe = snapshot.environment.tools.winget
   const manager = 'winget'
+  // Export the actual configured index without adding or changing a system
+  // source. A URL supplied by the client must never be a free-form probe.
+  const sources = await invoke('manager_sources', { manager })
+  const community = sources.find((item) => item.name.toLowerCase() === 'winget')
+  assert.ok(community?.url.startsWith('https://'), 'Missing WinGet community index')
+  const forged = { ...community, url: 'https://unexpected.invalid' }
+  await assert.rejects(invoke('test_manager_source', { manager, source: forged }))
+  const prefs = await invoke('settings')
+  await assert.rejects(
+    invoke('configure', { settings: { ...prefs, managerSources: { winget: forged } } }),
+  )
+  if (new URL(community.url).hostname === 'cdn.winget.microsoft.com') {
+    const elapsed = await invoke('test_manager_source', { manager, source: community })
+    assert.ok(elapsed >= 0)
+    console.log('Verified the configured WinGet index with an HTTP header check', elapsed, 'ms')
+  }
+  assert.deepEqual(await invoke('settings'), prefs)
+  await page.locator('.source-picker').filter({ hasText: community.url }).waitFor()
+  await page
+    .locator('.source-picker')
+    .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.screenshot({ path: join(screenshots, 'index-source.png'), animations: 'disabled' })
+  await invoke('configure', { settings: { ...prefs, managerSources: { winget: community } } })
   const query = () => invoke('manager_inventory', { manager })
   const pkg = (list) => list.packages.find((p) => p.id === id)
   const [first, same] = await Promise.all([query(), query()])
@@ -89,6 +112,9 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   const detail = await invoke('manager_details', { manager, id })
   assert.ok(detail.includes('https://github.com/sharkdp/hexyl/releases/download/'))
   console.log('Verified WinGet search and exact show', id, pkg(result).version)
+  await invoke('configure', { settings: prefs })
+  await assert.rejects(invoke('manager_details', { manager, id }))
+  console.log('Verified source selection and clearing stale WinGet authorizations on reset')
   const proxy = await mirror()
   const verified = (task) => {
     assert.ok(task.logs.some((line) => line.includes('SHA-256 verified')))

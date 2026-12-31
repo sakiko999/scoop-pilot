@@ -1,11 +1,13 @@
 //! WinGet CLI adapter. Resolve exact source IDs and disallow ambiguous writes.
-use super::{Index, Installation, Inventory, PackageManager, Record};
+mod sources;
+use super::{Index, Installation, Inventory, PackageManager, PackageSource, ReadScope, Record};
 use crate::{Action as Change, Catalog};
 use crate::{
     Backend, Environment, Request, Settings, ghproxy,
     mdm::{self, Event},
     now, process, valid_name,
 };
+use sources::DEFAULT;
 
 use std::{
     collections::HashMap,
@@ -64,23 +66,32 @@ impl PackageManager for WinGet {
                 .then_some(alias)
         })
     }
-    fn inventory(&self, catalog: &Catalog, _: bool) -> Result<Inventory, String> {
-        inventory(executable(&catalog.environment)?)
+    fn sources(&self, catalog: &Catalog) -> Result<Vec<PackageSource>, String> {
+        sources::configured(executable(&catalog.environment)?, &AtomicBool::new(false))
     }
-    fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String> {
-        search(executable(&catalog.environment)?, query)
+    fn test_source(&self, source: &PackageSource) -> Result<u64, String> {
+        sources::probe(source)
     }
-    fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String> {
-        show(
-            executable(&catalog.environment)?,
-            id,
-            &AtomicBool::new(false),
-        )
+    fn inventory(&self, scope: &ReadScope, _: bool) -> Result<Inventory, String> {
+        let (exe, source) = connection(scope)?;
+        inventory(exe, source)
+    }
+    fn search(&self, scope: &ReadScope, query: &str) -> Result<Inventory, String> {
+        let (exe, source) = connection(scope)?;
+        search(exe, source, query)
+    }
+    fn details(&self, scope: &ReadScope, id: &str) -> Result<String, String> {
+        let (exe, source) = connection(scope)?;
+        show(exe, source, id, &AtomicBool::new(false))
     }
     fn authorize(&self, req: &Request, catalog: &Catalog, index: &Index) -> Result<(), String> {
         executable(&catalog.environment)?;
         let (verb, id) = operation(req)?;
-        arguments(verb, id)?;
+        arguments(
+            verb,
+            id,
+            req.source.as_ref().map_or(DEFAULT, |s| s.name.as_str()),
+        )?;
         if matches!(req.action, Change::Sync | Change::InstallMdm) {
             return Ok(());
         }
@@ -113,6 +124,12 @@ impl PackageManager for WinGet {
     }
 }
 
+fn connection(scope: &ReadScope) -> Result<(&Path, &str), String> {
+    let exe = executable(&scope.catalog.environment)?;
+    let source = sources::resolve(exe, scope.source.as_ref(), &AtomicBool::new(false))?;
+    Ok((exe, source))
+}
+
 pub(crate) fn executable(env: &Environment) -> Result<&Path, String> {
     env.tool(super::ManagerId::Winget)
         .filter(|p| env.windows && p.is_absolute())
@@ -128,7 +145,7 @@ fn exit_error(status: ExitStatus) -> String {
         0x8A150010 => "No applicable installer",
         0x8A150041 => "Package agreements not accepted",
         0x8A150046 => {
-            "Review the source agreements in a terminal with winget source update --name winget"
+            "Review the selected source agreements in a terminal with winget source update --name <source>"
         }
         _ => "Command failed",
     };
@@ -158,18 +175,25 @@ fn clean(line: &str) -> String {
     out.trim_end().to_owned()
 }
 
-fn read(exe: &Path, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
+fn read(exe: &Path, source: &str, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
-    if args != ["--version"] {
-        cmd.args(["--source", "winget", "--disable-interactivity"]);
+    let export = args == ["source", "export"];
+    if export {
+        cmd.arg("--disable-interactivity");
+    } else if args != ["--version"] {
+        cmd.args(["--source", source, "--disable-interactivity"]);
     }
     let mut output = String::new();
     let mut errors = String::new();
     let status = process::monitor(
         cmd,
         stop,
-        Some(QUERY_LIMIT),
+        Some(if export {
+            Duration::from_secs(12)
+        } else {
+            QUERY_LIMIT
+        }),
         |s, err| {
             let target = if err { &mut errors } else { &mut output };
             if target.len() >= MAX_OUTPUT {
@@ -274,7 +298,7 @@ fn add_installation(item: &mut Record, name: &str, version: &str) {
     )
 }
 
-fn table(text: &str, upgrades: bool) -> Result<Inventory, String> {
+fn table(text: &str, upgrades: bool, source: &str) -> Result<Inventory, String> {
     let mut out = Inventory::default();
     if text.trim().is_empty() {
         return Ok(out);
@@ -318,9 +342,8 @@ fn table(text: &str, upgrades: bool) -> Result<Inventory, String> {
             || name.is_empty()
             || version.is_empty()
             || version.contains('…')
-            || new.is_some_and(|v| {
-                v.is_empty() || v.contains('…') || v.eq_ignore_ascii_case("winget")
-            })
+            || new
+                .is_some_and(|v| v.is_empty() || v.contains('…') || v.eq_ignore_ascii_case(source))
         {
             if !upgrades && !line.trim().is_empty() {
                 out.ignored += 1
@@ -349,7 +372,7 @@ fn table(text: &str, upgrades: bool) -> Result<Inventory, String> {
 // Older WinGet releases print uncorrelated ARP records even with --source
 // and ellipsize long IDs on redirected output. The official source export
 // gives us unabridged identifiers. Never guess one from a displayed prefix.
-fn exported(exe: &Path, stop: &AtomicBool) -> Result<serde_json::Value, String> {
+fn exported(exe: &Path, source: &str, stop: &AtomicBool) -> Result<serde_json::Value, String> {
     let dir = tempfile::Builder::new()
         .prefix("pilot-catalog-")
         .tempdir()
@@ -358,6 +381,7 @@ fn exported(exe: &Path, stop: &AtomicBool) -> Result<serde_json::Value, String> 
     let out = path.to_str().ok_or("Invalid temporary filename")?;
     read(
         exe,
+        source,
         &["export", "--include-versions", "--output", out],
         stop,
     )?;
@@ -367,12 +391,12 @@ fn exported(exe: &Path, stop: &AtomicBool) -> Result<serde_json::Value, String> 
     crate::read_json(&path).map_err(|e| e.to_string())
 }
 
-fn reconcile(list: &mut Inventory, data: &serde_json::Value) -> Result<(), String> {
+fn reconcile(list: &mut Inventory, data: &serde_json::Value, selected: &str) -> Result<(), String> {
     let groups = data["Sources"].as_array().ok_or("Missing WinGet sources")?;
     let source = groups.iter().find(|s| {
         s["SourceDetails"]["Name"]
             .as_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case("winget"))
+            .is_some_and(|name| name.eq_ignore_ascii_case(selected))
     });
     if groups.is_empty() && list.packages.is_empty() {
         list.ignored = 0;
@@ -437,7 +461,7 @@ fn reconcile(list: &mut Inventory, data: &serde_json::Value) -> Result<(), Strin
 // version. Accept only rules for the community source and never reconstruct
 // truncated identifiers. Existing external gates are kept until an explicit
 // removal. The pin types stay in the CLI's own display format.
-fn apply_pins(packages: &mut [Record], text: &str) -> bool {
+fn apply_pins(packages: &mut [Record], text: &str, source: &str) -> bool {
     let mut lines = text.lines();
     let mut previous = "";
     let mut fields = None;
@@ -463,10 +487,7 @@ fn apply_pins(packages: &mut [Record], text: &str) -> bool {
         let id = cell(line, fields[1], Some(fields[2]));
         let source_and_pin = cell(line, fields[3], None);
         let mut words = source_and_pin.split_whitespace();
-        if !words
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("winget"))
-        {
+        if !words.next().is_some_and(|s| s.eq_ignore_ascii_case(source)) {
             continue;
         }
         let pin = words.collect::<Vec<_>>().join(" ");
@@ -480,19 +501,20 @@ fn apply_pins(packages: &mut [Record], text: &str) -> bool {
     true
 }
 
-pub(crate) fn inventory(exe: &Path) -> Result<Inventory, String> {
+fn inventory(exe: &Path, source: &str) -> Result<Inventory, String> {
     let stop = AtomicBool::new(false);
-    let version = read(exe, &["--version"], &stop)?.trim().to_owned();
-    let mut list = table(&read(exe, &["list"], &stop)?, false)?;
+    let version = read(exe, source, &["--version"], &stop)?.trim().to_owned();
+    let mut list = table(&read(exe, source, &["list"], &stop)?, false, source)?;
     if list.ignored > 0
-        && let Ok(data) = exported(exe, &stop)
+        && let Ok(data) = exported(exe, source, &stop)
     {
         // Keep the conservative table if an older client cannot export.
-        let _ = reconcile(&mut list, &data);
+        let _ = reconcile(&mut list, &data, source);
     }
     // The ordinary list reports updates even for pinned packages. Ask
     // WinGet separately for the set it considers eligible for upgrades.
-    let updates = read(exe, &["list", "--upgrade-available"], &stop).and_then(|v| table(&v, true));
+    let updates = read(exe, source, &["list", "--upgrade-available"], &stop)
+        .and_then(|v| table(&v, true, source));
     let warning = match updates {
         Ok(changes) => {
             let by_id: HashMap<_, _> = changes
@@ -511,7 +533,8 @@ pub(crate) fn inventory(exe: &Path) -> Result<Inventory, String> {
         Err(e) => Some(e),
     };
     let supports_pins = !list.packages.is_empty()
-        && read(exe, &["pin", "list"], &stop).is_ok_and(|raw| apply_pins(&mut list.packages, &raw));
+        && read(exe, source, &["pin", "list"], &stop)
+            .is_ok_and(|raw| apply_pins(&mut list.packages, &raw, source));
     Ok(Inventory {
         version,
         supports_pins,
@@ -523,7 +546,7 @@ pub(crate) fn inventory(exe: &Path) -> Result<Inventory, String> {
     })
 }
 
-pub(crate) fn search(exe: &Path, query: &str) -> Result<Inventory, String> {
+fn search(exe: &Path, source: &str, query: &str) -> Result<Inventory, String> {
     let term = query.trim();
     if term.is_empty()
         || term.starts_with('-')
@@ -534,29 +557,33 @@ pub(crate) fn search(exe: &Path, query: &str) -> Result<Inventory, String> {
     }
     let raw = read(
         exe,
+        source,
         &["search", "--query", term, "--count", "200"],
         &AtomicBool::new(false),
     )?;
-    let mut result = table(&raw, false)?;
+    let mut result = table(&raw, false, source)?;
     result.limited = result.packages.len() + result.ignored >= 200
         || raw.lines().any(|l| l.starts_with('<') && l.ends_with('>'));
     Ok(result)
 }
 
-pub(crate) fn show(exe: &Path, id: &str, stop: &AtomicBool) -> Result<String, String> {
+fn show(exe: &Path, source: &str, id: &str, stop: &AtomicBool) -> Result<String, String> {
     if !valid_id(id) {
         return Err("Invalid WinGet ID".into());
     }
-    read(exe, &["show", "--id", id, "--exact"], stop)
+    read(exe, source, &["show", "--id", id, "--exact"], stop)
 }
 
-fn arguments(action: Action, id: &str) -> Result<Vec<&str>, String> {
+fn arguments<'a>(action: Action, id: &'a str, source: &'a str) -> Result<Vec<&'a str>, String> {
+    if !valid_name(source) {
+        return Err("Invalid WinGet source".into());
+    }
     if action == Action::Sync {
         return Ok(vec![
             "source",
             "update",
             "--name",
-            "winget",
+            source,
             "--disable-interactivity",
         ]);
     }
@@ -576,7 +603,7 @@ fn arguments(action: Action, id: &str) -> Result<Vec<&str>, String> {
         id,
         "--exact",
         "--source",
-        "winget",
+        source,
         "--disable-interactivity",
     ]);
     if action == Action::Pin {
@@ -646,12 +673,13 @@ fn installer<'a>(detail: &'a str, id: &str) -> Option<Installer<'a>> {
 /// decide whether the file still matches its own installer selection.
 fn stage(
     env: &Environment,
+    source: &str,
     id: &str,
     settings: &Settings,
     stop: &AtomicBool,
     emit: &mut dyn FnMut(Event),
 ) -> Result<tempfile::TempDir, String> {
-    let detail = show(executable(env)?, id, stop)?;
+    let detail = show(executable(env)?, source, id, stop)?;
     let entry =
         installer(&detail, id).ok_or("Cannot identify a unique public installer and SHA-256")?;
     let checksum = format!("sha256:{}", entry.hash.to_ascii_lowercase());
@@ -699,14 +727,19 @@ pub(crate) fn run(
     emit: &mut dyn FnMut(Event),
 ) -> Result<(), String> {
     let exe = executable(env)?;
-    let args = arguments(action, id)?;
+    let source = sources::resolve(
+        exe,
+        settings.manager_sources.get(&super::ManagerId::Winget),
+        stop,
+    )?;
+    let args = arguments(action, id, source)?;
     let mut cmd = Command::new(exe);
     cmd.args(&args);
     let mdm = mdm::enabled(env, settings);
     let staging = if (settings.ghproxy_enabled || mdm)
         && matches!(action, Action::Install | Action::Upgrade)
     {
-        match stage(env, id, settings, stop, emit) {
+        match stage(env, source, id, settings, stop, emit) {
             Ok(dir) => Some(dir),
             Err(e) => {
                 process::checked(stop)?;
@@ -765,7 +798,7 @@ mod tests {
                 Git (x86)        Git.Git                 2.49     2.53\n\
                 有可更新的 2 个程序。\n以下程序需手动更新:\n名称             ID                      版本     可用\n---------------------------------------------------------\n\
                 手动             Hidden.Package          1.0      2.0\n";
-        let out = table(zh, true).unwrap();
+        let out = table(zh, true, DEFAULT).unwrap();
         assert_eq!(out.packages.len(), 2, "{out:?}");
         assert_eq!(out.packages[0].id, "Vendor.Tool");
         assert_eq!(out.packages[0].name, "示例工具");
@@ -781,19 +814,19 @@ mod tests {
         let en = "Name                 Id                      Version  Match\n----------------------------------------------------------\n\
                 Visual Studio Code   Microsoft.VSCode        1.101.0  Tag: editor\n\
                 Unknown              Bad…                    1.0\n";
-        let out = table(en, false).unwrap();
+        let out = table(en, false, DEFAULT).unwrap();
         assert_eq!(out.ignored, 1);
         assert_eq!(out.packages[0].id, "Microsoft.VSCode");
         assert_eq!(out.packages[0].name, "Visual Studio Code");
         assert_eq!(out.packages[0].version, "1.101.0");
         assert!(out.packages[0].available.is_none());
         assert!(
-            table("No upgrades available.", true)
+            table("No upgrades available.", true, DEFAULT)
                 .unwrap()
                 .packages
                 .is_empty()
         );
-        assert!(table("Connection failed", false).is_err());
+        assert!(table("Connection failed", false, DEFAULT).is_err());
         assert_eq!(clean("  ▒▒ 1.0 MB \r\u{1b}[31mFoo\u{1b}[0m"), "Foo");
     }
 
@@ -810,17 +843,17 @@ mod tests {
             "x..y",
             "a.b\r\n",
         ] {
-            assert!(arguments(Action::Install, id).is_err(), "{id}");
+            assert!(arguments(Action::Install, id, DEFAULT).is_err(), "{id}");
         }
         let id = "Microsoft.VCRedist.2015+.x64";
-        let args = arguments(Action::Install, id).unwrap();
+        let args = arguments(Action::Install, id, DEFAULT).unwrap();
         assert_eq!(
             &args[..6],
             &["install", "--id", id, "--exact", "--source", "winget"]
         );
         assert!(args.contains(&"--no-upgrade"));
         assert!(
-            !arguments(Action::Uninstall, id)
+            !arguments(Action::Uninstall, id, DEFAULT)
                 .unwrap()
                 .contains(&"--accept-package-agreements")
         );
@@ -892,11 +925,11 @@ mod tests {
                     Utility              Vendor.Tool             1.0      winget      Blocking\n\
                     Other                Vendor.Other            1.0      private     Pinning\n\
                     Gate                 Vendor.Gated            2.1      winget      Gating     2.1.*\n";
-        let mut packages = table(text, false).unwrap().packages;
+        let mut packages = table(text, false, DEFAULT).unwrap().packages;
         for p in &mut packages {
             p.available = Some("3.0".into());
         }
-        assert!(apply_pins(&mut packages, text));
+        assert!(apply_pins(&mut packages, text, DEFAULT));
         assert_eq!(packages[0].pin.as_deref(), Some("Blocking"));
         assert_eq!(packages[0].available, None);
         assert_eq!(packages[1].pin, None);
@@ -924,7 +957,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            arguments(Action::Pin, &id).unwrap(),
+            arguments(Action::Pin, &id, DEFAULT).unwrap(),
             [
                 "pin",
                 "add",
@@ -938,7 +971,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            arguments(Action::Unpin, &id).unwrap(),
+            arguments(Action::Unpin, &id, DEFAULT).unwrap(),
             [
                 "pin",
                 "remove",
@@ -961,13 +994,13 @@ mod tests {
 
     #[test]
     fn legacy_exports_restore_long_identifiers_without_promoting_local_entries() {
-        let mut list=table("Name                 Id                      Version\n------------------------------------------------------------\nGit                  Git.Git                 2.50\nLocal helper         Local.Helper            1.0\nLocal MSI            ARP\\Machine\\x64\\…       1.0\nLong                 Long.IdThatDoesNotFi…   2.0\n",false).unwrap();
+        let mut list=table("Name                 Id                      Version\n------------------------------------------------------------\nGit                  Git.Git                 2.50\nLocal helper         Local.Helper            1.0\nLocal MSI            ARP\\Machine\\x64\\…       1.0\nLong                 Long.IdThatDoesNotFi…   2.0\n", false, DEFAULT).unwrap();
         assert_eq!(list.packages.len(), 2);
         assert_eq!(list.ignored, 2);
         let data = serde_json::json!({"Sources":[
             {"SourceDetails":{"Name":"msstore"},"Packages":[{"PackageIdentifier":"Extra.Tool","Version":"1"}]},
             {"SourceDetails":{"Name":"winget"},"Packages":[{"PackageIdentifier":"Git.Git","Version":"2.50"},{"PackageIdentifier":"Long.IdThatDoesNotFitInTheColumn","Version":"2.0"}]}]});
-        reconcile(&mut list, &data).unwrap();
+        reconcile(&mut list, &data, DEFAULT).unwrap();
         assert_eq!(list.packages.len(), 2);
         assert_eq!(list.ignored, 0);
         assert_eq!(list.packages[0].name, "Git");

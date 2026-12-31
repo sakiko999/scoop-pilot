@@ -1,5 +1,7 @@
 use crate::{Session, window};
-use scoop_engine::{Catalog, Engine, Inventory, ManagerId, Request, Settings, Task, web_address};
+use scoop_engine::{
+    Catalog, Engine, Inventory, ManagerId, PackageSource, Request, Settings, Task, web_address,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -85,6 +87,29 @@ pub async fn test_ghproxy(session: State<'_, Session>, prefix: String) -> Result
     // No network access in demo mode, even if an IPC call is made directly.
     session.engine()?;
     tauri::async_runtime::spawn_blocking(move || scoop_engine::test_ghproxy(&prefix))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn manager_sources(
+    session: State<'_, Session>,
+    manager: ManagerId,
+) -> Result<Vec<PackageSource>, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.sources(manager))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn test_manager_source(
+    session: State<'_, Session>,
+    manager: ManagerId,
+    source: PackageSource,
+) -> Result<u64, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.test_source(manager, &source))
         .await
         .map_err(|e| e.to_string())?
 }

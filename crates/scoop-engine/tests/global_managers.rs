@@ -109,6 +109,23 @@ fn real_global_managers() {
             "outside isolated bin: {:?}",
             instance.bin
         );
+        let custom = match manager {
+            ManagerId::Pnpm => Some(("pnpm packages", "pnpm commands")),
+            ManagerId::Bun => Some(("bun project", "bun commands")),
+            _ => None,
+        };
+        if let Some((root, bin)) = custom {
+            assert!(
+                instance.root.ancestors().any(|path| path
+                    .canonicalize()
+                    .is_ok_and(|p| p == canonical_home.join(root))),
+                "{manager:?} did not use the configured package directory"
+            );
+            assert_eq!(
+                instance.bin.canonicalize().unwrap(),
+                canonical_home.join(bin)
+            );
+        }
         assert!(list.packages.is_empty());
         assert!(!roots.contains(&instance.root));
         assert!(!keys.contains(&instance.key));

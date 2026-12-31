@@ -10,6 +10,7 @@ authors.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
+dunce = "1"
 url.workspace = true
 tempfile.workspace = true
 sha2 = "0.10"

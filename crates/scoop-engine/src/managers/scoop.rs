@@ -33,7 +33,8 @@ impl PackageManager for Scoop {
     fn uses_catalog(&self) -> bool {
         true
     }
-    fn inventory(&self, catalog: &Catalog, _: bool) -> Result<Inventory, String> {
+    fn inventory(&self, scope: &super::ReadScope, _: bool) -> Result<Inventory, String> {
+        let catalog = scope.catalog.as_ref();
         // The UI already has this snapshot (with extra manifest/cache fields).
         // Expose the same records to other consumers via the uniform interface.
         let packages = catalog
@@ -66,7 +67,8 @@ impl PackageManager for Scoop {
         })
     }
 
-    fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String> {
+    fn search(&self, scope: &super::ReadScope, query: &str) -> Result<Inventory, String> {
+        let catalog = scope.catalog.as_ref();
         let needle = query.to_lowercase();
         let packages = catalog
             .packages
@@ -89,7 +91,8 @@ impl PackageManager for Scoop {
         })
     }
 
-    fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String> {
+    fn details(&self, scope: &super::ReadScope, id: &str) -> Result<String, String> {
+        let catalog = scope.catalog.as_ref();
         let path = &catalog.package(id).ok_or("Missing package")?.manifest;
         if path.metadata().map_err(|e| e.to_string())?.len() > 4 * 1024 * 1024 {
             return Err("Manifest exceeds 4 MiB".into());

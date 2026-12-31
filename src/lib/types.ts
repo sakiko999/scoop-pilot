@@ -16,6 +16,8 @@ export const shortcuts: Page[] = [
 export const pages: Page[] = shortcuts
 export type Mode = { demo: boolean; version: string; mica: boolean }
 
+export type PackageSource = { name: string; url: string }
+
 export type Settings = {
   language: Language
   theme: 'light' | 'dark' | 'system'
@@ -28,6 +30,7 @@ export type Settings = {
   minimizeToTray: boolean
   refreshMinutes: number
   disabledManagers: string[]
+  managerSources: Record<string, PackageSource>
   root: string | null
   backend: 'auto' | 'native' | 'mdm'
   mode: 'cli' | 'ipc'
@@ -134,7 +137,12 @@ export type ManagerInventory = ManagerMatches & {
 }
 export type PackageAction =
   'install' | 'update' | 'download' | 'uninstall' | 'hold' | 'unhold' | 'reset' | 'cleanup'
-export type Request = { manager: string; instance?: string; targetVersion?: string } & (
+export type Request = {
+  manager: string
+  source?: PackageSource
+  instance?: string
+  targetVersion?: string
+} & (
   | { kind: Exclude<PackageAction, 'reset'>; id: string }
   | { kind: 'reset'; id: string; version: string | null }
   | { kind: 'sync' }
@@ -180,6 +188,8 @@ export interface Client {
   configure: (settings: Settings) => Promise<boolean>
   catalog: () => Promise<Catalog>
   testGhproxy: (prefix: string) => Promise<number | null>
+  sources: (manager: string) => Promise<PackageSource[]>
+  testSource: (manager: string, source: PackageSource) => Promise<number | null>
   inventory: (manager: string, checkUpdates?: boolean) => Promise<ManagerInventory>
   search: (manager: string, query: string, instance?: string) => Promise<ManagerMatches>
   details: (manager: string, id: string, instance?: string) => Promise<string>

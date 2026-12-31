@@ -22,7 +22,7 @@ const address: Record<string, string> = {
 
 export function previewClient(mode: Mode): Client {
   const data = demoCatalog()
-  const winget = winGetDemo()
+  const winget = winGetDemo(() => settings.managerSources.winget?.name ?? 'winget')
   const developer = developerDemo()
   const service = (manager: string) => (manager === 'winget' ? winget : developer)
   let settings = { ...baseSettings }
@@ -192,6 +192,14 @@ export function previewClient(mode: Mode): Client {
   }
   return {
     mode,
+    sources: async (manager) =>
+      manager === 'winget'
+        ? [
+            { name: 'winget', url: 'https://cdn.winget.microsoft.com/cache' },
+            { name: 'demo-mirror', url: 'https://mirror.example.org/winget' },
+          ]
+        : [],
+    testSource: async () => null,
     inventory: (manager, check) => service(manager).api.inventory(manager, check),
     search: (manager, term, key) => service(manager).api.search(manager, term, key),
     testGhproxy: async () => null,
@@ -212,6 +220,11 @@ export function previewClient(mode: Mode): Client {
       changed()
     },
     enqueue: async (requests) => {
+      for (const request of requests) {
+        const selected = settings.managerSources[request.manager]
+        if (selected?.name !== request.source?.name || selected?.url !== request.source?.url)
+          throw Error('Package source changed')
+      }
       if (requests.some((r) => settings.disabledManagers.includes(owner(r).id)))
         throw Error('Package manager disabled')
       const ids: number[] = []

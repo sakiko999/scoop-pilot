@@ -16,6 +16,7 @@ export const baseSettings: Settings = {
   minimizeToTray: false,
   refreshMinutes: 0,
   disabledManagers: [],
+  managerSources: {},
   root: null,
   backend: 'auto',
   mode: 'cli',

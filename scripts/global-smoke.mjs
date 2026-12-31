@@ -209,6 +209,17 @@ try {
     NO_COLOR: '1',
     PATH: path,
   }
+  // Use a different global layout in the engine test than in WebView2.
+  // The package and command paths cannot be derived from the CLI's home.
+  if (!desktop) {
+    env.PNPM_CONFIG_GLOBAL_DIR = directory('pnpm packages')
+    env.PNPM_CONFIG_GLOBAL_BIN_DIR = directory('pnpm commands')
+    const packages = directory('bun project')
+    const commands = directory('bun commands')
+    const bunfig = `[install]\nglobalDir = ${JSON.stringify(packages)}\nglobalBinDir = ${JSON.stringify(commands)}\n`
+    for (const dir of [env.HOME, env.XDG_CONFIG_HOME]) writeFileSync(join(dir, '.bunfig.toml'), bunfig)
+    env.PATH = [commands, env.PNPM_CONFIG_GLOBAL_BIN_DIR, env.PATH].join(delimiter)
+  }
   // WebView2 and WinGet use the runner's Windows profile. Only the four
   // test registries, install roots and cache directories need to be isolated.
   if (desktop) {

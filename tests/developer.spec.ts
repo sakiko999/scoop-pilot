@@ -57,6 +57,7 @@ test('discover once, choose Bun explicitly, leave npm and pnpm untouched', async
   await expect(page.locator('dialog')).toContainText('.bun\\install\\global')
   await button(page, '确认').click()
   await expect(button(page, '卸载')).toBeVisible()
+  await expect(page.locator('.target-switch button b')).toHaveText(['npm', 'pnpm', 'Bun'])
   await page.keyboard.press('Control+1')
   await search(page).fill('http-server')
   await expect(page.locator('.package-row')).toHaveCount(1)

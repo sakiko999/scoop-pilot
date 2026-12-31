@@ -4,7 +4,7 @@ Scoop Pilot uses [Tauri](https://tauri.app), React, Lucide and the Rust crates l
 
 Package logos are used for identification and remain the trademarks of their respective owners. The SVG Logos collection by Gil Barbara is distributed under [CC0-1.0](https://github.com/gilbarbara/logos/blob/master/LICENSE.txt).
 
-[Scoop](https://github.com/ScoopInstaller/Scoop), [Windows Package Manager](https://github.com/microsoft/winget-cli), [curl](https://curl.se/) and [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) run externally. The optional [GH-Proxy](https://gh-proxy.com/docs/quick-start) prefix points to a third-party service and can be replaced with a self-hosted endpoint. [Argus](https://github.com/Ray-lea/Argus) inspired the visual design.
+[Scoop](https://github.com/ScoopInstaller/Scoop), [Windows Package Manager](https://github.com/microsoft/winget-cli), [npm](https://github.com/npm/cli), [pnpm](https://github.com/pnpm/pnpm), [Bun](https://github.com/oven-sh/bun), [Cargo](https://github.com/rust-lang/cargo), [curl](https://curl.se/) and [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) run externally. The optional [GH-Proxy](https://gh-proxy.com/docs/quick-start) prefix points to a third-party service and can be replaced with a self-hosted endpoint. [Argus](https://github.com/Ray-lea/Argus) inspired the visual design.
 
 ## React and React DOM
 

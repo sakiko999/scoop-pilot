@@ -16,7 +16,7 @@ mod paths;
 mod process;
 mod settings;
 mod version;
-pub use managers::{Installation, Instance, Inventory, ManagerId, Record};
+pub use managers::{Installation, Instance, Inventory, ManagerId, PackageSource, Record};
 
 pub use cache::CacheFile;
 pub use catalog::{Bucket, Catalog, Installed, Package, Scanner};

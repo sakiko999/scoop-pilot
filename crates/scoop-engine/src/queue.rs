@@ -1,6 +1,6 @@
 use crate::{
     Catalog, Inventory, ManagerId, Request, Scanner, Settings,
-    managers::{self, Index},
+    managers::{self, Index, PackageSource, ReadScope},
     mdm::{Event, Progress},
     now,
 };
@@ -95,6 +95,7 @@ struct Session {
     index: Index,
     generation: u64,
     scan: Option<Arc<Scan>>,
+    sources: Vec<PackageSource>,
 }
 
 impl Session {
@@ -157,6 +158,29 @@ struct State {
 }
 
 impl State {
+    fn replace_catalog(&mut self, catalog: Arc<Catalog>) {
+        let before = &self.catalog.environment;
+        let after = &catalog.environment;
+        for (id, session) in &mut self.sessions {
+            if before.tool(*id) != after.tool(*id)
+                || (id.provider().uses_catalog()
+                    && (before.root != after.root || before.global != after.global))
+            {
+                // A slow response from the previous executable must not be
+                // shared with readers of a newly discovered installation.
+                session.invalidate();
+                session.sources.clear();
+            }
+        }
+        self.catalog = catalog;
+    }
+
+    fn scope(&self, manager: ManagerId) -> ReadScope {
+        ReadScope {
+            catalog: self.catalog.clone(),
+            source: self.settings.manager_sources.get(&manager).cloned(),
+        }
+    }
     fn session(&self, manager: ManagerId) -> &Session {
         &self.sessions[&manager]
     }
@@ -248,7 +272,7 @@ impl Shared {
         let result = result.and_then(|()| provider.verify(&request, &before, &after));
         let mut state = self.lock();
         if !provider.requires_instance() {
-            state.catalog = after;
+            state.replace_catalog(after);
         }
         let session = state.session_mut(manager);
         session.scan = None;
@@ -334,7 +358,7 @@ impl Engine {
                         Work::Refresh => {
                             let catalog = worker.scan(&mut scanner);
                             let mut state = worker.lock();
-                            state.catalog = catalog;
+                            state.replace_catalog(catalog);
                             state.refreshing = false;
                             drop(state);
                             (worker.notify)(Notice::Catalog);
@@ -359,18 +383,47 @@ impl Engine {
         !self.shared.lock().stops.is_empty()
     }
 
+    // Keep the CLI's allowlist server-side. A client cannot probe an arbitrary
+    // URL or change the system's sources via the settings bridge.
+    pub fn sources(&self, manager: ManagerId) -> Result<Vec<PackageSource>, String> {
+        let (catalog, generation) = {
+            let state = self.shared.lock();
+            state.settings.require_manager(manager)?;
+            (state.catalog.clone(), state.session(manager).generation)
+        };
+        let options = manager.provider().sources(&catalog)?;
+        let mut state = self.shared.lock();
+        let session = state.session_mut(manager);
+        if generation != session.generation {
+            return Err("Source list changed. Refresh sources.".into());
+        }
+        session.sources = options.clone();
+        Ok(options)
+    }
+
+    pub fn test_source(&self, manager: ManagerId, source: &PackageSource) -> Result<u64, String> {
+        {
+            let state = self.shared.lock();
+            state.settings.require_manager(manager)?;
+            if !state.session(manager).sources.contains(source) {
+                return Err("Select a configured source first".into());
+            }
+        }
+        manager.provider().test_source(source)
+    }
+
     // No CLI or network work while holding the queue lock. A stale result must
     // not change the authority of a different installation or a new session.
     pub fn inventory(&self, manager: ManagerId, check_updates: bool) -> Result<Inventory, String> {
-        let (catalog, scan) = {
+        let (scope, scan) = {
             let mut state = self.shared.lock();
             state.settings.require_manager(manager)?;
             let scan = state.session_mut(manager).begin_scan(check_updates);
-            (state.catalog.clone(), scan)
+            (state.scope(manager), scan)
         };
         scan.result
             .get_or_init(|| {
-                let result = manager.provider().inventory(&catalog, scan.check_updates);
+                let result = manager.provider().inventory(&scope, scan.check_updates);
                 self.shared
                     .lock()
                     .session_mut(manager)
@@ -385,7 +438,7 @@ impl Engine {
         query: &str,
         instance: Option<&str>,
     ) -> Result<Inventory, String> {
-        let (catalog, generation) = {
+        let (scope, generation) = {
             let state = self.shared.lock();
             state.settings.require_manager(manager)?;
             let session = state.session(manager);
@@ -393,9 +446,9 @@ impl Engine {
             if manager.provider().requires_instance() && instance.is_none() {
                 return Err("Scan the global installation first".into());
             }
-            (state.catalog.clone(), session.generation)
+            (state.scope(manager), session.generation)
         };
-        let mut hits = manager.provider().search(&catalog, query)?;
+        let mut hits = manager.provider().search(&scope, query)?;
         let mut state = self.shared.lock();
         let session = state.session_mut(manager);
         if session.generation != generation {
@@ -413,7 +466,7 @@ impl Engine {
         id: &str,
         instance: Option<&str>,
     ) -> Result<String, String> {
-        let snapshot = {
+        let (scope, generation) = {
             let state = self.shared.lock();
             state.settings.require_manager(manager)?;
             let index = &state.session(manager).index;
@@ -421,9 +474,13 @@ impl Engine {
             if !manager.provider().uses_catalog() && !index.contains(id) {
                 return Err("Unknown package ID".into());
             }
-            state.catalog.clone()
+            (state.scope(manager), state.session(manager).generation)
         };
-        manager.provider().details(&snapshot, id)
+        let result = manager.provider().details(&scope, id)?;
+        if self.shared.lock().session(manager).generation != generation {
+            return Err("The package source or installation changed.".into());
+        }
+        Ok(result)
     }
 
     pub fn installed_path(
@@ -486,10 +543,37 @@ impl Engine {
         if rescan && (!state.stops.is_empty() || state.refreshing) {
             return Err("Wait for the current operation before changing directories".into());
         }
+        let source_changed = |id: &ManagerId, previous: &Settings| {
+            settings.manager_sources.get(id) != previous.manager_sources.get(id)
+        };
+        for manager in ManagerId::ALL {
+            if !source_changed(&manager, &state.settings) {
+                continue;
+            }
+            if state
+                .tasks
+                .iter()
+                .any(|task| task.phase.active() && task.request.manager == manager)
+            {
+                return Err("Wait for pending tasks before changing the package source".into());
+            }
+            if let Some(selected) = settings.manager_sources.get(&manager) {
+                settings.require_manager(manager)?;
+                if !state.session(manager).sources.contains(selected) {
+                    return Err("Choose a source returned by the package manager".into());
+                }
+            }
+        }
         settings.save_change(&self.dir, Some(&state.settings))?;
         for manager in ManagerId::ALL {
-            if state.settings.enabled(manager) != settings.enabled(manager) {
-                state.session_mut(manager).invalidate();
+            if state.settings.enabled(manager) != settings.enabled(manager)
+                || source_changed(&manager, &state.settings)
+            {
+                let session = state.session_mut(manager);
+                session.invalidate();
+                if !settings.enabled(manager) {
+                    session.sources.clear();
+                }
             }
         }
         state.settings = settings;
@@ -532,6 +616,11 @@ impl Engine {
         }
         for req in &requests {
             state.settings.require_manager(req.manager)?;
+            if req.source.as_ref() != state.settings.manager_sources.get(&req.manager) {
+                return Err(
+                    "Package source changed. Refresh and confirm the package again.".into(),
+                );
+            }
             managers::verify_request(req, &state.catalog, &state.session(req.manager).index)?;
         }
         let mut ids = Vec::with_capacity(requests.len());
@@ -575,6 +664,151 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_source_applies_to_every_read_and_cannot_be_retargeted() {
+        use crate::{Action, Backend};
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ManagerId::Winget;
+        let engine = Engine::new(
+            dir.path().to_owned(),
+            Settings {
+                disabled_managers: vec!["scoop".into()],
+                backend: Backend::Native,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .unwrap();
+        let exe = dir.path().join("winget");
+        let sources = dir.path().join("winget.json");
+        let log = dir.path().join("winget.log");
+        fs::write(&exe,r#"#!/bin/sh
+set -eu
+echo "$*" >> "$0.log"
+case "$1" in
+  --version) echo v1.12 ;;
+  source) test "$2" = export; cat "$0.json" ;;
+  list|pin) exit 0 ;;
+  search) printf 'Name            Id                 Version\n------------------------------------------------\nCLI             Org.Test           2.0\n' ;;
+  show) echo "Selected $*" ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let set_url = |url: &str| {
+            fs::write(&sources,serde_json::json!({"Name":"local-index","Arg":url,"Type":"Microsoft.PreIndexed.Package"}).to_string()).unwrap()
+        };
+        let choice = PackageSource {
+            name: "local-index".into(),
+            url: "https://mirror.invalid/cache".into(),
+        };
+        set_url(&choice.url);
+        {
+            let mut state = engine.shared.lock();
+            let env = &mut Arc::get_mut(&mut state.catalog).unwrap().environment;
+            env.windows = true;
+            env.tools.insert(manager, exe);
+        }
+        let mut settings = engine.settings();
+        settings.manager_sources.insert(manager, choice.clone());
+        assert!(engine.configure(settings.clone()).is_err());
+        assert!(engine.test_source(manager, &choice).is_err());
+        assert_eq!(engine.sources(manager).unwrap(), vec![choice.clone()]);
+        let mut forged = choice.clone();
+        forged.url = "https://other.invalid".into();
+        assert!(engine.test_source(manager, &forged).is_err());
+        engine.configure(settings.clone()).unwrap();
+        assert_eq!(
+            Settings::load(dir.path()).unwrap().manager_sources[&manager],
+            choice
+        );
+        engine.inventory(manager, false).unwrap();
+        let package = "Org.Test";
+        assert_eq!(
+            engine.search(manager, package, None).unwrap().packages[0].id,
+            package
+        );
+        assert!(
+            engine
+                .details(manager, package, None)
+                .unwrap()
+                .contains("--source local-index")
+        );
+        let mut install = Action::Install { id: package.into() }.on(manager);
+        assert!(
+            engine
+                .enqueue(vec![install.clone()])
+                .unwrap_err()
+                .contains("source changed")
+        );
+        install.source = Some(choice);
+        settings.manager_sources.clear();
+        {
+            engine
+                .shared
+                .lock()
+                .tasks
+                .push_front(Task::new(0, install.clone()));
+            assert!(
+                engine
+                    .configure(settings.clone())
+                    .unwrap_err()
+                    .contains("pending tasks")
+            );
+            engine.shared.lock().tasks.clear();
+        }
+        // Repoint the external alias without changing Pilot settings.
+        set_url(&forged.url);
+        engine.enqueue(vec![install.clone()]).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while engine.busy() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let tasks = engine.tasks();
+        assert_eq!(tasks[0].phase, Phase::Failed);
+        assert!(tasks[0].error.as_ref().unwrap().contains("source changed"));
+        let commands = fs::read_to_string(log).unwrap();
+        assert!(commands.contains("list --source local-index"));
+        assert!(commands.contains("list --upgrade-available --source local-index"));
+        assert!(commands.contains("search --query Org.Test --count 200 --source local-index"));
+        assert!(!commands.contains("install --id"));
+        engine.configure(settings).unwrap();
+        assert!(engine.enqueue(vec![install]).is_err());
+    }
+
+    #[test]
+    fn redetecting_a_cli_invalidates_only_its_in_flight_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            disabled_managers: vec!["scoop".into()],
+            ..Settings::default()
+        };
+        let engine = Engine::new(dir.path().to_owned(), settings.clone(), |_| {}).unwrap();
+        let mut next = Scanner::default().discover(&settings);
+        next.environment
+            .tools
+            .insert(ManagerId::Npm, dir.path().join("another/npm.cmd"));
+        let mut state = engine.shared.lock();
+        let npm = state.session_mut(ManagerId::Npm).begin_scan(false);
+        let bun = state.session_mut(ManagerId::Bun).begin_scan(false);
+        state.replace_catalog(Arc::new(next));
+        assert!(
+            state
+                .session_mut(ManagerId::Npm)
+                .complete_scan(&npm, Ok(Inventory::default()))
+                .is_err()
+        );
+        assert!(
+            state
+                .session_mut(ManagerId::Bun)
+                .complete_scan(&bun, Ok(Inventory::default()))
+                .is_ok()
+        );
+    }
 
     #[test]
     fn readers_share_one_scan_until_completion() {

@@ -17,6 +17,8 @@ export async function createClient(): Promise<Client> {
     configure: (settings) => invoke('configure', { settings }),
     catalog: () => invoke('catalog'),
     testGhproxy: (prefix) => invoke('test_ghproxy', { prefix }),
+    sources: (manager) => invoke('manager_sources', { manager }),
+    testSource: (manager, source) => invoke('test_manager_source', { manager, source }),
     inventory: (manager, checkUpdates) => invoke('manager_inventory', { manager, checkUpdates }),
     search: (manager, query, instance) => invoke('manager_search', { manager, query, instance }),
     details: (manager, id, instance) => invoke('manager_details', { manager, id, instance }),

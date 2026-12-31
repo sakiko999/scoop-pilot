@@ -28,10 +28,10 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 ## 统一管理软件
 
 - **软件包** 显示已安装记录。选择「全部管理器」可切换筛选范围，也可以按状态、管理器或软件源分组。每行保留来源。同一个包安装在多个位置时，分别保留版本、收藏和操作范围。单击整行切换勾选并查看详情，按住 Shift 选取范围。
-- **发现** 输入时只筛选已载入的数据。按 Enter 或点箭头才会把关键词发给所选范围内支持在线搜索的管理器。已安装的条目和在线结果按管理器及软件包 ID 合并。WinGet 每次最多返回 200 条。npm、pnpm 和 Cargo 最多各返回 30 条，Bun 按完整包名查询。
+- **发现** 输入时只筛选已载入的数据。按 Enter 或点箭头才会把关键词发给所选范围内支持在线搜索的管理器。已安装的条目和在线结果按管理器、当前安装环境和软件包 ID 合并。WinGet 每次最多返回 200 条。npm、pnpm 和 Cargo 最多各返回 30 条，Bun 按完整包名查询。
 - **更新** 支持 Ctrl、Shift、复选框及全选。锁定、安装不完整、架构不兼容、权限不足或版本不明确的项目不会加入批量更新。批量确认框列出软件名称、ID、管理器、版本与协议提示。点击「查看执行命令」可以逐条核对。部分管理器仍在加载或查询失败时，「更新就绪项」仅包含已确认可以更新的软件。可在「任务」中按管理器或 ID 查找日志、取消或重试单项。任务逐一执行，中止任务可能留下部分文件，已完成的操作不会自动回滚。
 - **任务** 默认列出等待和执行中的任务。切换至「全部」或「失败」可查看历史日志和重试。
-- **软件源** 按包管理器分组展示本地仓库和在线源，可以独立折叠。可以一起同步，也可以只同步选中来源所属的管理器。Scoop 执行 `scoop update`，WinGet 执行 `winget source update --name winget`。只有 Scoop 支持添加和移除仓库。
+- **软件源** 按包管理器分组展示本地仓库和在线源，可以独立折叠。可以一起同步，也可以只同步选中来源所属的管理器。Scoop 执行 `scoop update`，WinGet 对所选索引执行 `winget source update --name <源名称>`。只有 Scoop 支持添加和移除仓库。
 - **设置 → 包管理器** 查看检测结果、路径和版本，按需启用或停用管理器。停用会停止对该管理器的查询和操作，保留已安装的软件。启动、手动刷新及可选的定时刷新可能联网。各管理器独立加载，失败时其余结果仍可使用。按 F5 还会刷新未改动的已提交搜索。
 
 | 搜索内容 | 范围 |
@@ -58,7 +58,13 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 
 ## WinGet 注意事项
 
-目前支持 `winget` 社区源，其他安装方式安装但能与该源匹配的软件也可能出现在列表中。Microsoft Store 和自定义源尚未接入。依赖 WinGet 提供的可升级状态，在线搜索显示新版本本身不会触发升级。无法确定 ID 的记录会跳过，多条记录对应同一 ID 时，默认显示最高版本和总数。展开后可查看每条记录及能识别的架构，存在歧义时禁用写入。旧版 WinGet 截断 ID 时会尝试读取临时[导出文件](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/export)，用完即删除。
+默认使用系统中的 `winget` 社区源。在「设置 → 包管理器 → WinGet 索引源」可查看当前名称和地址，从 [WinGet 已配置的源](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/source) 中选择另一个 HTTPS 预索引源。只显示名称可安全作为命令参数、地址不含凭据或查询参数的索引。Microsoft Store、字体源和 REST 源不在此列表中。
+
+- 「测试索引」只请求 `source2.msix` 或 `source.msix` 的响应头，显示可访问的端点耗时。选择候选地址和测试都不会保存设置。请自行核对源的可信度。
+- 点击「使用此源」后，清单、搜索、详情、锁定、安装、升级和同步都使用该源。「恢复默认源」重新使用系统的 `winget` 别名。Pilot 不会增删或重置系统软件源。若系统本来就将该别名指向镜像，恢复默认会保留这个映射。
+- 索引访问和安装包下载是两个环节，GHProxy 只处理符合条件的 GitHub 文件地址。索引超时时请先测试所选源。
+
+其他方式安装但能与所选源匹配的软件也可能出现在列表中。依赖 WinGet 提供的可升级状态，在线搜索显示新版本本身不会触发升级。无法确定 ID 的记录会跳过，多条记录对应同一 ID 时，默认显示最高版本和总数。展开后可查看每条记录及能识别的架构，存在歧义时禁用写入。旧版 WinGet 截断 ID 时会尝试读取临时[导出文件](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/export)，用完即删除。
 
 点击「查看详情与许可」核对发布者、版本和许可。确认安装或更新时会同意相应软件包和来源的协议，部分程序需要管理员授权。通过右键菜单添加 [WinGet 阻止型锁定](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/pinning) 或移除已有规则。软件自身的更新器仍可能更新。若未检测到 WinGet，请先确认 `winget --version` 可运行，检查应用执行别名，然后按 F5。
 
@@ -120,7 +126,7 @@ npm run test:ui
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
 - 已安装 npm、pnpm、Bun、Cargo 和 tar 时，可运行 `node scripts/global-smoke.mjs`。Windows CI 也会使用这些真实 CLI，对本机回环测试仓库进行查询、安装、升级、卸载和跨管理器隔离验证。成品窗口还会从旧设置启用这四个管理器，切换同名包的安装目标、核对确认框中的目录，再批量升级并单独卸载 npm 的副本。
 - Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
-- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。另行关闭 GHProxy 验证 MDM 直连预下载和 WinGet 缓存复用。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
+- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试检查 WinGet 返回的源、拒绝未经配置的探测地址，验证切换源后旧查询失效。使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。另行关闭 GHProxy 验证 MDM 直连预下载和 WinGet 缓存复用。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。
 
 ## 许可

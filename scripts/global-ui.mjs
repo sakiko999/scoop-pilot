@@ -87,6 +87,11 @@ export async function verifyGlobals({ invoke, run, page, waitFor, screenshots })
     if (manager === 'pnpm') await shot('global-targets')
     await install(manager)
     await target.filter({ hasText: '1.0.0' }).waitFor()
+    assert.deepEqual(await page.locator('.target-switch button b').allTextContents(), [
+      'npm',
+      'pnpm',
+      'Bun',
+    ])
   }
   await locate(`manager:cargo ${crate}`, crate)
   await install('cargo')

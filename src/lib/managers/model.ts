@@ -5,6 +5,7 @@ import type {
   GlobalInstance,
   ManagerRecord,
   PackageAction,
+  PackageSource,
   Request,
   Translate,
 } from '../types.ts'
@@ -94,13 +95,19 @@ export type PackageManager = {
   describe: (t: Translate) => string
   detect?: (environment: Environment) => string | null
   ready?: (environment: Environment) => boolean
-  sources: (catalog: Catalog, inventory?: Inventory) => Source[]
+  defaultSource?: PackageSource
+  sources: (catalog: Catalog, inventory?: Inventory, selection?: PackageSource) => Source[]
   sync?: Request
   operations: Handlers
   // Local inventories can render synchronously. CLI scans run independently.
   local?: (catalog: Catalog) => Inventory
-  load?: (client: Client, checkUpdates?: boolean) => Promise<Inventory>
-  search?: (client: Client, term: string, instance?: GlobalInstance) => Promise<Matches>
+  load?: (client: Client, checkUpdates?: boolean, selection?: PackageSource) => Promise<Inventory>
+  search?: (
+    client: Client,
+    term: string,
+    instance?: GlobalInstance,
+    selection?: PackageSource,
+  ) => Promise<Matches>
   details?: {
     label: (t: Translate) => string
     read: (client: Client, id: string, instance?: GlobalInstance) => Promise<string>

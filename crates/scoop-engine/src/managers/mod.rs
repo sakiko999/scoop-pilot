@@ -174,11 +174,25 @@ pub struct Inventory {
 
 pub(crate) trait PackageManager: Sync {
     /// Local adapters can serve details and authorize changes from Catalog.
-    fn local(&self) -> bool {
+    fn uses_catalog(&self) -> bool {
         false
     }
-    fn is_bound(&self) -> bool {
+    fn requires_instance(&self) -> bool {
         false
+    }
+    fn installed_path<'a>(
+        &self,
+        _catalog: &'a Catalog,
+        index: &'a Index,
+        id: &str,
+    ) -> Option<&'a Path> {
+        index
+            .installed(id)
+            .filter(|item| item.id == id && !item.multiple)
+            .and_then(|item| item.location.as_deref())
+    }
+    fn homepage<'a>(&self, _catalog: &'a Catalog, _id: &str) -> Option<&'a str> {
+        None
     }
     fn detect(&self, environment: &crate::Environment) -> Option<PathBuf>;
     fn inventory(&self, catalog: &Catalog, check_updates: bool) -> Result<Inventory, String>;
@@ -332,11 +346,4 @@ pub(crate) fn verify_request(
         return Err("Unexpected target version".into());
     }
     req.manager.provider().authorize(req, catalog, index)
-}
-
-pub(crate) fn installed_path<'a>(index: &'a Index, id: &str) -> Option<&'a Path> {
-    index
-        .installed(id)
-        .filter(|item| item.id == id && !item.multiple)
-        .and_then(|item| item.location.as_deref())
 }

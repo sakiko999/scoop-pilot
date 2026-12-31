@@ -16,28 +16,40 @@ import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
-const target = process.argv[2]
-const build = execFileSync(
-  'cargo',
-  [
-    'test',
-    '--locked',
-    '-p',
-    'scoop-engine',
-    '--test',
-    'global_managers',
-    '--no-run',
-    '--message-format=json',
-    ...(target ? ['--target', target] : []),
-  ],
-  { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-)
-const binary = build
-  .trim()
-  .split('\n')
-  .map((s) => JSON.parse(s))
-  .find((msg) => msg.target?.name === 'global_managers' && msg.executable)?.executable
-if (!binary) throw Error('Missing integration test binary')
+const desktop = process.argv[2] === '--desktop'
+function buildTests(target) {
+  const build = execFileSync(
+    'cargo',
+    [
+      'test',
+      '--locked',
+      '-p',
+      'scoop-engine',
+      '--test',
+      'global_managers',
+      '--no-run',
+      '--message-format=json',
+      ...(target ? ['--target', target] : []),
+    ],
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  )
+  const binary = build
+    .trim()
+    .split('\n')
+    .map((s) => JSON.parse(s))
+    .find((msg) => msg.target?.name === 'global_managers' && msg.executable)?.executable
+  if (!binary) throw Error('Missing integration test binary')
+  return binary
+}
+if (
+  desktop &&
+  (process.platform !== 'win32' ||
+    process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+    !process.env.PILOT_EXTRA_TOOLS)
+) {
+  throw Error('Desktop checks require the disposable Windows workflow')
+}
+const binary = desktop ? process.execPath : buildTests(process.argv[2])
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'pilot-tools-')))
 const directory = (name) => {
   const path = join(home, name)
@@ -160,9 +172,13 @@ try {
     npmrc,
     `prefix=${prefix}\nregistry=${origin}/\naudit=false\nfund=false\nfetch-retries=0\n`,
   )
-  const path = [directory('pnpm home/bin'), pnpm, directory('bun home/bin'), process.env.PATH].join(
-    delimiter,
-  )
+  const path = [
+    directory('pnpm home/bin'),
+    pnpm,
+    directory('bun home/bin'),
+    ...(desktop ? [process.env.PILOT_EXTRA_TOOLS] : []),
+    process.env.PATH,
+  ].join(delimiter)
   const env = {
     ...process.env,
     HOME: home,
@@ -193,14 +209,23 @@ try {
     NO_COLOR: '1',
     PATH: path,
   }
+  // WebView2 and WinGet use the runner's Windows profile. Only the four
+  // test registries, install roots and cache directories need to be isolated.
+  if (desktop) {
+    for (const name of ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'HOME']) {
+      if (process.env[name]) env[name] = process.env[name]
+      else delete env[name]
+    }
+  }
   // Windows environment keys are case-insensitive; avoid inheriting a
   // second spelling of PATH from the host instead of the isolated one.
   if (process.platform === 'win32')
     for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
   for (const k of Object.keys(env)) if (k.toLowerCase() === 'npm_config_prefix') delete env[k]
-  const child = spawn(binary, ['--ignored', '--nocapture'], { cwd, env, stdio: 'inherit' })
+  const args = desktop ? ['scripts/windows-smoke.mjs', process.argv[3]] : ['--ignored', '--nocapture']
+  const child = spawn(binary, args, { cwd: desktop ? process.cwd() : cwd, env, stdio: 'inherit' })
   const [code] = await once(child, 'exit')
-  if (code !== 0) throw Error(`Global CLI smoke failed (${code})`)
+  if (code !== 0) throw Error(`Global manager integration failed (${code})`)
 } finally {
   server.close()
   rmSync(home, { recursive: true, force: true, maxRetries: 5 })

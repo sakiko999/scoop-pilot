@@ -81,7 +81,6 @@ function globalTools({ id, name, ecosystem, description, command }: Definition):
     ecosystem,
     globalTools: true,
     features: ['checkUpdates'],
-    guide: { kind: 'managerGuide', manager: id },
     describe: description,
     sources: (_, inventory) => [
       {

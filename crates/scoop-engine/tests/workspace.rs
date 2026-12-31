@@ -178,31 +178,55 @@ fn disabled_adapters_skip_scans_and_reject_direct_invocations() {
     assert!(settings.disabled_managers.is_empty());
     put(dir.path(), "apps/scoop/current/bin/scoop.ps1", "# fixture");
     settings.root = Some(dir.path().to_owned());
-    settings.disabled_managers = vec!["scoop".into(), "winget".into()];
+    settings.disabled_managers = ManagerId::ALL.iter().map(|id| id.id().into()).collect();
     settings.save(dir.path()).unwrap();
     let loaded = Settings::load(dir.path()).unwrap();
     assert_eq!(settings.disabled_managers, loaded.disabled_managers);
     let engine = Engine::new(dir.path().to_owned(), loaded, |_| {}).unwrap();
     assert!(engine.catalog().packages.is_empty());
     assert!(engine.catalog().buckets.is_empty());
-    assert!(
-        engine
-            .inventory(ManagerId::Winget, false)
-            .unwrap_err()
-            .contains("disabled")
-    );
-    assert!(
-        engine
-            .search(ManagerId::Winget, "git", None)
-            .unwrap_err()
-            .contains("disabled")
-    );
-    assert!(
-        engine
-            .details(ManagerId::Winget, "Git.Git", None)
-            .unwrap_err()
-            .contains("disabled")
-    );
+    for manager in ManagerId::ALL {
+        assert!(
+            engine
+                .inventory(manager, false)
+                .unwrap_err()
+                .contains("disabled")
+        );
+        assert!(
+            engine
+                .search(manager, "git", None)
+                .unwrap_err()
+                .contains("disabled")
+        );
+        assert!(
+            engine
+                .details(manager, "Git.Git", None)
+                .unwrap_err()
+                .contains("disabled")
+        );
+        assert!(
+            engine
+                .homepage(manager, "Git.Git", None)
+                .unwrap_err()
+                .contains("disabled")
+        );
+        assert!(
+            engine
+                .installed_path(manager, "Git.Git", None)
+                .unwrap_err()
+                .contains("disabled")
+        );
+        let change = Action::Install {
+            id: "Git.Git".into(),
+        }
+        .on(manager);
+        assert!(
+            engine
+                .enqueue(vec![change])
+                .unwrap_err()
+                .contains("disabled")
+        );
+    }
     for request in [
         Action::Sync.on(ManagerId::Scoop),
         Action::Sync.on(ManagerId::Winget),

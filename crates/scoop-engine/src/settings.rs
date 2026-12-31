@@ -1,3 +1,4 @@
+use crate::ManagerId;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
@@ -127,15 +128,15 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub(crate) fn enabled(&self, manager: &str) -> bool {
-        !self.disabled_managers.iter().any(|id| id == manager)
+    pub(crate) fn enabled(&self, manager: ManagerId) -> bool {
+        !self.disabled_managers.iter().any(|id| id == manager.id())
     }
 
-    pub(crate) fn require_manager(&self, manager: &str) -> Result<(), String> {
+    pub(crate) fn require_manager(&self, manager: ManagerId) -> Result<(), String> {
         if self.enabled(manager) {
             Ok(())
         } else {
-            Err(format!("Package manager disabled: {manager}"))
+            Err(format!("Package manager disabled: {}", manager.id()))
         }
     }
 

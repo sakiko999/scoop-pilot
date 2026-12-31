@@ -114,7 +114,7 @@ npm run test:ui
 - `crates/scoop-engine` 负责管理器注册、安装环境识别、清单与版本索引、命令校验、任务队列、GHProxy、MDM 与缓存。可用 `cargo run --locked --example inspect -- <Scoop根目录>` 只读检查目录。
 - `src-tauri` 负责桌面窗口、托盘、系统对话框和限定用途的命令接口。
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
-- 已安装 npm、pnpm、Bun、Cargo 和 tar 时，可运行 `node scripts/global-smoke.mjs`。Windows CI 也会使用这些真实 CLI，对本机回环测试仓库进行查询、安装、升级、卸载和跨管理器隔离验证。
+- 已安装 npm、pnpm、Bun、Cargo 和 tar 时，可运行 `node scripts/global-smoke.mjs`。Windows CI 也会使用这些真实 CLI，对本机回环测试仓库进行查询、安装、升级、卸载和跨管理器隔离验证。成品窗口还会从旧设置启用这四个管理器，切换同名包的安装目标、核对确认框中的目录，再批量升级并单独卸载 npm 的副本。
 - Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
 - WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。

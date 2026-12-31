@@ -31,7 +31,6 @@ test('an additional read-only manager participates in shared discovery, filterin
     id: 'example',
     ecosystem: 'example',
     name: 'Example',
-    guide: { kind: 'guide' },
     describe: () => '',
     detect: () => '/example',
     sources: () => [{ manager: extra, name: 'main', count: 1, source: null }],

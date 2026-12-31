@@ -233,21 +233,21 @@ impl Shared {
         let mut last = Instant::now() - Duration::from_secs(1);
         let manager = request.manager;
         let provider = manager.provider();
-        let result = settings.require_manager(manager.id()).and_then(|()| {
+        let result = settings.require_manager(manager).and_then(|()| {
             provider.execute(&request, &before, &settings, &cancel, &mut |event| {
                 self.progress(id, event, &mut last)
             })
         });
         // Global CLI operations inspect their own installation after mutation.
         // A registry update should not force a full rescan of Scoop manifests.
-        let after = if provider.is_bound() {
+        let after = if provider.requires_instance() {
             before.clone()
         } else {
             self.scan(scanner)
         };
         let result = result.and_then(|()| provider.verify(&request, &before, &after));
         let mut state = self.lock();
-        if !provider.is_bound() {
+        if !provider.requires_instance() {
             state.catalog = after;
         }
         let session = state.session_mut(manager);
@@ -364,7 +364,7 @@ impl Engine {
     pub fn inventory(&self, manager: ManagerId, check_updates: bool) -> Result<Inventory, String> {
         let (catalog, scan) = {
             let mut state = self.shared.lock();
-            state.settings.require_manager(manager.id())?;
+            state.settings.require_manager(manager)?;
             let scan = state.session_mut(manager).begin_scan(check_updates);
             (state.catalog.clone(), scan)
         };
@@ -387,10 +387,10 @@ impl Engine {
     ) -> Result<Inventory, String> {
         let (catalog, generation) = {
             let state = self.shared.lock();
-            state.settings.require_manager(manager.id())?;
+            state.settings.require_manager(manager)?;
             let session = state.session(manager);
             session.index.check_instance(instance)?;
-            if manager.provider().is_bound() && instance.is_none() {
+            if manager.provider().requires_instance() && instance.is_none() {
                 return Err("Scan the global installation first".into());
             }
             (state.catalog.clone(), session.generation)
@@ -415,10 +415,10 @@ impl Engine {
     ) -> Result<String, String> {
         let snapshot = {
             let state = self.shared.lock();
-            state.settings.require_manager(manager.id())?;
+            state.settings.require_manager(manager)?;
             let index = &state.session(manager).index;
             index.check_instance(instance)?;
-            if !manager.provider().local() && !index.contains(id) {
+            if !manager.provider().uses_catalog() && !index.contains(id) {
                 return Err("Unknown package ID".into());
             }
             state.catalog.clone()
@@ -433,21 +433,31 @@ impl Engine {
         instance: Option<&str>,
     ) -> Result<PathBuf, String> {
         let state = self.shared.lock();
-        state.settings.require_manager(manager.id())?;
+        state.settings.require_manager(manager)?;
         let index = &state.session(manager).index;
         index.check_instance(instance)?;
-        let location = if manager.provider().local() {
-            state
-                .catalog
-                .package(id)
-                .and_then(|p| p.installed.as_ref())
-                .map(|p| p.location.as_path())
-        } else {
-            managers::installed_path(index, id)
-        };
-        location
+        manager
+            .provider()
+            .installed_path(&state.catalog, index, id)
             .map(|p| p.to_owned())
             .ok_or_else(|| "No installation directory".into())
+    }
+
+    pub fn homepage(
+        &self,
+        manager: ManagerId,
+        id: &str,
+        instance: Option<&str>,
+    ) -> Result<String, String> {
+        let state = self.shared.lock();
+        state.settings.require_manager(manager)?;
+        let index = &state.session(manager).index;
+        index.check_instance(instance)?;
+        manager
+            .provider()
+            .homepage(&state.catalog, id)
+            .map(str::to_owned)
+            .ok_or_else(|| "No homepage".into())
     }
 
     pub fn refresh(&self) -> Result<(), String> {
@@ -464,13 +474,12 @@ impl Engine {
         let rescan = settings.root != state.settings.root
             || settings.cli != state.settings.cli
             || ManagerId::ALL.iter().any(|id| {
-                id.provider().local()
-                    && settings.enabled(id.id()) != state.settings.enabled(id.id())
+                id.provider().uses_catalog() && settings.enabled(*id) != state.settings.enabled(*id)
             });
         if state
             .tasks
             .iter()
-            .any(|task| task.phase.active() && !settings.enabled(task.request.manager.id()))
+            .any(|task| task.phase.active() && !settings.enabled(task.request.manager))
         {
             return Err("Wait for pending tasks before disabling this package manager".into());
         }
@@ -479,7 +488,7 @@ impl Engine {
         }
         settings.save_change(&self.dir, Some(&state.settings))?;
         for manager in ManagerId::ALL {
-            if state.settings.enabled(manager.id()) != settings.enabled(manager.id()) {
+            if state.settings.enabled(manager) != settings.enabled(manager) {
                 state.session_mut(manager).invalidate();
             }
         }
@@ -522,7 +531,7 @@ impl Engine {
             seen.push(request);
         }
         for req in &requests {
-            state.settings.require_manager(req.manager.id())?;
+            state.settings.require_manager(req.manager)?;
             managers::verify_request(req, &state.catalog, &state.session(req.manager).index)?;
         }
         let mut ids = Vec::with_capacity(requests.len());

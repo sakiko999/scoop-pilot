@@ -53,7 +53,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows x64 · desktop, Scoop and WinGet
+    name: Windows x64 · desktop and six package managers
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -87,7 +87,9 @@ jobs:
           $pnpm = Get-ChildItem "$tools\node_modules\@pnpm" -Filter pnpm.exe -Recurse | Select-Object -First 1
           $bun = Get-ChildItem "$tools\node_modules\@oven" -Filter bun.exe -Recurse | Select-Object -First 1
           if (!$pnpm -or !$bun) { throw 'Missing a global tool executable' }
-          $env:PATH = "$($pnpm.DirectoryName);$($bun.DirectoryName);$env:PATH"
+          $testTools = "$($pnpm.DirectoryName);$($bun.DirectoryName)"
+          $env:PATH = "$testTools;$env:PATH"
+          "PILOT_EXTRA_TOOLS=$testTools" >> $env:GITHUB_ENV
           node scripts/global-smoke.mjs ${{ env.WINDOWS_TARGET }}
       - name: Verify real Scoop with the Rust queue
         id: engine
@@ -113,7 +115,7 @@ jobs:
       - name: Verify and unpack portable MDM for CLI and IPC tests
         shell: pwsh
         run: ./scripts/mdm-fixture.ps1
-      - name: Exercise the packaged window against a disposable Scoop installation
+      - name: Exercise all six managers in the packaged WebView2 window
         shell: pwsh
         run: ./scripts/webview-test.ps1 target/${{ env.WINDOWS_TARGET }}/release/scoop-pilot.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

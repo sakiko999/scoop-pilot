@@ -166,19 +166,9 @@ export type Task = {
 
 export type Target =
   | {
-      kind:
-        | 'root'
-        | 'cache'
-        | 'global'
-        | 'repo'
-        | 'scoop'
-        | 'powershell'
-        | 'guide'
-        | 'mdm'
-        | 'argus'
-        | 'winget'
+      kind: 'root' | 'cache' | 'global' | 'repo' | 'powershell' | 'mdm' | 'argus'
     }
-  | { kind: 'homepage'; id: string }
+  | { kind: 'homepage'; manager: string; id: string; instance?: string }
   | { kind: 'app'; manager: string; id: string; instance?: string }
   | { kind: 'managerGuide'; manager: string }
   | { kind: 'bucket'; name: string }

@@ -106,6 +106,11 @@ impl<'a> Tool<'a> {
         cmd.current_dir(self.work.path())
             .env("NO_COLOR", "1")
             .env("CARGO_TERM_COLOR", "never")
+            // A PATH shim need not have a real CLI behind it. Probing one
+            // must not trigger Corepack to install or upgrade the manager.
+            .env("COREPACK_ENABLE_NETWORK", "0")
+            .env("COREPACK_ENABLE_PROJECT_SPEC", "0")
+            .env("COREPACK_DEFAULT_TO_LATEST", "0")
             .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
             .env("COREPACK_ENABLE_AUTO_PIN", "0")
             .env("npm_config_update_notifier", "false")

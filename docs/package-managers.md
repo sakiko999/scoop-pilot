@@ -21,12 +21,12 @@ Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typesc
 | [Bun](https://bun.com/docs/pm/cli/pm) | `bun pm ls --global` 返回的全局项目和 `bun pm bin --global`。 | 从全局项目直接依赖读取包名，再查对应安装的 `package.json` 得到实际版本。按完整包名查询仓库。 |
 | [Cargo](https://doc.rust-lang.org/cargo/commands/cargo-install.html) | 优先取 `CARGO_INSTALL_ROOT`、Cargo 配置 `install.root`，再使用 `CARGO_HOME` 或用户的 `.cargo`。命令目录是根目录下的 `bin`。 | `cargo install --list` 按 crate 枚举工具。`cargo install <name> --version <version>` 编译安装可执行 crate。卸载按 crate 名操作。 |
 
-每个管理器当前管理一套生效的 CLI 和全局环境。改动 prefix 或安装根后按 F5。若系统 PATH 本身改变，需要重启应用以继承新环境。全局安装不等于管理员权限，也不能保证该目录在系统 PATH 中优先。多个管理器共用命令目录时，命令仍可能重名。
+每个管理器当前管理一套生效的 CLI 和全局环境。若路径指向 [Corepack](https://github.com/nodejs/corepack#environment-variables) 启动器，Pilot 仅使用本机已有的工具版本。请先在终端准备好需要的版本。改动 prefix 或安装根后按 F5。若系统 PATH 本身改变，需要重启应用以继承新环境。全局安装不等于管理员权限，也不能保证该目录在系统 PATH 中优先。多个管理器共用命令目录时，命令仍可能重名。
 
 ## 从查询到执行
 
 1. [注册表](../crates/scoop-engine/src/managers/mod.rs)把管理器 ID 映射到内置实现。每个实现通过 `detect` 定位可执行文件。所有路径统一通过 `environment.tools` 发布。停用管理器使其在途查询失效，原生端也会拒绝新的操作。
-2. [界面](../src/lib/managers/useLibrary.ts)复用本地清单，独立读取其他管理器的快照。Scoop 利用已有的详细清单、依赖和缓存。其他工具通过 `manager_inventory`、`manager_search`、`manager_details` 读取。新一轮读取开始后，旧结果只能浏览。
+2. [界面](../src/lib/managers/useLibrary.ts)复用本地清单，独立读取其他管理器的快照。同一环境下的并发读取共享一次扫描。手动检查更新可以满足普通读取，普通读取不会触发联网检查。Scoop 利用已有的详细清单、依赖和缓存。其他工具通过 `manager_inventory`、`manager_search`、`manager_details` 读取。新一轮读取开始后，旧结果只能浏览。
 3. [全局工具](../crates/scoop-engine/src/managers/developer.rs)在独立临时工作目录调用 CLI，避免读取启动目录的项目配置。仅当用户手动检查更新时才按已安装的包名查询版本。搜索到新版不会直接产生升级权限。刷新时，仅在环境、包名、安装位置、版本都相同且依然可管理的情况下复用已查到的版本。
 4. [适配器](../src/lib/managers/model.ts)按当前记录提供可用操作。以下请求都使用同一个 `update`，各适配器负责翻译为自己的命令。全局工具使用已核对的版本，前端不能指定可执行文件、目录或脚本。
 

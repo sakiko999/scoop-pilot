@@ -13,7 +13,6 @@ const address: Record<string, string> = {
   powershell:
     'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows',
   mdm: 'https://github.com/anefzaoui/misterdownloadmanager',
-  guide: 'https://github.com/ScoopInstaller/Scoop/wiki',
   argus: 'https://github.com/Ray-lea/Argus',
   npm: 'https://docs.npmjs.com/downloading-and-installing-node-js-and-npm',
   pnpm: 'https://pnpm.io/installation',

@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
+import { verifyGlobals } from './global-ui.mjs'
 import { verifyWinGet } from './winget-smoke.mjs'
 
 if (process.platform !== 'win32' || !process.env.RUNNER_TEMP || !process.env.GITHUB_ACTIONS)
@@ -104,7 +105,7 @@ if (engineOnly) {
 const exe = resolve(process.argv[2])
 const port = Number(process.env.PILOT_TEST_PORT)
 assert.ok(Number.isInteger(port) && port > 1024 && port <= 65535, 'Run with scripts/webview-test.ps1')
-// This WebView test manages only its two disposable Windows fixtures.
+// Start from a legacy two-manager profile and enable the rest in the UI.
 const profile = join(process.env.APPDATA, 'scoop-pilot')
 await mkdir(profile, { recursive: true })
 await writeFile(
@@ -400,6 +401,8 @@ try {
   assert.ok(await toggle.isChecked())
   await toggle.click()
   await waitFor(async () => !(await invoke('settings')).ghproxyEnabled, 'Disable GHProxy')
+  await verifyGlobals({ invoke, run, page, waitFor, screenshots })
+  await page.locator('nav [data-page="settings"]').click()
   await button('深色').click()
   await page.locator('html[data-theme=dark]').waitFor()
   assert.equal((await invoke('settings')).theme, 'dark')

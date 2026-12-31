@@ -86,7 +86,7 @@ impl Developer {
 }
 
 impl PackageManager for Developer {
-    fn is_bound(&self) -> bool {
+    fn requires_instance(&self) -> bool {
         true
     }
     fn detect(&self, _: &crate::Environment) -> Option<std::path::PathBuf> {

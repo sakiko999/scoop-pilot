@@ -394,7 +394,7 @@ impl Scanner {
 
     pub(crate) fn discover(&mut self, settings: &crate::Settings) -> Catalog {
         let environment = Environment::discover(settings);
-        if settings.enabled("scoop") {
+        if settings.enabled(crate::ManagerId::Scoop) {
             return self.scan(environment);
         }
         // Keep environment detection available so the user can re-enable Scoop

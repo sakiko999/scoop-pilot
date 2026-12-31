@@ -19,11 +19,25 @@ export function ImportList({
   install: (requests: Request[]) => void
   busy: boolean
 }) {
-  const { t, catalog, client } = usePilot()
-  const list = useMemo(() => planImport(file, catalog), [file, catalog])
+  const { t, catalog, client, library } = usePilot()
+  const inventory = library.provider('scoopfile')?.inventory
+  const actions = useMemo(() => {
+    const installable = new Map<string, Request>()
+    for (const item of inventory?.packages ?? []) {
+      if (item.actions.install) installable.set(item.id, item.actions.install)
+    }
+    return installable
+  }, [inventory])
+  const list = useMemo(
+    () =>
+      planImport(file, catalog).map((row) =>
+        row.id && !actions.has(row.id) ? { ...row, id: undefined, reason: 'unavailable' as const } : row,
+      ),
+    [file, catalog, actions],
+  )
   const ids = list.flatMap((row) => (row.id ? [row.id] : []))
   const [checked, setChecked] = useState(() => new Set(ids))
-  const selected = ids.filter((id) => checked.has(id))
+  const selected = ids.flatMap((id) => (checked.has(id) ? (actions.get(id) ?? []) : []))
   const skipped = list.length - ids.length
   const reason: Record<Skipped, string> = {
     unknown: t('本地无匹配软件源', 'No matching bucket'),
@@ -53,7 +67,7 @@ export function ImportList({
             kind="primary"
             busy={busy}
             disabled={!selected.length}
-            onClick={() => install(selected.map((id) => ({ manager: 'scoop', kind: 'install', id })))}
+            onClick={() => install(selected)}
           >
             {t('安装所选', 'Install selected')} ({selected.length})
           </Button>

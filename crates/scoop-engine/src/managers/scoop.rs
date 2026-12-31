@@ -15,7 +15,22 @@ impl PackageManager for Scoop {
         let script = environment.root.join("apps/scoop/current/bin/scoop.ps1");
         script.is_file().then_some(script)
     }
-    fn local(&self) -> bool {
+    fn installed_path<'a>(
+        &self,
+        catalog: &'a Catalog,
+        _: &'a Index,
+        id: &str,
+    ) -> Option<&'a std::path::Path> {
+        catalog
+            .package(id)?
+            .installed
+            .as_ref()
+            .map(|p| p.location.as_path())
+    }
+    fn homepage<'a>(&self, catalog: &'a Catalog, id: &str) -> Option<&'a str> {
+        catalog.package(id)?.homepage.as_deref()
+    }
+    fn uses_catalog(&self) -> bool {
         true
     }
     fn inventory(&self, catalog: &Catalog, _: bool) -> Result<Inventory, String> {

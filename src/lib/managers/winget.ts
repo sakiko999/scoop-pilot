@@ -66,7 +66,6 @@ export const winget: PackageManager = {
   ecosystem: 'winget',
   features: ['installMdm'],
   name: 'WinGet',
-  guide: { kind: 'winget' },
   describe: (t) =>
     t(
       '通过社区源查询已安装软件、更新和在线搜索结果',

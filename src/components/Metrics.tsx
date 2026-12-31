@@ -161,7 +161,10 @@ export function Metrics() {
       value: cacheAvailable ? cacheSize : '—',
       unit: cacheAvailable ? unit : '',
       meta: cacheAvailable
-        ? t(`Scoop · ${catalog.cache.length} 个文件`, `Scoop · ${catalog.cache.length} files`)
+        ? t(
+            `${cacheAvailable.manager.name} · ${catalog.cache.length} 个文件`,
+            `${cacheAvailable.manager.name} · ${catalog.cache.length} files`,
+          )
         : t('未连接缓存源', 'No cache source'),
       color: 'green',
       values: cacheHistory,

@@ -581,7 +581,10 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
               {library.connections
                 .filter((c) => !c.path)
                 .map(({ manager }) => (
-                  <Button key={manager.id} onClick={() => open(manager.guide)}>
+                  <Button
+                    key={manager.id}
+                    onClick={() => open({ kind: 'managerGuide', manager: manager.id })}
+                  >
                     {manager.name} {t('安装指南', 'guide')}
                   </Button>
                 ))}

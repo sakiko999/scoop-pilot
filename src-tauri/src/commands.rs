@@ -175,14 +175,13 @@ pub enum Target {
         name: String,
     },
     Homepage {
+        manager: ManagerId,
+        instance: Option<String>,
         id: String,
     },
     Repo,
-    Scoop,
     Powershell,
-    Winget,
     Mdm,
-    Guide,
     Argus,
 }
 
@@ -202,14 +201,11 @@ pub fn open_target(
     match target {
         ManagerGuide { manager } => return open(manager.guide()),
         Repo => return open("https://github.com/sakiko999/scoop-pilot"),
-        Scoop => return open("https://scoop.sh/"),
-        Winget => return open("https://learn.microsoft.com/windows/package-manager/winget/"),
         Powershell => {
             return open(
                 "https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows",
             );
         }
-        Guide => return open("https://github.com/ScoopInstaller/Scoop/wiki"),
         Mdm => return open("https://github.com/anefzaoui/misterdownloadmanager"),
         Argus => return open("https://github.com/Ray-lea/Argus"),
         _ => {}
@@ -235,12 +231,15 @@ pub fn open_target(
         } => &session
             .engine()?
             .installed_path(manager, &id, instance.as_deref())?,
-        Homepage { id } => {
+        Homepage {
+            manager,
+            id,
+            instance,
+        } => {
             return open(
-                catalog
-                    .package(&id)
-                    .and_then(|p| p.homepage.as_deref())
-                    .ok_or("No homepage")?,
+                &session
+                    .engine()?
+                    .homepage(manager, &id, instance.as_deref())?,
             );
         }
         _ => unreachable!(),

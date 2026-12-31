@@ -23,7 +23,7 @@ $env:PILOT_TEST_PORT = "$port"
 $flags = "--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
 New-ItemProperty -LiteralPath $policy -Name $app -Value $flags -PropertyType String | Out-Null
 try {
-    node scripts/windows-smoke.mjs $Executable
+    node scripts/global-smoke.mjs --desktop $Executable
     if ($LASTEXITCODE -ne 0) { throw 'Windows desktop smoke test failed' }
 } finally {
     Remove-ItemProperty -LiteralPath $policy -Name $app

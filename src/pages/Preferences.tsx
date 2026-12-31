@@ -440,7 +440,10 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                 >
                   <div className="button-row">
                     {!path && (
-                      <Button icon={ExternalLink} onClick={() => open(manager.guide)}>
+                      <Button
+                        icon={ExternalLink}
+                        onClick={() => open({ kind: 'managerGuide', manager: manager.id })}
+                      >
                         {t('安装说明', 'Setup guide')}
                       </Button>
                     )}
@@ -587,7 +590,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                   icon={Download}
                   onClick={() => submit([{ manager: mdmProvider.manager.id, kind: 'installMdm' }])}
                 >
-                  {t('通过 WinGet 安装', 'Install via WinGet')}
+                  {t(`通过 ${mdmProvider.manager.name} 安装`, `Install via ${mdmProvider.manager.name}`)}
                 </Button>
               ) : (
                 <Button icon={ExternalLink} onClick={() => open({ kind: 'mdm' })}>

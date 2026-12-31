@@ -60,7 +60,7 @@ export function Cache() {
         <section className="surface workspace">
           <Empty
             icon={HardDrive}
-            title={t('Scoop 缓存已关闭', 'Scoop cache is disabled')}
+            title={t('未连接缓存源', 'No cache source')}
             action={
               <Button onClick={() => go('settings', { section: 'package-managers' })}>
                 {t('管理包管理器', 'Manage package managers')}
@@ -93,7 +93,7 @@ export function Cache() {
         <div className="page-head">
           <HardDrive size={20} />
           <h2>
-            Scoop · {rows.length} {t('个文件', 'files')}
+            {cacheProvider.manager.name} · {rows.length} {t('个文件', 'files')}
           </h2>
           <small>· {total(rows)}</small>
           <span className="flex-gap" />

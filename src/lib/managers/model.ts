@@ -6,7 +6,6 @@ import type {
   ManagerRecord,
   PackageAction,
   Request,
-  Target,
   Translate,
 } from '../types.ts'
 
@@ -92,7 +91,6 @@ export type PackageManager = {
   name: string
   icon?: (id: string) => string
   normalizeId?: (id: string) => string
-  guide: Target
   describe: (t: Translate) => string
   detect?: (environment: Environment) => string | null
   ready?: (environment: Environment) => boolean

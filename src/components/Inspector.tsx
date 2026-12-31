@@ -455,7 +455,13 @@ export function Inspector({
         </dl>
         {item.instance && <InstallationPaths instance={item.instance} location={i?.location} />}
         {item.homepage && (
-          <button type="button" className="inline-link" onClick={() => open({ kind: 'homepage', id })}>
+          <button
+            type="button"
+            className="inline-link"
+            onClick={() =>
+              open({ kind: 'homepage', manager: item.manager.id, id, instance: item.instance?.key })
+            }
+          >
             <Globe size={14} />
             <span>{new URL(item.homepage).hostname}</span>
             <ExternalLink size={12} />

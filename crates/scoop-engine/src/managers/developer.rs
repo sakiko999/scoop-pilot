@@ -203,7 +203,7 @@ impl PackageManager for Developer {
                 .iter()
                 .any(|p| p.id == id && !p.multiple && p.version == version)
         };
-        if before != after || !changed {
+        if before.key != after.key || !changed {
             return Err(format!(
                 "{} exited successfully but the requested change was not found in the selected installation",
                 self.0.name()

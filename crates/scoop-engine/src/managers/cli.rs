@@ -63,6 +63,25 @@ pub(super) fn detect(id: ManagerId) -> Option<PathBuf> {
     })
 }
 
+// Canonicalize as far as the filesystem allows. A new installation often
+// has a bin directory but no package directory yet. Retain its missing suffix.
+fn path_identity(path: &Path) -> Result<String, String> {
+    let path = path
+        .ancestors()
+        .find_map(|parent| {
+            let base = parent.canonicalize().ok()?;
+            Some(base.join(path.strip_prefix(parent).ok()?))
+        })
+        .unwrap_or_else(|| path.to_owned());
+    let text = path.to_str().ok_or("Invalid global path")?;
+    let text = text.trim_end_matches(std::path::MAIN_SEPARATOR);
+    Ok(if cfg!(windows) {
+        text.replace('\\', "/").to_lowercase()
+    } else {
+        text.to_string()
+    })
+}
+
 pub(super) struct Tool<'a> {
     pub id: ManagerId,
     pub exe: &'a Path,
@@ -168,16 +187,12 @@ impl<'a> Tool<'a> {
         for value in [
             self.id.id(),
             self.exe.to_str().ok_or("Invalid executable path")?,
-            root.to_str().ok_or("Invalid package path")?,
-            bin.to_str().ok_or("Invalid bin path")?,
+            &path_identity(self.exe)?,
+            &path_identity(&root)?,
+            &path_identity(&bin)?,
             registry.as_deref().unwrap_or(""),
         ] {
-            let normalized = if cfg!(windows) {
-                value.replace('\\', "/").to_lowercase()
-            } else {
-                value.to_owned()
-            };
-            digest.update(normalized.as_bytes());
+            digest.update(value.as_bytes());
             digest.update([0]);
         }
         Ok(Instance {
@@ -241,6 +256,16 @@ pub(super) fn valid_query(query: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installation_key_is_stable_when_the_first_package_creates_directories() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("a b").join("node_modules");
+        let original = path_identity(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(original, path_identity(&root).unwrap());
+        assert_ne!(original, path_identity(&home.path().join("other")).unwrap());
+    }
+
     #[test]
     fn search_is_data_not_an_option_or_an_executable_path() {
         for bad in [

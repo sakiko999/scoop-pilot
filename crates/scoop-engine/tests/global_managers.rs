@@ -61,6 +61,26 @@ fn real_global_managers() {
                 .to_string_lossy()
                 .starts_with("pilot-tools-")
     );
+    // npm and pnpm may retain a Windows 8.3 component in %TEMP% while
+    // Bun expands it. Check the real existing ancestor before writing.
+    // The leaf (e.g. an empty node_modules) need not exist on first use.
+    let canonical_home = home.canonicalize().unwrap();
+    let isolated = |path: &Path| {
+        path.is_absolute()
+            && !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+            && path
+                .ancestors()
+                .find(|p| p.exists())
+                .is_some_and(|ancestor| {
+                    ancestor
+                        .canonicalize()
+                        .is_ok_and(|p| p.starts_with(&canonical_home))
+                })
+    };
+    assert!(!isolated(home.parent().unwrap()));
+    assert!(!isolated(&home.join("missing/../../outside")));
     let settings = Settings {
         disabled_managers: vec!["scoop".into(), "winget".into()],
         ..Settings::default()
@@ -76,12 +96,12 @@ fn real_global_managers() {
         let instance = list.instance.unwrap();
         println!("{manager:?} {} {:?}", list.version, instance);
         assert!(
-            instance.root.starts_with(home),
+            isolated(&instance.root),
             "outside isolated directory: {:?}",
             instance.root
         );
         assert!(
-            instance.bin.starts_with(home),
+            isolated(&instance.bin),
             "outside isolated bin: {:?}",
             instance.bin
         );
@@ -142,6 +162,7 @@ fn real_global_managers() {
         assert_eq!(list.packages.len(), 1, "{manager:?}: {list:?}");
         let pkg = &list.packages[0];
         assert_eq!(pkg.version, "1.0.0");
+        assert!(isolated(pkg.location.as_ref().unwrap()));
         assert_eq!(
             pkg.available.as_deref(),
             Some("2.0.0"),

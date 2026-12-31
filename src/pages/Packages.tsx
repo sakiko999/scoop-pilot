@@ -420,7 +420,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
             <span className="manager-tag" data-manager={item.manager.id}>
               {item.manager.name}
             </span>
-            {variants > 1 && <span className="source-name">+{variants - 1}</span>}
+            {variants > 1 && <span className="alternative-count">+{variants - 1}</span>}
             {item.source && item.source.toLowerCase() !== item.manager.id && (
               <span className="source-name">{item.source}</span>
             )}

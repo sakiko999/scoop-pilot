@@ -1,0 +1,192 @@
+//! scripts/global-smoke.mjs creates private installation roots and serves
+//! two versions of a tiny command from loopback registries. This test is a
+//! separate process so it never mutates the environment of other Rust tests.
+use scoop_engine::{Action, Engine, ManagerId, Phase, Request, Settings};
+use std::{
+    env, fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+const JS: &str = "@pilot-test/sample";
+const CRATE: &str = "pilot-test-tool";
+const TOOLS: [ManagerId; 4] = [
+    ManagerId::Npm,
+    ManagerId::Pnpm,
+    ManagerId::Bun,
+    ManagerId::Cargo,
+];
+
+fn package(manager: ManagerId) -> &'static str {
+    if manager == ManagerId::Cargo {
+        CRATE
+    } else {
+        JS
+    }
+}
+fn submit(engine: &Engine, requests: Vec<Request>) {
+    let ids = engine.enqueue(requests).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while engine.busy() {
+        assert!(Instant::now() < deadline, "CLI verification timeout");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let tasks = engine.tasks();
+    for id in ids {
+        let t = tasks.iter().find(|job| job.id == id).unwrap();
+        println!("{} {:?}: {:?}", t.request.target(), t.phase, t.logs);
+        assert_eq!(t.phase, Phase::Succeeded, "{:?}", t.error);
+    }
+}
+
+fn action(manager: ManagerId, key: &str, kind: &str, version: &str) -> Request {
+    // Exercise the same serialized boundary as the desktop client.
+    serde_json::from_value(serde_json::json!({
+        "manager":manager,"instance":key,"kind":kind,"id":package(manager),"targetVersion":version
+    }))
+    .unwrap()
+}
+
+#[test]
+#[ignore = "run via node scripts/global-smoke.mjs"]
+fn real_global_managers() {
+    let home = env::var("PILOT_TEST_GLOBALS").unwrap();
+    let home = Path::new(&home);
+    assert!(
+        home.is_absolute()
+            && home
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("pilot-tools-")
+    );
+    let settings = Settings {
+        disabled_managers: vec!["scoop".into(), "winget".into()],
+        ..Settings::default()
+    };
+    let engine = Engine::new(home.join("settings"), settings, |_| {}).unwrap();
+    let mut keys = Vec::new();
+    let mut installs = Vec::new();
+    let mut roots = Vec::new();
+    for manager in TOOLS {
+        let list = engine
+            .inventory(manager, false)
+            .unwrap_or_else(|e| panic!("{manager:?}: {e}"));
+        let instance = list.instance.unwrap();
+        println!("{manager:?} {} {:?}", list.version, instance);
+        assert!(
+            instance.root.starts_with(home),
+            "outside isolated directory: {:?}",
+            instance.root
+        );
+        assert!(
+            instance.bin.starts_with(home),
+            "outside isolated bin: {:?}",
+            instance.bin
+        );
+        assert!(list.packages.is_empty());
+        assert!(!roots.contains(&instance.root));
+        assert!(!keys.contains(&instance.key));
+        let key = &instance.key;
+        let name = package(manager);
+        let request = action(manager, key, "install", "1.0.0");
+        assert!(
+            engine.enqueue(vec![request.clone()]).is_err(),
+            "unobserved install"
+        );
+        assert!(engine.search(manager, "--all", Some(key)).is_err());
+        let result = engine.search(manager, name, Some(key)).unwrap();
+        assert!(
+            result
+                .packages
+                .iter()
+                .any(|p| p.id == name && p.version == "1.0.0"),
+            "{result:?}"
+        );
+        assert!(
+            engine
+                .details(manager, name, Some(key))
+                .unwrap()
+                .contains("1.0.0")
+        );
+        assert!(
+            engine
+                .enqueue(vec![action(manager, key, "install", "8.0.0")])
+                .is_err()
+        );
+        assert!(
+            engine
+                .enqueue(vec![action(manager, "stale", "install", "1.0.0")])
+                .is_err()
+        );
+        assert!(engine.enqueue(vec![Action::Sync.on(manager)]).is_err());
+        assert!(
+            engine
+                .enqueue(vec![request.clone(), request.clone()])
+                .is_err()
+        );
+        installs.push(request);
+        keys.push(instance.key);
+        roots.push(instance.root);
+    }
+    let mut wrong = installs[0].clone();
+    wrong.manager = ManagerId::Bun;
+    assert!(engine.enqueue(vec![installs[1].clone(), wrong]).is_err());
+    assert!(engine.tasks().is_empty());
+    submit(&engine, installs);
+    std::fs::write(home.join("upgrade"), "2").unwrap();
+    let mut upgrades = Vec::new();
+    for (manager, key) in TOOLS.into_iter().zip(&keys) {
+        let list = engine.inventory(manager, true).unwrap();
+        assert_eq!(list.packages.len(), 1, "{manager:?}: {list:?}");
+        let pkg = &list.packages[0];
+        assert_eq!(pkg.version, "1.0.0");
+        assert_eq!(
+            pkg.available.as_deref(),
+            Some("2.0.0"),
+            "{manager:?}: {list:?}"
+        );
+        assert!(
+            engine
+                .installed_path(manager, &pkg.id, Some(key))
+                .unwrap()
+                .is_dir()
+        );
+        upgrades.push(action(manager, key, "update", "2.0.0"));
+    }
+    submit(&engine, upgrades);
+    for (manager, key) in TOOLS.into_iter().zip(&keys) {
+        let list = engine.inventory(manager, false).unwrap();
+        assert_eq!(list.packages[0].version, "2.0.0");
+        assert!(
+            engine
+                .enqueue(vec![action(manager, key, "uninstall", "1.0.0")])
+                .is_err()
+        );
+        submit(&engine, vec![action(manager, key, "uninstall", "2.0.0")]);
+        assert!(
+            engine
+                .inventory(manager, false)
+                .unwrap()
+                .packages
+                .is_empty()
+        );
+        if manager == ManagerId::Npm {
+            for other in [ManagerId::Pnpm, ManagerId::Bun] {
+                assert_eq!(
+                    engine.inventory(other, false).unwrap().packages[0].version,
+                    "2.0.0"
+                );
+            }
+        }
+    }
+    assert!(
+        fs::read_to_string(home.join("launch/package.json"))
+            .unwrap()
+            .contains("untouched")
+    );
+    println!(
+        "Verified four global managers, exact versions, cross-manager isolation and batch validation."
+    );
+}

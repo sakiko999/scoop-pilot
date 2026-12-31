@@ -8,15 +8,15 @@ mod operation;
 mod queue;
 pub use ghproxy::test_ghproxy;
 pub use mdm::Progress;
-pub use operation::Request;
+pub use operation::{Action, Request};
 pub use queue::{Engine, Notice, Phase, Task};
 mod catalog;
+mod managers;
 mod paths;
 mod process;
 mod settings;
 mod version;
-mod winget;
-pub use winget::{WinGetCatalog, WinGetItem, WinGetSearch};
+pub use managers::{Installation, Instance, Inventory, ManagerId, Record};
 
 pub use cache::CacheFile;
 pub use catalog::{Bucket, Catalog, Installed, Package, Scanner};

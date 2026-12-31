@@ -284,7 +284,7 @@ export function Nav({ children }: { children?: ReactNode }) {
               </MenuItem>
               <MenuItem
                 icon={FileUp}
-                disabled={!library.isReady('scoop')}
+                disabled={!library.provider('scoopfile')?.ready}
                 onClick={() => {
                   close()
                   importList()
@@ -294,7 +294,7 @@ export function Nav({ children }: { children?: ReactNode }) {
               </MenuItem>
               <MenuItem
                 icon={FileDown}
-                disabled={!library.isEnabled('scoop') || !catalog.packages.some((p) => p.installed)}
+                disabled={!library.provider('scoopfile') || !catalog.packages.some((p) => p.installed)}
                 onClick={() => {
                   close()
                   exportList()

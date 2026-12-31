@@ -20,6 +20,7 @@ pub struct Environment {
     pub mdm: Option<PathBuf>,
     pub ipc: bool,
     pub winget: Option<PathBuf>,
+    pub tools: std::collections::BTreeMap<crate::ManagerId, PathBuf>,
     pub admin: bool,
     pub windows: bool,
     #[serde(skip)]
@@ -151,6 +152,7 @@ impl Environment {
                 .is_ok_and(|m| !m.is_dir())
                 .then_some(alias)
         });
+        system.tools = crate::managers::detect_tools();
         system.ipc = crate::mdm::ipc_available(&system);
         system
     }
@@ -225,6 +227,7 @@ impl Environment {
             arch: arch.into(),
             mdm: None,
             winget: None,
+            tools: Default::default(),
             ipc: false,
             windows: cfg!(windows),
             arm_fallback,

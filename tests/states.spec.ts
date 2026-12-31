@@ -12,6 +12,9 @@ async function fixture(page: Page, setup: string) {
         export async function createClient(){
          const client=previewClient({demo:true,version:'0.2.0',mica:false})
          const catalog=await client.catalog()
+         // Legacy two-manager scenarios explicitly opt out of the developer tools.
+         catalog.environment.tools={}
+         client.catalog=async()=>structuredClone(catalog)
          ${setup}
          return client
         }`,
@@ -45,11 +48,13 @@ test('a failed task shows its log and can be retried without replaying its batch
     page,
     `
  const jobs=client.tasks
- const fail={id:42,request:{kind:'update',id:'main/git'},phase:'failed',created:Date.now(),started:Date.now(),finished:Date.now(),progress:null,error:'Checksum mismatch',logs:['> scoop update git','Integrity check failed']}
+ const fail={id:42,request:{manager:'scoop',kind:'update',id:'main/git'},phase:'failed',created:Date.now(),started:Date.now(),finished:Date.now(),progress:null,error:'Checksum mismatch',logs:['> scoop update git','Integrity check failed']}
  client.tasks=async()=>[...await jobs(),fail]
  `,
   )
   await page.keyboard.press('Control+4')
+  await expect(page.locator('.task-tile')).toHaveCount(0)
+  await page.getByRole('button', { name: '失败', exact: true }).click()
   await expect(page.locator('.task-detail .phase')).toHaveText('失败')
   await expect(page.locator('.task-detail .inline-alert')).toContainText('Checksum mismatch')
   await expect(page.locator('.terminal')).toContainText('Integrity check failed')
@@ -67,7 +72,7 @@ test('task queue and log fill the window without long output pushing controls ou
     page,
     `
     const record = (id,long) => ({
-      id,request:{kind:'install',id:long?'extras/'+'long-name-'.repeat(13):'main/git'},phase:'succeeded',
+      id,request:{manager:'scoop',kind:'install',id:long?'extras/'+'long-name-'.repeat(13):'main/git'},phase:'succeeded',
       created:Date.now(),started:Date.now(),finished:Date.now(),progress:null,error:null,
       logs:long?Array.from({length:120},(_,i)=>String(i)+'x'.repeat(170)):['Done']
     })
@@ -75,6 +80,7 @@ test('task queue and log fill the window without long output pushing controls ou
   `,
   )
   await page.keyboard.press('Control+4')
+  await page.getByRole('button', { name: '全部', exact: true }).click()
   const jobs = page.locator('.task-tile')
   const terminal = page.locator('.terminal')
   await expect(terminal).toHaveText('Done')
@@ -124,7 +130,7 @@ test('live output respects manual scrolling and resumes after jumping to the lat
   await fixture(
     page,
     `
-    const task={id:17,request:{kind:'update',id:'main/git'},phase:'running',created:Date.now(),started:Date.now(),finished:null,progress:null,error:null,
+    const task={id:17,request:{manager:'scoop',kind:'update',id:'main/git'},phase:'running',created:Date.now(),started:Date.now(),finished:null,progress:null,error:null,
       logs:Array.from({length:90},(_,i)=>'line'+i)}
     client.tasks=async()=>[structuredClone(task)]
     client.subscribe=async(notify)=>{
@@ -240,7 +246,7 @@ test('WinGet drops late results and refreshes only a submitted online query', as
     page,
     `
     window.terms = []
-    client.wingetSearch = async term => {
+    client.search = async (_,term) => {
       const n = window.terms.push(term)
       if (term === 'older') await new Promise(resolve => {window.releaseOlder = resolve})
       return { ignored: 0, limited: false, packages: [
@@ -280,12 +286,12 @@ test('WinGet can recover after detection and read errors without Scoop', async (
       ...catalog.environment,scoop:null,winget:detected ? catalog.environment.winget : null,
     }})
     let first = true
-    const list = client.wingetList
-    client.wingetList = async () => {
+    const list = client.inventory
+    client.inventory = async () => {
       if (first) { first=false; throw Error('Source data missing') }
-      return list()
+      return list('winget')
     }
-    client.wingetShow = async () => ''
+    client.details = async () => ''
   `,
   )
   const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -307,10 +313,10 @@ test('changing tabs reuses the inventory and explicit refresh revalidates stale 
     page,
     `
     let calls=0
-    const list=client.wingetList
-    client.wingetList=async()=>{
+    const list=client.inventory
+    client.inventory=async()=>{
       if(++calls===2) await new Promise(resolve=>{window.resolveRefresh=resolve})
-      return list()
+      return list('winget')
     }
   `,
   )
@@ -338,12 +344,12 @@ test('provider failures are isolated and drafts, source filters and edits stay l
     `
     let calls=0
     window.terms=[]
-    const list=client.wingetList
-    client.wingetList=async()=>{
+    const list=client.inventory
+    client.inventory=async()=>{
       if (++calls===1) throw Error('WinGet unavailable')
-      return list()
+      return list('winget')
     }
-    client.wingetSearch=async (text) => {
+    client.search=async (_,text) => {
       window.terms.push(text)
       if(window.terms.length===1) throw Error('Online search failed')
       return {ignored:0,limited:false,packages:[]}
@@ -387,13 +393,13 @@ test('late manager scans cannot restore a disabled inventory, even after re-enab
     page,
     `
     let n=0
-    const list=client.wingetList
-    client.wingetList=async()=>{
+    const list=client.inventory
+    client.inventory=async()=>{
       if(++n===1){
         await new Promise(resolve=>{window.late=resolve})
         return {version:'1', packages:[],ignored:0,warning:null,checkedAt:1,supportsPins:true}
       }
-      return list()
+      return list('winget')
     }
   `,
   )
@@ -418,8 +424,8 @@ test('an alias matched by a provider survives merging while explicit filters sti
   await fixture(
     page,
     `
-    const search=client.wingetSearch
-    client.wingetSearch=async term=>term==='editor' ? search('Microsoft.VisualStudioCode') : search(term)
+    const search=client.search
+    client.search=async (manager,term)=>term==='editor' ? search(manager,'Microsoft.VisualStudioCode') : search(manager,term)
   `,
   )
   await page.keyboard.press('Control+2')
@@ -435,4 +441,38 @@ test('an alias matched by a provider survives merging while explicit filters sti
   await q.press('Enter')
   await expect(page.locator('.library-notice')).toContainText('已搜索')
   await expect(editor).toHaveCount(0)
+})
+
+test('multi-install rows keep every architecture without making an ambiguous ID actionable', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    client.inventory=async()=>({
+      version:'1.12',supportsPins:true,ignored:0,warning:null,checkedAt:Date.now(),packages:[
+        {id:'Example.Runtime',name:'Runtime',version:'9.0.3',pin:null,available:null,multiple:true,installations:[
+          {version:'9.0.1',arch:null},{version:'9.0.3',arch:'x86'},{version:'9.0.3',arch:'x64'}
+        ]}
+      ]
+    })
+  `,
+  )
+  await page.locator('#search').fill('Example.Runtime')
+  const row = page.locator('.package-row')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('9.0.3')
+  await expect(row).toContainText('×3')
+  const toggle = row.locator('.expand-records')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await expect(page.locator('.installation-record')).toHaveCount(3)
+  await expect(page.locator('.installation-record').nth(1)).toContainText('x86')
+  await expect(page.locator('.installation-record').last()).toContainText('x64')
+  await expect(page.locator('.package-row.marked')).toHaveCount(0)
+  await row.locator('.row-hit').click()
+  await expect(page.locator('.package-inspector')).toContainText('已停用写入操作')
+  await expect(page.getByRole('button', { name: '卸载', exact: true })).toHaveCount(0)
+  await toggle.click()
+  await expect(page.locator('.installation-record')).toHaveCount(0)
 })

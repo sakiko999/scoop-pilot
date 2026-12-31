@@ -104,6 +104,18 @@ if (engineOnly) {
 const exe = resolve(process.argv[2])
 const port = Number(process.env.PILOT_TEST_PORT)
 assert.ok(Number.isInteger(port) && port > 1024 && port <= 65535, 'Run with scripts/webview-test.ps1')
+// This WebView test manages only its two disposable Windows fixtures.
+const profile = join(process.env.APPDATA, 'scoop-pilot')
+await mkdir(profile, { recursive: true })
+await writeFile(
+  join(profile, 'preferences.json'),
+  JSON.stringify({
+    disabledManagers: ['npm', 'pnpm', 'bun', 'cargo'],
+    scoop_root_override: '',
+    proxy: '',
+  }),
+  { flag: 'wx' },
+)
 const child = spawn(exe, ['--diagnostics'], {
   env: {
     ...environment,
@@ -259,23 +271,23 @@ try {
   assert.equal(snapshot.environment.root, root)
   assert.match(snapshot.environment.powershell, /[\\/]pwsh\.exe$/i)
   assert.equal(snapshot.packages.length, 1)
-  const run = async (kind, click) => {
+  const run = async (kind, click, manager = 'scoop') => {
     const before = (await invoke('tasks'))[0]?.id ?? 0
     await click()
     const task = await waitFor(
       async () => {
         const current = (await invoke('tasks')).find(
-          (job) => job.id > before && job.request.kind === kind,
+          (job) => job.id > before && job.request.manager === manager && job.request.kind === kind,
         )
         return ['failed', 'succeeded', 'cancelled'].includes(current?.phase) ? current : null
       },
       kind,
-      kind.startsWith('winget') ? 150000 : 45000,
+      manager === 'winget' ? 150000 : 45000,
     )
     console.log(kind, task.phase, task.logs.join('\n'))
     assert.equal(task.phase, 'succeeded', task.error ?? kind)
     assert.ok(
-      kind.startsWith('winget') || !task.logs.some((line) => line.startsWith('[stderr]')),
+      manager === 'winget' || !task.logs.some((line) => line.startsWith('[stderr]')),
       `Unexpected Scoop diagnostics for ${kind}`,
     )
     return task
@@ -297,20 +309,24 @@ try {
   // With MDM disabled, the inbox curl must also be able to populate the
   // canonical cache entry. Delete just this fixture before the MDM test.
   await invoke('configure', { settings: { ...settings, backend: 'scoop' } })
-  const native = await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
+  const native = await run('download', () =>
+    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] }),
+  )
   assert.ok(native.logs.some((line) => line.includes('GHProxy · checksum verified')))
   assert.equal(mirrored, 1)
   const nativeCache = (await state()).cache
   assert.equal(nativeCache.length, 1)
   assert.equal(await readFile(join(root, 'cache', nativeCache[0].file), 'utf8'), payload)
   await run('clearCache', () =>
-    invoke('enqueue', { requests: [{ kind: 'clearCache', files: nativeCache }] }),
+    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'clearCache', files: nativeCache }] }),
   )
   assert.equal((await state()).cache.length, 0)
   console.log('Verified GHProxy → system curl → Scoop cache without MDM')
   await invoke('configure', { settings: { ...settings, backend: 'mdm', proxy: 'none', cli } })
   await waitFor(async () => (await state()).environment.mdm === cli, 'MDM discovery')
-  await run('download', () => invoke('enqueue', { requests: [{ kind: 'download', id }] }))
+  await run('download', () =>
+    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] }),
+  )
   assert.equal(await installed(), null)
   const downloads = (await state()).cache
   assert.equal(downloads.length, 1)
@@ -329,7 +345,7 @@ try {
   await fixture('2.0.0')
   await invoke('refresh')
   await waitFor(async () => (await state()).packages[0].updatable, 'catalog refresh')
-  await assert.rejects(invoke('enqueue', { requests: [{ kind: 'update', id }] }))
+  await assert.rejects(invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'update', id }] }))
   await run('unhold', () => button('解除锁定').click())
   await withRunningMdm(cli, async () => {
     const before = transfers
@@ -347,12 +363,14 @@ try {
   assert.equal((await installed()).version, '2.0.0')
   assert.deepEqual((await installed()).previous, ['1.0.0'])
   await page.screenshot({ path: join(screenshots, 'installed.png') })
-  await run('cleanup', () => invoke('enqueue', { requests: [{ kind: 'cleanup', id }] }))
+  await run('cleanup', () =>
+    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'cleanup', id }] }),
+  )
   assert.deepEqual((await installed()).previous, [])
   const cached = (await state()).cache
   assert.equal(cached.length, 2)
   await run('clearCache', () =>
-    invoke('enqueue', { requests: [{ kind: 'clearCache', files: [cached[0]] }] }),
+    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'clearCache', files: [cached[0]] }] }),
   )
   assert.deepEqual(
     (await state()).cache.map((f) => f.file),
@@ -365,7 +383,15 @@ try {
   await page.getByRole('combobox', { name: '界面语言' }).selectOption('en-US')
   await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh-CN')
   await page.locator('html[lang="zh-CN"]').waitFor()
-  await verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots, scoopId: id })
+  await verifyWinGet({
+    invoke,
+    run: (kind, click) => run(kind, click, 'winget'),
+    snapshot,
+    page,
+    waitFor,
+    screenshots,
+    scoopId: id,
+  })
   assert.equal(await installed(), null)
   await page.getByRole('navigation').getByText('设置', { exact: true }).click()
   // The runner is disposable. Toggle the mirror back through the UI as well,
@@ -378,6 +404,7 @@ try {
   await page.locator('html[data-theme=dark]').waitFor()
   assert.equal((await invoke('settings')).theme, 'dark')
   await page.getByRole('navigation').getByText('任务', { exact: true }).click()
+  await button('全部').click()
   await page.locator('.task-detail').waitFor()
   await page.screenshot({ path: join(screenshots, 'tasks.png') })
   const [exited] = await Promise.all([
@@ -389,7 +416,6 @@ try {
       }),
   ])
   assert.equal(exited[0], 0)
-  const profile = join(process.env.APPDATA, 'scoop-pilot')
   const stored = async (file) => JSON.parse(await readFile(join(profile, file), 'utf8'))
   const geometry = await stored('window.json')
   assert.ok(geometry.width >= 780 && geometry.height >= 560)

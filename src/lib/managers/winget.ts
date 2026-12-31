@@ -1,8 +1,8 @@
-import type { Translate, WinGetCatalog, WinGetItem } from '../types.ts'
+import type { ManagerInventory, ManagerRecord, Translate } from '../types.ts'
 import type { Capabilities, ManagedPackage, PackageManager, Status } from './model.ts'
 import { packageKey } from './model.ts'
 
-function normalize(p: WinGetItem, inventory?: WinGetCatalog): ManagedPackage {
+function normalize(p: ManagerRecord, inventory?: ManagerInventory): ManagedPackage {
   const { id, multiple, pin } = p
   const installed = inventory ? { version: p.version, held: !!pin, pin: pin ?? undefined } : null
   const updatable = !!installed && !!p.available && !multiple && !pin
@@ -17,13 +17,13 @@ function normalize(p: WinGetItem, inventory?: WinGetCatalog): ManagedPackage {
           : 'current'
   const actions: Capabilities = {}
   if (!multiple) {
-    if (!installed) actions.install = { kind: 'wingetInstall', id }
+    if (!installed) actions.install = { manager: 'winget', kind: 'install', id }
     else {
-      if (updatable) actions.update = { kind: 'wingetUpgrade', id }
-      actions.uninstall = { kind: 'wingetUninstall', id }
+      if (updatable) actions.update = { manager: 'winget', kind: 'update', id }
+      actions.uninstall = { manager: 'winget', kind: 'uninstall', id }
       if (inventory?.supportsPins) {
-        if (pin) actions.unhold = { kind: 'wingetUnpin', id }
-        else actions.hold = { kind: 'wingetPin', id }
+        if (pin) actions.unhold = { manager: 'winget', kind: 'unhold', id }
+        else actions.hold = { manager: 'winget', kind: 'hold', id }
       }
     }
   }
@@ -37,6 +37,7 @@ function normalize(p: WinGetItem, inventory?: WinGetCatalog): ManagedPackage {
     status,
     latest: installed ? p.available : p.version,
     installed,
+    installations: p.installations,
     updatable,
     actions,
     warning: multiple
@@ -62,6 +63,8 @@ const download = (action: 'install' | 'upgrade', id: string) =>
 
 export const winget: PackageManager = {
   id: 'winget',
+  ecosystem: 'winget',
+  features: ['installMdm'],
   name: 'WinGet',
   guide: { kind: 'winget' },
   describe: (t) =>
@@ -74,23 +77,23 @@ export const winget: PackageManager = {
   sources: () => [
     { manager: winget, name: 'winget', source: 'https://cdn.winget.microsoft.com/cache', count: null },
   ],
-  sync: { kind: 'wingetSync' },
+  sync: { manager: 'winget', kind: 'sync' },
   operations: {
-    wingetSync: () => ({
+    sync: () => ({
       action: 'sync',
       command: 'winget source update --name winget --disable-interactivity',
     }),
-    wingetInstall: ({ id }) => ({
+    install: ({ id }) => ({
       action: 'install',
       command: download('install', id),
       notice: agreement,
     }),
-    wingetUpgrade: ({ id }) => ({
+    update: ({ id }) => ({
       action: 'update',
       command: download('upgrade', id),
       notice: agreement,
     }),
-    wingetUninstall: ({ id }) => ({
+    uninstall: ({ id }) => ({
       action: 'uninstall',
       command: preview('uninstall', id),
       destructive: true,
@@ -100,7 +103,7 @@ export const winget: PackageManager = {
           'WinGet will run the uninstaller. Save your work first. Application data may be removed.',
         ),
     }),
-    wingetPin: ({ id }) => ({
+    hold: ({ id }) => ({
       action: 'hold',
       command: `${preview('pin add', id)} --blocking`,
       notice: (t) =>
@@ -109,7 +112,7 @@ export const winget: PackageManager = {
           'This blocking pin prevents individual and bulk upgrades through WinGet. Apps may still update themselves.',
         ),
     }),
-    wingetUnpin: ({ id }) => ({
+    unhold: ({ id }) => ({
       action: 'unhold',
       command: preview('pin remove', id),
       notice: (t) =>
@@ -130,16 +133,16 @@ export const winget: PackageManager = {
     }),
   },
   load: async (client) => {
-    const data = await client.wingetList()
+    const data = await client.inventory('winget')
     return { ...data, packages: data.packages.map((p) => normalize(p, data)) }
   },
   search: async (client, term) => {
-    const data = await client.wingetSearch(term)
+    const data = await client.search('winget', term)
     return { ...data, packages: data.packages.map((p) => normalize(p)) }
   },
   details: {
     label: (t) => t('查看详情与许可', 'Details & license'),
-    read: (client, id) => client.wingetShow(id),
+    read: (client, id) => client.details('winget', id),
   },
 }
 

@@ -2,6 +2,7 @@ import { active, command } from '../lib/catalog.ts'
 import { owner } from '../lib/managers/index.ts'
 import type { Client, Mode, Notice, Request, Settings, Task } from '../lib/types.ts'
 import { baseSettings, demoCatalog } from './catalog.ts'
+import { developerDemo } from './developer.ts'
 import { winGetDemo } from './winget.ts'
 
 const pause = (delay: number) => new Promise((resolve) => setTimeout(resolve, delay))
@@ -14,11 +15,17 @@ const address: Record<string, string> = {
   mdm: 'https://github.com/anefzaoui/misterdownloadmanager',
   guide: 'https://github.com/ScoopInstaller/Scoop/wiki',
   argus: 'https://github.com/Ray-lea/Argus',
+  npm: 'https://docs.npmjs.com/downloading-and-installing-node-js-and-npm',
+  pnpm: 'https://pnpm.io/installation',
+  bun: 'https://bun.com/docs/installation',
+  cargo: 'https://rustup.rs/',
 }
 
 export function previewClient(mode: Mode): Client {
   const data = demoCatalog()
   const winget = winGetDemo()
+  const developer = developerDemo()
+  const service = (manager: string) => (manager === 'winget' ? winget : developer)
   let settings = { ...baseSettings }
   try {
     settings = { ...settings, ...JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}') }
@@ -38,7 +45,7 @@ export function previewClient(mode: Mode): Client {
   }
 
   function apply(req: Request) {
-    if (req.kind.startsWith('winget')) return winget.apply(req)
+    if (req.manager !== 'scoop') return service(req.manager).apply(req)
     if ('id' in req) {
       const p = item(req.id)
       if (!p) throw Error(t('软件包已移除', 'Package removed'))
@@ -136,8 +143,9 @@ export function previewClient(mode: Mode): Client {
       ]
       if (
         settings.ghproxyEnabled &&
+        !owner(req).globalTools &&
         'id' in req &&
-        ['install', 'update', 'download', 'wingetInstall', 'wingetUpgrade'].includes(req.kind) &&
+        ['install', 'update', 'download'].includes(req.kind) &&
         /(?:powertoys|git$|hexyl|githubdesktop|ripgrep)/i.test(req.id)
       )
         next.logs.push(
@@ -147,7 +155,7 @@ export function previewClient(mode: Mode): Client {
       await pause(260)
       const cancelled = () => !active(next)
       if (cancelled()) continue
-      if (['install', 'update', 'download', 'wingetInstall', 'wingetUpgrade'].includes(req.kind)) {
+      if (['install', 'update', 'download'].includes(req.kind)) {
         next.phase = 'downloading'
         for (let step = 0; step <= 12 && !cancelled(); step++) {
           next.progress = {
@@ -183,7 +191,8 @@ export function previewClient(mode: Mode): Client {
   }
   return {
     mode,
-    ...winget.api,
+    inventory: (manager, check) => service(manager).api.inventory(manager, check),
+    search: (manager, term, key) => service(manager).api.search(manager, term, key),
     testGhproxy: async () => null,
     settings: async () => ({ ...settings }),
     configure: async (value: Settings) => {
@@ -238,11 +247,15 @@ export function previewClient(mode: Mode): Client {
       notify('tasks')
     },
     open: async (target) => {
-      const url = target.kind === 'homepage' ? item(target.id)?.homepage : address[target.kind]
+      const url =
+        target.kind === 'homepage'
+          ? item(target.id)?.homepage
+          : address[target.kind === 'managerGuide' ? target.manager : target.kind]
       if (url) window.open(url, '_blank', 'noopener,noreferrer')
       else throw Error(t('预览模式无法访问本机目录', 'Folders are unavailable in preview'))
     },
-    manifest: async (id) => {
+    details: async (manager, id, key) => {
+      if (manager !== 'scoop') return service(manager).api.details(manager, id, key)
       const p = item(id)
       return JSON.stringify(
         {

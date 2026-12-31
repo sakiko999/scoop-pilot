@@ -1,4 +1,14 @@
-import { CloudSync, Copy, Database, FolderOpen, PackageSearch, Plus, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  CloudSync,
+  Copy,
+  Database,
+  FolderOpen,
+  PackageSearch,
+  Plus,
+  Trash2,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Button, Empty, Modal, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
@@ -33,7 +43,15 @@ export function Buckets() {
   const list = library.sources.filter((b) =>
     [b.name, b.source, b.manager.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const item = list.find((b) => sourceKey(b) === selected) ?? list[0]
+  const [closed, setClosed] = useState(new Set<string>())
+  const groups = new Map<Source['manager'], Source[]>()
+  for (const source of list) {
+    const sources = groups.get(source.manager) ?? []
+    sources.push(source)
+    groups.set(source.manager, sources)
+  }
+  const visible = list.filter((b) => !closed.has(b.manager.id))
+  const item = visible.find((b) => sourceKey(b) === selected) ?? visible[0]
   const installed = library.installed
   const exists = (s: string) => catalog.buckets.some((b) => b.name.toLowerCase() === s.toLowerCase())
   const valid =
@@ -41,8 +59,11 @@ export function Buckets() {
     !name.trim().endsWith('.') &&
     repositoryValid(url.trim()) &&
     !exists(name.trim())
-  const canAdd = library.isReady('scoop')
-  const sync = library.sync.find((request) => request.kind === item?.manager.sync?.kind)
+  const bucketProvider = library.provider('buckets')
+  const canAdd = bucketProvider?.ready
+  const sync = library.sync.find(
+    (request) => request.manager === item?.manager.id && request.kind === item.manager.sync?.kind,
+  )
   const suggested = ['main', 'extras', 'versions', 'java', 'games', 'nerd-fonts', 'nonportable'].filter(
     (b) => !exists(b),
   )
@@ -55,7 +76,15 @@ export function Buckets() {
   const finish = () => {
     if (valid) {
       close()
-      submit([{ kind: 'addBucket', name: name.trim(), url: url.trim() || null }])
+      bucketProvider &&
+        submit([
+          {
+            manager: bucketProvider.manager.id,
+            kind: 'addBucket',
+            name: name.trim(),
+            url: url.trim() || null,
+          },
+        ])
     }
   }
   return (
@@ -88,37 +117,63 @@ export function Buckets() {
                 <span>{t('最后变更', 'Last change')}</span>
               </div>
               <div className="scroller">
-                {list.map((b, n) => (
-                  <button
-                    key={sourceKey(b)}
-                    type="button"
-                    className={`bucket-grid bucket-entry${item === b ? ' selected' : ''}`}
-                    onClick={() => select(sourceKey(b))}
-                    onDoubleClick={() => go('discover', { bucket: sourceKey(b) })}
-                  >
-                    <span>
-                      <span
-                        className={`info-icon ${['cyan', 'purple', 'amber', 'green', 'pink'][n % 5]}`}
+                {Array.from(groups, ([manager, entries]) => {
+                  const collapsed = closed.has(manager.id)
+                  return (
+                    <section key={manager.id} className="source-group" data-manager={manager.id}>
+                      <button
+                        className="group-row cyan"
+                        aria-expanded={!collapsed}
+                        type="button"
+                        onClick={() => {
+                          const next = new Set(closed)
+                          if (!next.delete(manager.id)) next.add(manager.id)
+                          setClosed(next)
+                        }}
                       >
-                        <Database size={17} />
-                      </span>
-                      <span>
-                        <b>
-                          {b.name}{' '}
-                          <span className="manager-tag" data-manager={b.manager.id}>
-                            {b.manager.name}
-                          </span>
-                        </b>
-                        <small title={b.source ?? b.path}>{b.source ?? b.path}</small>
-                      </span>
-                    </span>
-                    <span>{b.count?.toLocaleString() ?? t('在线', 'Online')}</span>
-                    <span>
-                      {installed.filter((p) => p.manager === b.manager && p.source === b.name).length}
-                    </span>
-                    <span>{shortDate(b.updated ?? 0)}</span>
-                  </button>
-                ))}
+                        {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                        <strong>{manager.name}</strong>
+                        <small>{entries.length}</small>
+                        <span className="group-rule" />
+                      </button>
+                      {!collapsed &&
+                        entries.map((b, n) => (
+                          <button
+                            key={sourceKey(b)}
+                            type="button"
+                            className={`bucket-grid bucket-entry${item === b ? ' selected' : ''}`}
+                            onClick={() => select(sourceKey(b))}
+                            onDoubleClick={() => go('discover', { bucket: sourceKey(b) })}
+                          >
+                            <span>
+                              <span
+                                className={`info-icon ${['cyan', 'purple', 'amber', 'green', 'pink'][n % 5]}`}
+                              >
+                                <Database size={17} />
+                              </span>
+                              <span>
+                                <b>
+                                  {b.name}{' '}
+                                  <span className="manager-tag" data-manager={b.manager.id}>
+                                    {b.manager.name}
+                                  </span>
+                                </b>
+                                <small title={b.source ?? b.path}>{b.source ?? b.path}</small>
+                              </span>
+                            </span>
+                            <span>{b.count?.toLocaleString() ?? t('在线', 'Online')}</span>
+                            <span>
+                              {
+                                installed.filter((p) => p.manager === b.manager && p.source === b.name)
+                                  .length
+                              }
+                            </span>
+                            <span>{shortDate(b.updated ?? 0)}</span>
+                          </button>
+                        ))}
+                    </section>
+                  )
+                })}
               </div>
             </>
           ) : (
@@ -173,7 +228,7 @@ export function Buckets() {
             {(
               [
                 [t('包管理器', 'Package manager'), item.manager.name],
-                [t('来源地址', 'Source URL'), item.source],
+                [t('软件源', 'Source'), item.source],
                 ...(item.path ? [[t('本地目录', 'Local folder'), item.path]] : []),
               ] as [string, string | null][]
             ).map(([title, value]) => (
@@ -191,7 +246,7 @@ export function Buckets() {
             ))}
             <div className="details-block">
               <div className="minor-title">
-                {t('来自此源的已安装软件', 'Installed from this bucket')}
+                {t('来自此源的已安装软件', 'Installed from this source')}
               </div>
               <div className="dependencies">
                 {installed

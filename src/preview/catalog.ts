@@ -1,6 +1,7 @@
 // The preview is isolated from the real command bridge. It never reads
 // configuration or package files from the host.
 import type { Catalog, Package, Settings } from '../lib/types.ts'
+import { demoTools } from './developer.ts'
 
 const root = 'C:\\Users\\Pilot\\scoop'
 export const baseSettings: Settings = {
@@ -537,6 +538,7 @@ export function demoCatalog(): Catalog {
       mdm: `${root}\\shims\\misterdownloadmanager-cli.exe`,
       ipc: false,
       winget: 'winget.exe',
+      tools: demoTools,
       admin: false,
       windows: true,
     },

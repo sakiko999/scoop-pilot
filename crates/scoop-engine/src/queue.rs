@@ -1,7 +1,8 @@
 use crate::{
-    Catalog, Request, Scanner, Settings, WinGetCatalog, WinGetSearch,
+    Catalog, Inventory, ManagerId, Request, Scanner, Settings,
+    managers::{self, Index},
     mdm::{Event, Progress},
-    now, winget,
+    now,
 };
 use serde::Serialize;
 use std::{
@@ -84,6 +85,21 @@ enum Work {
     Execute(u64),
 }
 
+#[derive(Default)]
+struct Session {
+    index: Index,
+    revision: u64,
+    generation: u64,
+}
+
+impl Session {
+    fn invalidate(&mut self) {
+        self.revision += 1;
+        self.generation += 1;
+        self.index = Index::default();
+    }
+}
+
 struct State {
     next_id: u64,
     settings: Settings,
@@ -91,9 +107,16 @@ struct State {
     tasks: VecDeque<Task>,
     stops: HashMap<u64, Arc<AtomicBool>>,
     refreshing: bool,
-    winget: winget::Index,
-    winget_revision: u64,
-    winget_session: u64,
+    sessions: HashMap<ManagerId, Session>,
+}
+
+impl State {
+    fn session(&self, manager: ManagerId) -> &Session {
+        &self.sessions[&manager]
+    }
+    fn session_mut(&mut self, manager: ManagerId) -> &mut Session {
+        self.sessions.get_mut(&manager).expect("registered manager")
+    }
 }
 
 struct Shared {
@@ -162,15 +185,32 @@ impl Shared {
         };
         (self.notify)(Notice::Tasks);
         let mut last = Instant::now() - Duration::from_secs(1);
-        let result = request.execute(&before, &settings, &cancel, &mut |event| {
-            self.progress(id, event, &mut last)
+        let manager = request.manager;
+        let provider = manager.provider();
+        let result = settings.require_manager(manager.id()).and_then(|()| {
+            provider.execute(&request, &before, &settings, &cancel, &mut |event| {
+                self.progress(id, event, &mut last)
+            })
         });
-        let after = self.scan(scanner);
-        let result = result.and_then(|()| request.verify(&before, &after));
+        // Global CLI operations inspect their own installation after mutation.
+        // A registry update should not force a full rescan of Scoop manifests.
+        let after = if provider.is_bound() {
+            before.clone()
+        } else {
+            self.scan(scanner)
+        };
+        let result = result.and_then(|()| provider.verify(&request, &before, &after));
         let mut state = self.lock();
-        state.catalog = after;
-        if request.winget_action().is_some() {
-            state.winget_revision += 1;
+        if !provider.is_bound() {
+            state.catalog = after;
+        }
+        let session = state.session_mut(manager);
+        session.revision += 1;
+        // A successful exit or an interrupted operation can both change files.
+        // Reject fresh mutations until the next authoritative scan finishes.
+        session.index.ready = false;
+        if let Some(id) = request.action.package_id() {
+            session.index.forget(id);
         }
         state.stops.remove(&id);
         if let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) {
@@ -202,7 +242,7 @@ impl Shared {
     }
 }
 
-/// One worker owns the catalog cache and serializes Scoop and WinGet mutations. The UI
+/// One worker owns the catalog cache and serializes package mutations. The UI
 /// can inspect or cancel pending work without acquiring that worker's lock.
 #[derive(Clone)]
 pub struct Engine {
@@ -229,9 +269,10 @@ impl Engine {
             tasks: VecDeque::new(),
             stops: HashMap::new(),
             refreshing: false,
-            winget: winget::Index::default(),
-            winget_revision: 0,
-            winget_session: 0,
+            sessions: ManagerId::ALL
+                .into_iter()
+                .map(|manager| (manager, Session::default()))
+                .collect(),
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -240,7 +281,7 @@ impl Engine {
         let worker = shared.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
-            .name("scoop-operations".into())
+            .name("package-operations".into())
             .spawn(move || {
                 while let Ok(work) = rx.recv() {
                     match work {
@@ -272,50 +313,100 @@ impl Engine {
         !self.shared.lock().stops.is_empty()
     }
 
-    // Never hold the operation lock during a potentially slow CLI call.
-    pub fn winget_list(&self) -> Result<WinGetCatalog, String> {
-        // F5, navigation and completed mutations can overlap. A late CLI
-        // result must not replace the action permissions of a newer list.
-        let (snapshot, revision) = {
+    // No CLI or network work while holding the queue lock. A stale result must
+    // not change the authority of a different installation or a new session.
+    pub fn inventory(&self, manager: ManagerId, check_updates: bool) -> Result<Inventory, String> {
+        let (catalog, revision) = {
             let mut state = self.shared.lock();
-            state.settings.require_manager("winget")?;
-            state.winget_revision += 1;
-            (state.catalog.clone(), state.winget_revision)
+            state.settings.require_manager(manager.id())?;
+            let session = state.session_mut(manager);
+            session.revision += 1;
+            session.index.ready = false;
+            let revision = session.revision;
+            (state.catalog.clone(), revision)
         };
-        let list = winget::inventory(winget::executable(&snapshot.environment)?)?;
+        let list = manager.provider().inventory(&catalog, check_updates)?;
         let mut state = self.shared.lock();
-        if state.winget_revision == revision {
-            state.winget.update(&list);
+        let session = state.session_mut(manager);
+        if session.revision != revision {
+            return Err("Superseded package scan".into());
         }
+        if session.index.instance != list.instance {
+            session.generation += 1;
+        }
+        session.index.update(&list);
         Ok(list)
     }
-    pub fn winget_search(&self, query: &str) -> Result<WinGetSearch, String> {
-        let (snapshot, session) = {
+
+    pub fn search(
+        &self,
+        manager: ManagerId,
+        query: &str,
+        instance: Option<&str>,
+    ) -> Result<Inventory, String> {
+        let (catalog, generation) = {
             let state = self.shared.lock();
-            state.settings.require_manager("winget")?;
-            (state.catalog.clone(), state.winget_session)
+            state.settings.require_manager(manager.id())?;
+            let session = state.session(manager);
+            session.index.check_instance(instance)?;
+            if manager.provider().is_bound() && instance.is_none() {
+                return Err("Scan the global installation first".into());
+            }
+            (state.catalog.clone(), session.generation)
         };
-        let result = winget::search(winget::executable(&snapshot.environment)?, query)?;
+        let mut hits = manager.provider().search(&catalog, query)?;
         let mut state = self.shared.lock();
-        if session == state.winget_session {
-            state.winget.remember(&result);
+        let session = state.session_mut(manager);
+        if session.generation != generation {
+            return Err("Superseded package query".into());
         }
-        Ok(result)
+        session.index.check_instance(instance)?;
+        hits.instance = session.index.instance.clone();
+        session.index.remember(&hits);
+        Ok(hits)
     }
-    pub fn winget_show(&self, id: &str) -> Result<String, String> {
+
+    pub fn details(
+        &self,
+        manager: ManagerId,
+        id: &str,
+        instance: Option<&str>,
+    ) -> Result<String, String> {
         let snapshot = {
             let state = self.shared.lock();
-            state.settings.require_manager("winget")?;
-            if !state.winget.contains(id) {
-                return Err("Unknown WinGet ID".into());
+            state.settings.require_manager(manager.id())?;
+            let index = &state.session(manager).index;
+            index.check_instance(instance)?;
+            if !manager.provider().local() && !index.contains(id) {
+                return Err("Unknown package ID".into());
             }
             state.catalog.clone()
         };
-        winget::show(
-            winget::executable(&snapshot.environment)?,
-            id,
-            &AtomicBool::new(false),
-        )
+        manager.provider().details(&snapshot, id)
+    }
+
+    pub fn installed_path(
+        &self,
+        manager: ManagerId,
+        id: &str,
+        instance: Option<&str>,
+    ) -> Result<PathBuf, String> {
+        let state = self.shared.lock();
+        state.settings.require_manager(manager.id())?;
+        let index = &state.session(manager).index;
+        index.check_instance(instance)?;
+        let location = if manager.provider().local() {
+            state
+                .catalog
+                .package(id)
+                .and_then(|p| p.installed.as_ref())
+                .map(|p| p.location.as_path())
+        } else {
+            managers::installed_path(index, id)
+        };
+        location
+            .map(|p| p.to_owned())
+            .ok_or_else(|| "No installation directory".into())
     }
 
     pub fn refresh(&self) -> Result<(), String> {
@@ -331,11 +422,14 @@ impl Engine {
         let mut state = self.shared.lock();
         let rescan = settings.root != state.settings.root
             || settings.cli != state.settings.cli
-            || settings.enabled("scoop") != state.settings.enabled("scoop");
+            || ManagerId::ALL.iter().any(|id| {
+                id.provider().local()
+                    && settings.enabled(id.id()) != state.settings.enabled(id.id())
+            });
         if state
             .tasks
             .iter()
-            .any(|task| task.phase.active() && !settings.enabled(task.request.manager()))
+            .any(|task| task.phase.active() && !settings.enabled(task.request.manager.id()))
         {
             return Err("Wait for pending tasks before disabling this package manager".into());
         }
@@ -343,10 +437,10 @@ impl Engine {
             return Err("Wait for the current operation before changing directories".into());
         }
         settings.save_change(&self.dir, Some(&state.settings))?;
-        if state.settings.enabled("winget") != settings.enabled("winget") {
-            state.winget_session += 1;
-            state.winget_revision += 1;
-            state.winget = winget::Index::default();
+        for manager in ManagerId::ALL {
+            if state.settings.enabled(manager.id()) != settings.enabled(manager.id()) {
+                state.session_mut(manager).invalidate();
+            }
         }
         state.settings = settings;
         if rescan {
@@ -364,10 +458,10 @@ impl Engine {
         if requests.is_empty() || requests.len() > 2000 {
             return Err("Invalid batch size".into());
         }
-        // Validate the entire batch before publishing any of it. Two buckets
-        // can use the same name, but share one apps/<name> destination.
+        // The same package may be installed through several managers. Only
+        // the adapter can determine which requests share a destination.
         let mut destinations = HashSet::new();
-        let mut winget_ids = HashSet::new();
+        let mut seen = Vec::new();
         for request in state
             .tasks
             .iter()
@@ -375,30 +469,20 @@ impl Engine {
             .map(|t| &t.request)
             .chain(requests.iter())
         {
-            if let Some((_, id)) = request.winget_action()
-                && !winget_ids.insert(id.to_ascii_lowercase())
+            let manager = request.manager;
+            if let Some(target) = manager.provider().destination(request, &state.catalog)
+                && !destinations.insert((manager, &request.instance, target))
             {
-                return Err(format!("WinGet task already queued: {id}"));
+                return Err(format!("Conflicting package target: {}", request.target()));
             }
-            if let Request::Install { id } = request
-                && let Some(p) = state.catalog.package(id)
-                && !destinations.insert(p.name.to_ascii_lowercase())
-            {
-                return Err(format!("Select only one bucket for {}", p.name));
+            if seen.contains(&request) {
+                return Err(format!("Already queued: {}", request.target()));
             }
+            seen.push(request);
         }
-        for (index, req) in requests.iter().enumerate() {
-            state.settings.require_manager(req.manager())?;
-            req.validate(&state.catalog)?;
-            state.winget.authorize(req)?;
-            if requests[..index].contains(req)
-                || state
-                    .tasks
-                    .iter()
-                    .any(|t| t.phase.active() && t.request == *req)
-            {
-                return Err(format!("Already queued: {}", req.target()));
-            }
+        for req in &requests {
+            state.settings.require_manager(req.manager.id())?;
+            managers::verify_request(req, &state.catalog, &state.session(req.manager).index)?;
         }
         let mut ids = Vec::with_capacity(requests.len());
         for request in requests {

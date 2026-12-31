@@ -9,7 +9,7 @@ const check = (page: Page, id: string) =>
 const open = async (page: Page) => {
   await page.goto('/')
   await expect(button(page, 'Microsoft.PowerToys')).toBeVisible()
-  await expect(page.locator('.list-title h2')).toContainText('50')
+  await expect(page.locator('.list-title h2')).toContainText('58')
   await expect(page.locator('nav [data-page="winget"]')).toHaveCount(0)
 }
 
@@ -78,6 +78,8 @@ test('one confirmation covers mixed updates and dispatches only selected IDs', a
   await expect(button(page, 'main/git')).toHaveCount(0)
   await expect(button(page, '全部更新 (5)')).toBeVisible()
   await page.keyboard.press('Control+4')
+  await expect(page.locator('.task-tile')).toHaveCount(0)
+  await button(page, '全部').click()
   await expect(page.locator('.task-tile .succeeded')).toHaveCount(2)
   await expect(page.locator('.task-tile').first()).toContainText('WinGet')
   await expect(page.locator('.task-tile').last()).toContainText('Scoop')
@@ -185,6 +187,7 @@ test('manager and source filters scope discovery and sync', async ({ page }) => 
   await expect(page.locator('.filter-clear')).toHaveText('winget')
   await button(page, '同步软件源').click()
   await page.keyboard.press('Control+4')
+  await button(page, '全部').click()
   await expect(page.locator('.task-tile')).toHaveCount(1)
   await expect(page.locator('.terminal')).toContainText('winget source update --name winget')
 })
@@ -197,9 +200,14 @@ test('disabling providers is persistent, reversible and independent', async ({ p
   await scoop.click()
   await expect(scoop).not.toBeChecked()
   await page.reload()
-  await expect(page.locator('.list-title h2')).toContainText('16')
+  await expect(page.locator('.list-title h2')).toContainText('24')
   await expect(button(page, 'main/git')).toHaveCount(0)
   await page.keyboard.press('Control+7')
+  for (const name of ['npm', 'pnpm', 'Bun', 'Cargo']) {
+    const toggle = page.getByRole('switch', { name: `启用 ${name}`, exact: true })
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+  }
   await winget.click()
   await expect(winget).not.toBeChecked()
   await page.keyboard.press('Control+1')

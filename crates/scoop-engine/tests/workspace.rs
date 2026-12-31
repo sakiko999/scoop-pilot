@@ -167,7 +167,7 @@ fn arm_emulation_and_arch_specific_manifests_use_scoop_architectures() {
 
 #[test]
 fn disabled_adapters_skip_scans_and_reject_direct_invocations() {
-    use scoop_engine::{Engine, Request};
+    use scoop_engine::{Action, Engine, ManagerId};
     let dir = tempfile::tempdir().unwrap();
     put(
         dir.path(),
@@ -185,20 +185,29 @@ fn disabled_adapters_skip_scans_and_reject_direct_invocations() {
     let engine = Engine::new(dir.path().to_owned(), loaded, |_| {}).unwrap();
     assert!(engine.catalog().packages.is_empty());
     assert!(engine.catalog().buckets.is_empty());
-    assert!(engine.winget_list().unwrap_err().contains("disabled"));
     assert!(
         engine
-            .winget_search("git")
+            .inventory(ManagerId::Winget, false)
             .unwrap_err()
             .contains("disabled")
     );
     assert!(
         engine
-            .winget_show("Git.Git")
+            .search(ManagerId::Winget, "git", None)
             .unwrap_err()
             .contains("disabled")
     );
-    for request in [Request::Sync, Request::WingetSync, Request::InstallMdm] {
+    assert!(
+        engine
+            .details(ManagerId::Winget, "Git.Git", None)
+            .unwrap_err()
+            .contains("disabled")
+    );
+    for request in [
+        Action::Sync.on(ManagerId::Scoop),
+        Action::Sync.on(ManagerId::Winget),
+        Action::InstallMdm.on(ManagerId::Winget),
+    ] {
         assert!(
             engine
                 .enqueue(vec![request])

@@ -43,7 +43,9 @@ export function Cache() {
       : oldOnly
         ? t('清理旧缓存', 'Clear old files')
         : t('清空缓存', 'Clear cache')
-  const remove = (files: CacheFile[]) => submit([{ kind: 'clearCache', files }])
+  const cacheProvider = library.provider('cache')
+  const remove = (files: CacheFile[]) =>
+    cacheProvider && submit([{ manager: cacheProvider.manager.id, kind: 'clearCache', files }])
   const columns: [keyof CacheFile, string][] = [
     ['app', t('软件包', 'Package')],
     ['version', t('版本', 'Version')],
@@ -51,7 +53,7 @@ export function Cache() {
     ['modified', t('修改时间', 'Modified')],
     ['size', t('大小', 'Size')],
   ]
-  if (!library.isEnabled('scoop'))
+  if (!cacheProvider)
     return (
       <>
         <Nav />

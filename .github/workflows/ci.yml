@@ -78,6 +78,17 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test -p scoop-engine --locked --target ${{ env.WINDOWS_TARGET }}
+      - name: Exercise npm, pnpm, Bun and Cargo with isolated registries
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'pilot-tools-bin'
+          npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts '@pnpm/exe.win32-x64@12.31.0' '@oven/bun-windows-x64@1.4.5'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $pnpm = Get-ChildItem "$tools\node_modules\@pnpm" -Filter pnpm.exe -Recurse | Select-Object -First 1
+          $bun = Get-ChildItem "$tools\node_modules\@oven" -Filter bun.exe -Recurse | Select-Object -First 1
+          if (!$pnpm -or !$bun) { throw 'Missing a global tool executable' }
+          $env:PATH = "$($pnpm.DirectoryName);$($bun.DirectoryName);$env:PATH"
+          node scripts/global-smoke.mjs ${{ env.WINDOWS_TARGET }}
       - name: Verify real Scoop with the Rust queue
         id: engine
         continue-on-error: true

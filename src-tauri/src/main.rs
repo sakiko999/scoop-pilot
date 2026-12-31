@@ -19,7 +19,7 @@ impl Session {
     fn engine(&self) -> Result<&Engine, String> {
         self.engine
             .get()
-            .ok_or_else(|| "Scoop is not connected".into())
+            .ok_or_else(|| "Package engine is not connected".into())
     }
 }
 
@@ -75,16 +75,15 @@ fn main() {
             commands::configure,
             commands::catalog,
             commands::test_ghproxy,
-            commands::winget_list,
-            commands::winget_search,
-            commands::winget_show,
+            commands::manager_inventory,
+            commands::manager_search,
+            commands::manager_details,
             commands::tasks,
             commands::enqueue,
             commands::cancel,
             commands::clear_history,
             commands::refresh,
             commands::open_target,
-            commands::manifest,
             commands::choose_path,
             commands::export_list,
         ])

@@ -95,7 +95,7 @@ export function Metrics() {
   const held = installed.filter((p) => p.installed?.held).length
   const activeTasks = jobs.filter(active)
   const speed = activeTasks.reduce((sum, task) => sum + (task.progress?.speed || 0), 0)
-  const cacheAvailable = library.connected.some((c) => c.manager.id === 'scoop')
+  const cacheAvailable = library.provider('cache')
   const [cacheSize, unit] = bytes(
     catalog.cache.reduce((sum, f) => sum + f.size, 0),
     2,

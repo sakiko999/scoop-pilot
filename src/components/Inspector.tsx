@@ -43,6 +43,7 @@ import {
 
 import { Button, Menu, MenuItem, Tool } from './Base.tsx'
 import { PackageIcon } from './Icon.tsx'
+import { InstallationPaths } from './InstallationPaths.tsx'
 
 export function InfoLine({
   icon: Icon,
@@ -154,14 +155,14 @@ export function LocalInfo() {
           </div>
           <p>
             {t(
-              '单击软件包查看详情，再次单击取消选择。',
-              'Select a package for details. Select it again to return here.',
+              '单击行勾选并查看详情，再次单击取消勾选。',
+              'Click a row to select it and see details. Click again to clear it.',
             )}
           </p>
           <p>
             {t(
-              '按住 Ctrl 或 Shift 选择多项，右键查看更多操作。',
-              'Use Ctrl or Shift to select several. Right-click for more actions.',
+              '单击多行可批量操作。按住 Shift 选择范围，右键查看更多操作。',
+              'Click more rows to build a selection. Shift selects a range. Right-click for more actions.',
             )}
           </p>
         </div>
@@ -252,7 +253,7 @@ export function PackageMenu({ item, close }: { item: Package; close: () => void 
           icon={FolderOpen}
           onClick={() => {
             close()
-            open({ kind: 'app', id })
+            open({ kind: 'app', manager: item.manager.id, instance: item.instance?.key, id })
           }}
         >
           {t('打开安装目录', 'Open install folder')}
@@ -312,11 +313,15 @@ export function PackageMenu({ item, close }: { item: Package; close: () => void 
 
 export function Inspector({
   item,
+  related,
+  selectTarget,
   star,
   toggleStar,
   onClose,
 }: {
   item: Package
+  related: Package[]
+  selectTarget: (key: string) => void
   star: boolean
   toggleStar: () => void
   onClose: () => void
@@ -335,7 +340,11 @@ export function Inspector({
   if (i?.global !== undefined)
     details.push([
       t('安装范围', 'Scope'),
-      i.global ? t('全局', 'Global') : t('当前用户', 'Current user'),
+      item.instance
+        ? t('全局工具', 'Global tool')
+        : i.global
+          ? t('全局', 'Global')
+          : t('当前用户', 'Current user'),
     ])
   if (i?.updated) details.push([t('上次变更', 'Modified'), shortDate(i.updated)])
   if (i?.pin) details.push([t('锁定规则', 'Pin'), i.pin])
@@ -372,6 +381,22 @@ export function Inspector({
         >
           {id} <Copy size={13} />
         </button>
+      )}
+      {related.length > 1 && (
+        <fieldset className="target-switch" aria-label={t('选择安装位置', 'Choose installation')}>
+          {related.map((p) => (
+            <button
+              type="button"
+              key={p.key}
+              title={p.instance?.root}
+              aria-pressed={p.key === item.key}
+              onClick={() => selectTarget(p.key)}
+            >
+              <b>{p.manager.name}</b>
+              <small>{p.installed?.version ?? t('未安装', 'Not installed')}</small>
+            </button>
+          ))}
+        </fieldset>
       )}
       <div className="primary-actions">
         {task ? (
@@ -428,6 +453,7 @@ export function Inspector({
             </div>
           ))}
         </dl>
+        {item.instance && <InstallationPaths instance={item.instance} location={i?.location} />}
         {item.homepage && (
           <button type="button" className="inline-link" onClick={() => open({ kind: 'homepage', id })}>
             <Globe size={14} />
@@ -490,7 +516,11 @@ export function Inspector({
             type="button"
             className="path-line"
             title={i.location}
-            onClick={() => (client.mode.demo ? copy(i.location ?? '') : open({ kind: 'app', id }))}
+            onClick={() =>
+              client.mode.demo
+                ? copy(i.location ?? '')
+                : open({ kind: 'app', manager: item.manager.id, instance: item.instance?.key, id })
+            }
           >
             <FolderOpen size={14} />
             <span>{i.location}</span>

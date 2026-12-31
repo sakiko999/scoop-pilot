@@ -1,0 +1,269 @@
+//! Resolve only known CLIs. Never run them in the GUI's launch directory:
+//! a project can supply an unrelated lockfile, npmrc, toolchain or scripts.
+use super::{Instance, ManagerId};
+use crate::{Catalog, mdm::Event, process};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
+
+const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const QUERY: Duration = Duration::from_secs(25);
+
+fn paths() -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .collect();
+    for (key, relative) in [
+        ("CARGO_HOME", "bin"),
+        ("BUN_INSTALL", "bin"),
+        ("PNPM_HOME", ""),
+        ("PNPM_HOME", "bin"),
+        ("APPDATA", "npm"),
+        ("LOCALAPPDATA", "pnpm"),
+        ("LOCALAPPDATA", "pnpm/bin"),
+        ("ProgramFiles", "nodejs"),
+    ] {
+        if let Some(p) = env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+        {
+            dirs.push(p.join(relative));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        dirs.extend([home.join(".cargo/bin"), home.join(".bun/bin")]);
+    }
+    dirs
+}
+
+pub(super) fn detect(id: ManagerId) -> Option<PathBuf> {
+    // Corepack and Node on Windows ship .cmd launchers, while a standalone
+    // pnpm, Bun and rustup normally supply .exe files.
+    let names: &[&str] = match (cfg!(windows), id) {
+        (true, ManagerId::Npm) => &["npm.exe", "npm.cmd"],
+        (true, ManagerId::Pnpm) => &["pnpm.exe", "pnpm.cmd"],
+        (true, ManagerId::Bun) => &["bun.exe"],
+        (true, ManagerId::Cargo) => &["cargo.exe"],
+        (false, ManagerId::Npm) => &["npm"],
+        (false, ManagerId::Pnpm) => &["pnpm"],
+        (false, ManagerId::Bun) => &["bun"],
+        (false, ManagerId::Cargo) => &["cargo"],
+        _ => return None,
+    };
+    paths().into_iter().find_map(|base| {
+        names
+            .iter()
+            .map(|name| base.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+pub(super) struct Tool<'a> {
+    pub id: ManagerId,
+    pub exe: &'a Path,
+    work: tempfile::TempDir,
+}
+
+impl<'a> Tool<'a> {
+    pub fn new(catalog: &'a Catalog, id: ManagerId) -> Result<Self, String> {
+        let exe = catalog
+            .environment
+            .tools
+            .get(&id)
+            .filter(|p| p.is_absolute() && p.is_file())
+            .ok_or_else(|| format!("{} unavailable", id.name()))?;
+        let work = tempfile::Builder::new()
+            .prefix("pilot-global-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        Ok(Self { id, exe, work })
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(self.exe);
+        cmd.current_dir(self.work.path())
+            .env("NO_COLOR", "1")
+            .env("CARGO_TERM_COLOR", "never")
+            .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+            .env("COREPACK_ENABLE_AUTO_PIN", "0")
+            .env("npm_config_update_notifier", "false")
+            .args(args);
+        cmd
+    }
+
+    pub fn read(
+        &self,
+        args: &[&str],
+        stop: &AtomicBool,
+        limit: Duration,
+    ) -> Result<String, String> {
+        let mut out = String::new();
+        let mut err = String::new();
+        let mut overflow = false;
+        let status = process::monitor(
+            self.command(args),
+            stop,
+            Some(limit),
+            |line, stderr| {
+                if stderr {
+                    if err.len() < 1024 {
+                        err.push_str(&safe_line(line));
+                        err.push(' ')
+                    }
+                } else if out.len() + line.len() >= OUTPUT_LIMIT {
+                    overflow = true
+                } else {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            },
+            || {},
+        )?;
+        if overflow {
+            return Err(format!("{} output exceeds 8 MiB", self.id.name()));
+        }
+        if !status.success() {
+            return Err(format!(
+                "{} {}: {status} {}",
+                self.id.name(),
+                args[0],
+                err.trim()
+            ));
+        }
+        Ok(out.trim_end().to_owned())
+    }
+    pub fn query(&self, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
+        self.read(args, stop, QUERY)
+    }
+    pub fn run(
+        &self,
+        args: &[&str],
+        stop: &AtomicBool,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<(), String> {
+        emit(Event::Executing);
+        emit(Event::Log(format!("> {} {}", self.id.id(), args.join(" "))));
+        process::run(self.command(args), stop, |line, _| {
+            emit(Event::Log(safe_line(line)))
+        })
+    }
+
+    pub fn instance(
+        &self,
+        root: PathBuf,
+        bin: PathBuf,
+        registry: Option<String>,
+    ) -> Result<Instance, String> {
+        if !root.is_absolute() || !bin.is_absolute() {
+            return Err("Cannot resolve global installation directories".into());
+        }
+        // Keep the path supplied by the CLI for display. The token binds
+        // actions to the tool, installation, executable directory and registry.
+        // The frontend never supplies a directory or an executable to run.
+        let mut digest = Sha256::new();
+        for value in [
+            self.id.id(),
+            self.exe.to_str().ok_or("Invalid executable path")?,
+            root.to_str().ok_or("Invalid package path")?,
+            bin.to_str().ok_or("Invalid bin path")?,
+            registry.as_deref().unwrap_or(""),
+        ] {
+            let normalized = if cfg!(windows) {
+                value.replace('\\', "/").to_lowercase()
+            } else {
+                value.to_owned()
+            };
+            digest.update(normalized.as_bytes());
+            digest.update([0]);
+        }
+        Ok(Instance {
+            key: format!("{:x}", digest.finalize()),
+            root,
+            bin,
+            registry,
+        })
+    }
+}
+
+fn safe_line(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if [
+        "_auth",
+        "_token",
+        "token=",
+        "authorization:",
+        "bearer ",
+        "password=",
+        "npm_",
+        "ghp_",
+    ]
+    .iter()
+    .any(|part| lower.contains(part))
+        || text
+            .split_whitespace()
+            .any(|word| word.contains("://") && (word.contains('@') || word.contains('?')))
+    {
+        return "[redacted]".into();
+    }
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(2048)
+        .collect()
+}
+
+pub(super) fn path_from(text: &str) -> Result<PathBuf, String> {
+    let dir = PathBuf::from(text.trim());
+    if dir.is_absolute() && !text.contains(['\n', '\r', '\0']) {
+        Ok(dir)
+    } else {
+        Err("CLI did not report an absolute global directory".into())
+    }
+}
+
+pub(super) fn valid_query(query: &str) -> bool {
+    let trimmed = query.trim();
+    // Also safe for Node's batch launchers; tokens can never be options,
+    // paths, URLs, shell redirections, variable expansions or pipelines.
+    !trimmed.is_empty()
+        && trimmed.len() <= 150
+        && query
+            .chars()
+            .all(|c| c.is_alphanumeric() || " ._@/-".contains(c))
+        && trimmed
+            .split_whitespace()
+            .all(|s| !s.starts_with(['-', '.', '/']) && !s.contains(".."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn search_is_data_not_an_option_or_an_executable_path() {
+        for bad in [
+            "",
+            "x --help",
+            "-g",
+            "a&b",
+            "%APPDATA%",
+            "../secret",
+            "a|b",
+            "a\nb",
+            "foo;exit",
+            "$(bad)",
+            "https://bad.test",
+        ] {
+            assert!(!valid_query(bad), "{bad}");
+        }
+        assert!(valid_query("@scope/cli"));
+        assert!(valid_query("rust 工具"));
+        assert_eq!(safe_line("Authorization: secret"), "[redacted]");
+        assert_eq!(
+            safe_line("fetch https://a:b@registry.invalid"),
+            "[redacted]"
+        );
+    }
+}

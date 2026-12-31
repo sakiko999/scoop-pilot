@@ -1,7 +1,5 @@
 use crate::{Session, window};
-use scoop_engine::{
-    Catalog, Engine, Request, Settings, Task, WinGetCatalog, WinGetSearch, web_address,
-};
+use scoop_engine::{Catalog, Engine, Inventory, ManagerId, Request, Settings, Task, web_address};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -92,28 +90,43 @@ pub async fn test_ghproxy(session: State<'_, Session>, prefix: String) -> Result
 }
 
 #[tauri::command]
-pub async fn winget_list(session: State<'_, Session>) -> Result<WinGetCatalog, String> {
-    let engine = session.engine()?.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.winget_list())
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn winget_search(
+pub async fn manager_inventory(
     session: State<'_, Session>,
-    query: String,
-) -> Result<WinGetSearch, String> {
+    manager: ManagerId,
+    check_updates: Option<bool>,
+) -> Result<Inventory, String> {
     let engine = session.engine()?.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.winget_search(&query))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.inventory(manager, check_updates.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn winget_show(session: State<'_, Session>, id: String) -> Result<String, String> {
+pub async fn manager_search(
+    session: State<'_, Session>,
+    manager: ManagerId,
+    query: String,
+    instance: Option<String>,
+) -> Result<Inventory, String> {
     let engine = session.engine()?.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.winget_show(&id))
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.search(manager, &query, instance.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn manager_details(
+    session: State<'_, Session>,
+    manager: ManagerId,
+    id: String,
+    instance: Option<String>,
+) -> Result<String, String> {
+    let engine = session.engine()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.details(manager, &id, instance.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -150,9 +163,20 @@ pub enum Target {
     Root,
     Cache,
     Global,
-    App { id: String },
-    Bucket { name: String },
-    Homepage { id: String },
+    App {
+        manager: ManagerId,
+        id: String,
+        instance: Option<String>,
+    },
+    ManagerGuide {
+        manager: ManagerId,
+    },
+    Bucket {
+        name: String,
+    },
+    Homepage {
+        id: String,
+    },
     Repo,
     Scoop,
     Powershell,
@@ -176,6 +200,7 @@ pub fn open_target(
             .map_err(|e| e.to_string())
     };
     match target {
+        ManagerGuide { manager } => return open(manager.guide()),
         Repo => return open("https://github.com/sakiko999/scoop-pilot"),
         Scoop => return open("https://scoop.sh/"),
         Winget => return open("https://learn.microsoft.com/windows/package-manager/winget/"),
@@ -203,13 +228,13 @@ pub fn open_target(
                 .ok_or("Missing bucket")?
                 .path
         }
-        App { id } => {
-            &catalog
-                .package(&id)
-                .and_then(|p| p.installed.as_ref())
-                .ok_or("Missing package")?
-                .location
-        }
+        App {
+            manager,
+            id,
+            instance,
+        } => &session
+            .engine()?
+            .installed_path(manager, &id, instance.as_deref())?,
         Homepage { id } => {
             return open(
                 catalog
@@ -226,16 +251,6 @@ pub fn open_target(
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-pub async fn manifest(session: State<'_, Session>, id: String) -> Result<String, String> {
-    let catalog = session.engine()?.catalog();
-    let path = &catalog.package(&id).ok_or("Missing package")?.manifest;
-    if path.metadata().map_err(|e| e.to_string())?.len() > 4 * 1024 * 1024 {
-        return Err("Manifest exceeds 4 MiB".into());
-    }
-    fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

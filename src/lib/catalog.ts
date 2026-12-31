@@ -1,6 +1,6 @@
-import { operation, owner } from './managers/index.ts'
+import { managers, operation, owner } from './managers/index.ts'
 import type { ManagedPackage, Status } from './managers/model.ts'
-import { sourceLabel } from './managers/model.ts'
+import { identity, sourceLabel } from './managers/model.ts'
 import type { CacheFile, Catalog, Page, Phase, Request, Task, Translate } from './types.ts'
 
 export type { Status } from './managers/model.ts'
@@ -77,7 +77,11 @@ export function targetName(req: Request, t: Translate) {
   if ('id' in req)
     return (
       req.id.replace(/@global$/, t(' (全局)', ' (global)')) +
-      (req.kind === 'reset' && req.version ? ` @ ${req.version}` : '')
+      (req.targetVersion
+        ? ` @ ${req.targetVersion}`
+        : req.kind === 'reset' && req.version
+          ? ` @ ${req.version}`
+          : '')
     )
   if ('name' in req) return req.name
   if (req.kind === 'clearCache')
@@ -109,6 +113,7 @@ export function packageRows(items: ManagedPackage[]): Row[] {
       item.id,
       item.name,
       item.manager.name,
+      item.manager.ecosystem,
       item.source,
       item.description,
       item.installed?.version,
@@ -121,7 +126,32 @@ export function packageRows(items: ManagedPackage[]): Row[] {
   }))
 }
 
-const isFilter = (word: string) => /^(manager|source|bucket|arch|is):/i.test(word)
+// Discovery groups related offers only. Every action still points to one
+// concrete row, and explicit manager/source grouping keeps all copies visible.
+export function offers(rows: Row[], selected: string | null, combine: boolean) {
+  const related = new Map<string, ManagedPackage[]>()
+  const indices = new Map<string, number>()
+  const visible: Row[] = []
+  for (const row of rows) {
+    const item = row.item
+    if (!item.instance) {
+      visible.push(row)
+      continue
+    }
+    const family = identity(item)
+    const entries = related.get(family) ?? []
+    entries.push(item)
+    related.set(family, entries)
+    const index = indices.get(family)
+    if (!combine || index === undefined) {
+      indices.set(family, visible.length)
+      visible.push(row)
+    } else if (item.key === selected) visible[index] = row
+  }
+  return { visible, related }
+}
+
+const isFilter = (word: string) => /^(manager|ecosystem|source|bucket|arch|is):/i.test(word)
 export function searchText(query: string) {
   return query
     .trim()
@@ -137,6 +167,8 @@ export function matchesSource(manager: string, source: string, query: string, fi
     .toLowerCase()
     .split(/\s+/)
     .every((word) => {
+      if (word.startsWith('ecosystem:'))
+        return managers.find((m) => m.id === manager)?.ecosystem === word.slice(10)
       if (word.startsWith('manager:')) return manager === word.slice(8)
       if (word.startsWith('source:') || word.startsWith('bucket:'))
         return source.toLowerCase() === word.slice(7)
@@ -168,6 +200,7 @@ export function queryRows(
     if (filters.scope && (!item.installed || item.installed.global !== (filters.scope === 'global')))
       return false
     return tokens.every((token) => {
+      if (token.startsWith('ecosystem:')) return item.manager.ecosystem === token.slice(10)
       if (token.startsWith('manager:')) return item.manager.id === token.slice(8)
       if (token.startsWith('source:') || token.startsWith('bucket:'))
         return item.source.toLowerCase() === token.slice(7)

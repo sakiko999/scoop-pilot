@@ -47,6 +47,17 @@ pub enum Mode {
     Ipc,
 }
 
+// Both saved preferences and the desktop bridge may use an empty string for
+// an optional field. A blank is not an override. Non-blank values still have
+// to pass normal validation (including proxy credentials and control chars).
+fn optional<'de, D: serde::Deserializer<'de>, T: From<String>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|v| !v.trim().is_empty())
+        .map(T::from))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -64,25 +75,26 @@ pub struct Settings {
     pub metrics: bool,
     pub minimize_to_tray: bool,
     pub refresh_minutes: u16,
-    #[serde(alias = "scoop_root_override")]
+    #[serde(alias = "scoop_root_override", deserialize_with = "optional")]
     pub root: Option<PathBuf>,
     #[serde(alias = "download_backend")]
     pub backend: Backend,
     /// Stable adapter IDs. New managers are discovered unless explicitly disabled.
     pub disabled_managers: Vec<String>,
     pub ghproxy_enabled: bool,
+    #[serde(deserialize_with = "optional")]
     pub ghproxy_url: Option<String>,
     #[serde(alias = "mdm_mode")]
     pub mode: Mode,
     #[serde(alias = "mdm_connections")]
     pub connections: u16,
-    #[serde(alias = "mdm_cli_override")]
+    #[serde(alias = "mdm_cli_override", deserialize_with = "optional")]
     pub cli: Option<PathBuf>,
-    #[serde(alias = "mdm_proxy")]
+    #[serde(alias = "mdm_proxy", deserialize_with = "optional")]
     pub proxy: Option<String>,
-    #[serde(alias = "mdm_dns")]
+    #[serde(alias = "mdm_dns", deserialize_with = "optional")]
     pub dns: Option<String>,
-    #[serde(alias = "mdm_adapter")]
+    #[serde(alias = "mdm_adapter", deserialize_with = "optional")]
     pub adapter: Option<String>,
 }
 
@@ -220,6 +232,45 @@ pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_legacy_overrides_restore_defaults_and_allow_unrelated_changes() {
+        use crate::{Engine, Environment};
+        let dir = tempfile::tempdir().unwrap();
+        let settings_dir = dir.path().join("settings");
+        fs::create_dir_all(&settings_dir).unwrap();
+        let exe = dir.path().join("shims/misterdownloadmanager-cli.exe");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+        fs::write(
+            settings_dir.join("preferences.json"),
+            r#"{
+            "download_backend":"AutoMdm", "mdm_mode":"HeadlessCli",
+            "mdm_cli_override":"", "scoop_root_override":"", "mdm_proxy":"",
+            "mdm_adapter":"", "mdm_dns":"  ", "ghproxyUrl":" "
+        }"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&settings_dir).unwrap();
+        assert_eq!(settings, Settings::default());
+        let with_root = Settings {
+            root: Some(dir.path().to_path_buf()),
+            ..settings
+        };
+        assert!(Environment::discover(&with_root).mdm.is_some());
+        let engine = Engine::new(settings_dir.clone(), with_root, |_| {}).unwrap();
+        let next = Settings {
+            ghproxy_enabled: true,
+            ghproxy_url: Some("https://mirror.example.org/".into()),
+            backend: Backend::Mdm,
+            ..engine.settings()
+        };
+        engine.configure(next.clone()).unwrap();
+        assert_eq!(Settings::load(&settings_dir).unwrap(), next);
+        let invalid: Settings = serde_json::from_str(r#"{"proxy":"bad-proxy","cli":" "}"#).unwrap();
+        assert_eq!(invalid.cli, None);
+        assert!(invalid.validate_network().is_err());
+    }
 
     #[test]
     fn a_missing_cli_can_be_replaced_without_blocking_unrelated_changes() {

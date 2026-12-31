@@ -29,6 +29,7 @@ const client = previewClient({ demo: true, version: '0.2.0', mica: false })
 test('an additional read-only manager participates in shared discovery, filtering and grouping without new UI', () => {
   const extra: PackageManager = {
     id: 'example',
+    ecosystem: 'example',
     name: 'Example',
     guide: { kind: 'guide' },
     describe: () => '',
@@ -53,7 +54,7 @@ test('an additional read-only manager participates in shared discovery, filterin
     actions: {},
   }
   const all = registry([...managers, extra])
-  assert.equal(all.managers.length, 3)
+  assert.equal(all.managers.length, managers.length + 1)
   const packages = all.managers.flatMap((m) => m.local?.(catalog).packages ?? [])
   const rows = queryRows(packageRows(packages), 'packages', 'main/git', noFilters, new Set())
   const pair = sortRows(
@@ -84,10 +85,21 @@ test('an additional read-only manager participates in shared discovery, filterin
   assert.equal(conflictingDestination([git, { ...example, destination: 'git' }]), null)
   assert.equal(conflictingDestination([git, { ...git, id: 'extras/git' }]), 'git')
   assert.throws(() => registry([extra, extra]), /duplicate/i)
-  assert.throws(() => registry([scoop, { ...extra, operations: scoop.operations }]), /duplicate/i)
+  const shared = registry([
+    scoop,
+    { ...extra, operations: { install: () => ({ action: 'install', command: 'example install git' }) } },
+  ])
+  assert.equal(
+    shared.operation({ manager: 'example', kind: 'install', id: 'main/git' }).command,
+    'example install git',
+  )
+  assert.throws(
+    () => shared.owner({ manager: 'example', kind: 'hold', id: 'main/git' }),
+    /Unknown package operation/,
+  )
 })
 
-test('both production adapters normalize identities and route the complete mixed selection', async () => {
+test('Scoop and WinGet normalize identities and route the complete mixed selection', async () => {
   assert.ok(winget.load)
   const online = await winget.load(client)
   const items = [...local, ...online.packages]
@@ -107,14 +119,14 @@ test('both production adapters normalize identities and route the complete mixed
   assert.equal(git.length, 2)
   assert.deepEqual(
     git.map((p) => p.actions.uninstall?.kind),
-    ['uninstall', 'wingetUninstall'],
+    ['uninstall', 'uninstall'],
   )
   assert.equal(git[1].size, undefined)
   assert.equal(git[1].arch, undefined)
   assert.ok(git[0].size && git[0].arch)
   assert.equal(
-    requestKey({ kind: 'installMdm' }),
-    requestKey({ kind: 'wingetInstall', id: 'AhmedNefzaoui.MisterDownloadManager' }),
+    requestKey({ manager: 'winget', kind: 'installMdm' }),
+    requestKey({ manager: 'winget', kind: 'install', id: 'AhmedNefzaoui.MisterDownloadManager' }),
   )
 })
 

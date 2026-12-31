@@ -67,7 +67,8 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.ok(snapshot.environment.winget, 'Expected App Installer')
   const exe = snapshot.environment.winget
-  const query = () => invoke('winget_list')
+  const manager = 'winget'
+  const query = () => invoke('manager_inventory', { manager })
   const pkg = (list) => list.packages.find((p) => p.id === id)
   const first = await query()
   console.log(
@@ -80,11 +81,11 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     first.warning,
   )
   assert.equal(pkg(first), undefined, 'Refusing to touch a preinstalled package')
-  await assert.rejects(invoke('enqueue', { requests: [{ kind: 'wingetInstall', id }] }))
-  await assert.rejects(invoke('winget_search', { query: '--all' }))
-  const result = await invoke('winget_search', { query: id })
+  await assert.rejects(invoke('enqueue', { requests: [{ manager, kind: 'install', id }] }))
+  await assert.rejects(invoke('manager_search', { manager, query: '--all' }))
+  const result = await invoke('manager_search', { manager, query: id })
   assert.ok(pkg(result), JSON.stringify(result))
-  const detail = await invoke('winget_show', { id })
+  const detail = await invoke('manager_details', { manager, id })
   assert.ok(detail.includes('https://github.com/sharkdp/hexyl/releases/download/'))
   console.log('Verified WinGet search and exact show', id, pkg(result).version)
   const proxy = await mirror()
@@ -96,9 +97,9 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
   const button = (name) => page.getByRole('button', { name, exact: true })
   const action = (kind, label) =>
     run(kind, async () => {
-      if (kind === 'wingetPin') await button('软件包操作').click()
+      if (kind === 'hold') await button('软件包操作').click()
       await page
-        .locator(kind === 'wingetPin' ? '.popup' : '.package-inspector')
+        .locator(kind === 'hold' ? '.popup' : '.package-inspector')
         .getByRole('button', { name: label, exact: true })
         .click({ timeout: 100000 })
       const dialog = page.getByRole('dialog')
@@ -162,25 +163,25 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     await page.keyboard.press('Escape')
     const upgradeLabel = `更新至 ${pkg(older).available}`
     await button(upgradeLabel).waitFor({ timeout: 100000 })
-    const lock = await action('wingetPin', '锁定版本')
+    const lock = await action('hold', '锁定版本')
     assert.ok(lock.logs.some((line) => line.includes('--blocking')))
     await button('解除锁定').waitFor({ timeout: 100000 })
     assert.ok((await button(id).innerText()).includes('已锁定'))
     assert.equal(await button(upgradeLabel).count(), 0)
-    await action('wingetUnpin', '解除锁定')
+    await action('unhold', '解除锁定')
     await button(upgradeLabel).waitFor({ timeout: 100000 })
     console.log('Verified WinGet blocking pin, exclusion and unpin in WebView2')
-    const upgrade = await action('wingetUpgrade', upgradeLabel)
+    const upgrade = await action('update', upgradeLabel)
     verified(upgrade)
     assert.equal(pkg(await query())?.version, pkg(result).version)
-    await action('wingetUninstall', '卸载')
+    await action('uninstall', '卸载')
     await button(id).waitFor({ state: 'hidden', timeout: 100000 })
     assert.equal(pkg(await query()), undefined)
     await page.locator('nav [data-page="discover"]').click()
     await search.fill(id)
     await search.press('Enter')
     await button(id).click({ timeout: 80000 })
-    const installed = await action('wingetInstall', '安装')
+    const installed = await action('install', '安装')
     assert.ok(installed.logs.some((line) => line.includes('GHProxy → WinGet · Checksum mismatch')))
     assert.ok(!installed.logs.some((line) => line.includes('SHA-256 verified')))
     console.log('Rejected bad GHProxy bytes and recovered through WinGet')
@@ -195,7 +196,7 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
       await row.getByRole('checkbox').check({ timeout: 100000 })
     }
     await search.fill('')
-    await run('wingetUninstall', async () => {
+    await run('uninstall', async () => {
       await button('批量卸载').click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor()
@@ -213,7 +214,11 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     const removed = await waitFor(
       async () =>
         (await invoke('tasks')).find(
-          (job) => job.request.kind === 'uninstall' && job.request.id === scoopId && job.finished,
+          (job) =>
+            job.request.manager === 'scoop' &&
+            job.request.kind === 'uninstall' &&
+            job.request.id === scoopId &&
+            job.finished,
         ),
       'Scoop batch result',
     )

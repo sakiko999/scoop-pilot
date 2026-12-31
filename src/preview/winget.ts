@@ -1,4 +1,4 @@
-import type { Client, Request, WinGetItem } from '../lib/types.ts'
+import type { Client, ManagerRecord, Request } from '../lib/types.ts'
 
 // Bundled examples only. WinGet commands and mirrors never run in preview.
 const examples: [string, string, string, string?][] = [
@@ -41,10 +41,10 @@ export function winGetDemo() {
   }))
   const installed = new Map(examples.map(([id, , , current]) => [id, current]))
   const pins = new Map<string, string>()
-  const api: Pick<Client, 'wingetList' | 'wingetSearch' | 'wingetShow'> = {
-    wingetList: async () => {
+  const api: Pick<Client, 'inventory' | 'search' | 'details'> = {
+    inventory: async () => {
       await wait()
-      const packages: WinGetItem[] = []
+      const packages: ManagerRecord[] = []
       for (const item of all) {
         const version = installed.get(item.id)
         if (version)
@@ -64,7 +64,7 @@ export function winGetDemo() {
         warning: null,
       }
     },
-    wingetSearch: async (query) => {
+    search: async (_, query) => {
       await wait()
       return {
         packages: all.filter((p) =>
@@ -74,7 +74,7 @@ export function winGetDemo() {
         limited: false,
       }
     },
-    wingetShow: async (id) => {
+    details: async (_, id) => {
       await wait()
       const item = all.find((p) => p.id === id)
       if (!item) throw Error('Unknown WinGet ID')
@@ -87,9 +87,9 @@ export function winGetDemo() {
       if (!('id' in req)) return
       const item = all.find((p) => p.id === req.id)
       if (!item) throw Error('Unknown WinGet ID')
-      if (req.kind === 'wingetPin') pins.set(item.id, 'Blocking')
-      else if (req.kind === 'wingetUnpin') pins.delete(item.id)
-      else if (req.kind === 'wingetUninstall') installed.delete(item.id)
+      if (req.kind === 'hold') pins.set(item.id, 'Blocking')
+      else if (req.kind === 'unhold') pins.delete(item.id)
+      else if (req.kind === 'uninstall') installed.delete(item.id)
       else installed.set(item.id, item.version)
     },
   }

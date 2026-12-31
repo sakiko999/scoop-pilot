@@ -52,6 +52,7 @@ export type Environment = {
   mdm: string | null
   ipc: boolean
   winget: string | null
+  tools: Record<string, string>
   admin: boolean
   windows: boolean
 }
@@ -102,28 +103,39 @@ export type Catalog = {
   elapsedMs: number
 }
 
-export type WinGetItem = {
+export type GlobalInstance = {
+  key: string
+  root: string
+  bin: string
+  registry: string | null
+}
+export type ManagerRecord = {
   id: string
   name: string
   version: string
   available: string | null
   multiple: boolean
   pin: string | null
+  description?: string
+  location?: string | null
+  installations?: { version: string; arch: string | null }[]
+  local?: boolean
 }
-export type WinGetCatalog = {
-  version: string
-  packages: WinGetItem[]
+export type ManagerMatches = {
+  packages: ManagerRecord[]
   ignored: number
+  limited?: boolean
+  instance?: GlobalInstance | null
+}
+export type ManagerInventory = ManagerMatches & {
+  version: string
   warning: string | null
   checkedAt: number
   supportsPins: boolean
 }
-export type WinGetSearch = { packages: WinGetItem[]; ignored: number; limited: boolean }
-export type WinGetAction =
-  'wingetInstall' | 'wingetUpgrade' | 'wingetUninstall' | 'wingetPin' | 'wingetUnpin'
 export type PackageAction =
   'install' | 'update' | 'download' | 'uninstall' | 'hold' | 'unhold' | 'reset' | 'cleanup'
-export type Request =
+export type Request = { manager: string; instance?: string; targetVersion?: string } & (
   | { kind: Exclude<PackageAction, 'reset'>; id: string }
   | { kind: 'reset'; id: string; version: string | null }
   | { kind: 'sync' }
@@ -131,8 +143,7 @@ export type Request =
   | { kind: 'removeBucket'; name: string }
   | { kind: 'clearCache'; files: CacheFile[] }
   | { kind: 'installMdm' }
-  | { kind: WinGetAction; id: string }
-  | { kind: 'wingetSync' }
+)
 
 export type Phase =
   'queued' | 'running' | 'downloading' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed'
@@ -168,7 +179,9 @@ export type Target =
         | 'argus'
         | 'winget'
     }
-  | { kind: 'app' | 'homepage'; id: string }
+  | { kind: 'homepage'; id: string }
+  | { kind: 'app'; manager: string; id: string; instance?: string }
+  | { kind: 'managerGuide'; manager: string }
   | { kind: 'bucket'; name: string }
 
 export type Notice = 'catalog' | 'tasks' | 'busy'
@@ -178,16 +191,15 @@ export interface Client {
   configure: (settings: Settings) => Promise<boolean>
   catalog: () => Promise<Catalog>
   testGhproxy: (prefix: string) => Promise<number | null>
-  wingetList: () => Promise<WinGetCatalog>
-  wingetSearch: (query: string) => Promise<WinGetSearch>
-  wingetShow: (id: string) => Promise<string>
+  inventory: (manager: string, checkUpdates?: boolean) => Promise<ManagerInventory>
+  search: (manager: string, query: string, instance?: string) => Promise<ManagerMatches>
+  details: (manager: string, id: string, instance?: string) => Promise<string>
   tasks: () => Promise<Task[]>
   refresh: () => Promise<void>
   enqueue: (requests: Request[]) => Promise<number[]>
   cancel: (id: number) => Promise<void>
   clearHistory: () => Promise<void>
   open: (target: Target) => Promise<void>
-  manifest: (id: string) => Promise<string>
   choosePath: (cli: boolean) => Promise<string | null>
   exportList: () => Promise<boolean>
   subscribe: (notify: (change: Notice) => void) => Promise<() => void>

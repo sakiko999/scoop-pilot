@@ -1,14 +1,14 @@
-//! WinGet is a separate provider. Reading it is opt-in and never on the
-//! startup scan path. Use only the community source so a Store, ARP or MSIX
-//! identifier cannot accidentally become the target of a mutation.
+//! WinGet CLI adapter. Resolve exact source IDs and disallow ambiguous writes.
+use super::{Index, Installation, Inventory, PackageManager, Record};
+use crate::{Action as Change, Catalog};
 use crate::{
     Environment, Request, Settings, ghproxy,
     mdm::{self, Event},
     now, process, valid_name,
 };
-use serde::Serialize;
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::Path,
     process::{Command, ExitStatus},
@@ -22,36 +22,6 @@ const NO_UPDATE: u32 = 0x8A15002B;
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 const QUERY_LIMIT: Duration = Duration::from_secs(75);
 pub(crate) const MDM_ID: &str = "AhmedNefzaoui.MisterDownloadManager";
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WinGetItem {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub available: Option<String>,
-    pub multiple: bool,
-    pub pin: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WinGetCatalog {
-    pub version: String,
-    pub packages: Vec<WinGetItem>,
-    pub ignored: usize,
-    pub warning: Option<String>,
-    pub checked_at: u64,
-    pub supports_pins: bool,
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WinGetSearch {
-    pub packages: Vec<WinGetItem>,
-    pub ignored: usize,
-    pub limited: bool,
-}
 
 pub(crate) fn valid_id(id: &str) -> bool {
     valid_name(id) && id.contains('.') && id.split('.').all(|part| !part.is_empty())
@@ -67,78 +37,60 @@ pub(crate) enum Action {
     Sync,
 }
 
-impl Request {
-    pub(crate) fn winget_action(&self) -> Option<(Action, &str)> {
-        match self {
-            Self::WingetInstall { id } => Some((Action::Install, id)),
-            Self::WingetUpgrade { id } => Some((Action::Upgrade, id)),
-            Self::WingetUninstall { id } => Some((Action::Uninstall, id)),
-            Self::WingetPin { id } => Some((Action::Pin, id)),
-            Self::WingetUnpin { id } => Some((Action::Unpin, id)),
-            Self::WingetSync => Some((Action::Sync, "")),
-            Self::InstallMdm => Some((Action::Install, MDM_ID)),
-            _ => None,
-        }
-    }
+pub(super) struct WinGet;
+
+fn operation(req: &Request) -> Result<(Action, &str), String> {
+    Ok(match &req.action {
+        Change::Install { id } => (Action::Install, id),
+        Change::Update { id } => (Action::Upgrade, id),
+        Change::Uninstall { id } => (Action::Uninstall, id),
+        Change::Hold { id } => (Action::Pin, id),
+        Change::Unhold { id } => (Action::Unpin, id),
+        Change::Sync => (Action::Sync, ""),
+        Change::InstallMdm => (Action::Install, MDM_ID),
+        _ => return Err("Unsupported WinGet operation".into()),
+    })
 }
 
-#[derive(Default)]
-pub(crate) struct Index {
-    installed: HashMap<String, WinGetItem>,
-    supports_pins: bool,
-    results: HashSet<String>,
-}
-
-impl Index {
-    pub fn update(&mut self, catalog: &WinGetCatalog) {
-        self.supports_pins = catalog.supports_pins;
-        self.installed = catalog
-            .packages
-            .iter()
-            .map(|p| (p.id.to_ascii_lowercase(), p.clone()))
-            .collect()
+impl PackageManager for WinGet {
+    fn inventory(&self, catalog: &Catalog, _: bool) -> Result<Inventory, String> {
+        inventory(executable(&catalog.environment)?)
     }
-    pub fn remember(&mut self, search: &WinGetSearch) {
-        // Bound the session cache while permitting retries from the task log.
-        if self.results.len() + search.packages.len() > 4096 {
-            self.results.clear()
-        }
-        self.results.extend(
-            search
-                .packages
-                .iter()
-                .filter(|p| !p.multiple)
-                .map(|p| p.id.clone()),
-        );
+    fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String> {
+        search(executable(&catalog.environment)?, query)
     }
-    pub fn contains(&self, id: &str) -> bool {
-        self.installed
-            .get(&id.to_ascii_lowercase())
-            .is_some_and(|p| p.id == id)
-            || self.results.contains(id)
+    fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String> {
+        show(
+            executable(&catalog.environment)?,
+            id,
+            &AtomicBool::new(false),
+        )
     }
-    pub fn authorize(&self, req: &Request) -> Result<(), String> {
-        let Some((action, id)) = req.winget_action() else {
-            return Ok(());
-        };
-        if matches!(req, Request::InstallMdm | Request::WingetSync) {
+    fn authorize(&self, req: &Request, catalog: &Catalog, index: &Index) -> Result<(), String> {
+        executable(&catalog.environment)?;
+        let (verb, id) = operation(req)?;
+        arguments(verb, id)?;
+        if matches!(req.action, Change::Sync | Change::InstallMdm) {
             return Ok(());
         }
-        let installed = self.installed.get(&id.to_ascii_lowercase());
-        let single = installed.filter(|item| !item.multiple && item.id == id);
-        let allowed = match action {
-            Action::Install => self.results.contains(id) && installed.is_none(),
-            Action::Upgrade => single.is_some_and(|p| p.available.is_some() && p.pin.is_none()),
-            Action::Uninstall => single.is_some(),
-            Action::Pin => self.supports_pins && single.is_some_and(|p| p.pin.is_none()),
-            Action::Unpin => self.supports_pins && single.is_some_and(|p| p.pin.is_some()),
-            Action::Sync => true,
-        };
-        if allowed && valid_id(id) {
-            Ok(())
-        } else {
-            Err("WinGet action unavailable. Refresh the list or search again.".into())
+        if !index.ready {
+            return Err("Refresh the WinGet inventory first".into());
         }
+        index.authorize(req)
+    }
+    fn destination(&self, req: &Request, _: &Catalog) -> Option<String> {
+        operation(req).ok().map(|(_, id)| id.to_ascii_lowercase())
+    }
+    fn execute(
+        &self,
+        req: &Request,
+        catalog: &Catalog,
+        settings: &Settings,
+        stop: &AtomicBool,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<(), String> {
+        let (verb, id) = operation(req)?;
+        run(&catalog.environment, verb, id, settings, stop, emit)
     }
 }
 
@@ -285,8 +237,36 @@ fn cell(line: &str, from: usize, until: Option<usize>) -> &str {
     line.get(first.unwrap_or(last)..last).unwrap_or("").trim()
 }
 
-fn table(text: &str, upgrades: bool) -> Result<WinGetSearch, String> {
-    let mut out = WinGetSearch::default();
+fn installation(name: &str, version: &str) -> Installation {
+    // Only use explicit architecture tokens. Do not infer them from host bitness.
+    let arch = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|v| v.to_ascii_lowercase())
+        .find(|v| matches!(v.as_str(), "x86" | "x64" | "arm64"));
+    Installation {
+        version: version.into(),
+        arch,
+    }
+}
+
+fn add_installation(item: &mut Record, name: &str, version: &str) {
+    if item.installations.is_empty() {
+        item.installations
+            .push(installation(&item.name, &item.version));
+    }
+    item.installations.push(installation(name, version));
+    if crate::version::updatable(&item.version, version, false, false) {
+        item.version = version.into();
+        if !name.is_empty() {
+            item.name = name.into()
+        }
+    }
+    item.multiple = true;
+    item.available = None;
+}
+
+fn table(text: &str, upgrades: bool) -> Result<Inventory, String> {
+    let mut out = Inventory::default();
     if text.trim().is_empty() {
         return Ok(out);
     }
@@ -340,18 +320,18 @@ fn table(text: &str, upgrades: bool) -> Result<WinGetSearch, String> {
         }
         let key = id.to_ascii_lowercase();
         if let Some(&index) = ids.get(&key) {
-            out.packages[index].multiple = true;
-            out.packages[index].available = None;
+            add_installation(&mut out.packages[index], name, version);
             continue;
         }
         ids.insert(key, out.packages.len());
-        out.packages.push(WinGetItem {
+        out.packages.push(Record {
             id: id.to_owned(),
             name: name.to_owned(),
             version: version.to_owned(),
             available: new.map(str::to_owned),
             pin: None,
             multiple: false,
+            ..Record::default()
         });
     }
     Ok(out)
@@ -378,7 +358,7 @@ fn exported(exe: &Path, stop: &AtomicBool) -> Result<serde_json::Value, String> 
     crate::read_json(&path).map_err(|e| e.to_string())
 }
 
-fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), String> {
+fn reconcile(list: &mut Inventory, data: &serde_json::Value) -> Result<(), String> {
     let groups = data["Sources"].as_array().ok_or("Missing WinGet sources")?;
     let source = groups.iter().find(|s| {
         s["SourceDetails"]["Name"]
@@ -392,7 +372,7 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
     let entries = source
         .and_then(|s| s["Packages"].as_array())
         .ok_or("Missing WinGet community export")?;
-    let mut ids = HashSet::new();
+    let mut ids = HashMap::<String, usize>::new();
     let mut known: HashMap<_, _> = list
         .packages
         .drain(..)
@@ -405,13 +385,22 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
             continue;
         };
         let key = id.to_ascii_lowercase();
-        if !ids.insert(key.clone()) {
+        let occurrence = ids.entry(key.clone()).or_default();
+        *occurrence += 1;
+        if *occurrence > 1 {
             if let Some(item) = list
                 .packages
                 .iter_mut()
                 .find(|p| p.id.eq_ignore_ascii_case(id))
             {
-                item.multiple = true
+                if item.installations.len() < *occurrence
+                    && let Some(v) = entry["Version"].as_str()
+                    && !v.is_empty()
+                {
+                    add_installation(item, "", v)
+                }
+                item.multiple = true;
+                item.available = None;
             }
             continue;
         }
@@ -419,13 +408,14 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
             item.id = id.to_owned();
             list.packages.push(item)
         } else if let Some(version) = entry["Version"].as_str().filter(|v| !v.is_empty()) {
-            list.packages.push(WinGetItem {
+            list.packages.push(Record {
                 id: id.into(),
                 name: id.into(),
                 version: version.into(),
                 available: None,
                 pin: None,
                 multiple: false,
+                ..Record::default()
             })
         } else {
             list.ignored += 1
@@ -438,7 +428,7 @@ fn reconcile(list: &mut WinGetSearch, data: &serde_json::Value) -> Result<(), St
 // version. Accept only rules for the community source and never reconstruct
 // truncated identifiers. Existing external gates are kept until an explicit
 // removal. The pin types stay in the CLI's own display format.
-fn apply_pins(packages: &mut [WinGetItem], text: &str) -> bool {
+fn apply_pins(packages: &mut [Record], text: &str) -> bool {
     let mut lines = text.lines();
     let mut previous = "";
     let mut fields = None;
@@ -481,7 +471,7 @@ fn apply_pins(packages: &mut [WinGetItem], text: &str) -> bool {
     true
 }
 
-pub(crate) fn inventory(exe: &Path) -> Result<WinGetCatalog, String> {
+pub(crate) fn inventory(exe: &Path) -> Result<Inventory, String> {
     let stop = AtomicBool::new(false);
     let version = read(exe, &["--version"], &stop)?.trim().to_owned();
     let mut list = table(&read(exe, &["list"], &stop)?, false)?;
@@ -513,17 +503,18 @@ pub(crate) fn inventory(exe: &Path) -> Result<WinGetCatalog, String> {
     };
     let supports_pins = !list.packages.is_empty()
         && read(exe, &["pin", "list"], &stop).is_ok_and(|raw| apply_pins(&mut list.packages, &raw));
-    Ok(WinGetCatalog {
+    Ok(Inventory {
         version,
         supports_pins,
         packages: list.packages,
         warning,
         ignored: list.ignored,
         checked_at: now(),
+        ..Inventory::default()
     })
 }
 
-pub(crate) fn search(exe: &Path, query: &str) -> Result<WinGetSearch, String> {
+pub(crate) fn search(exe: &Path, query: &str) -> Result<Inventory, String> {
     let term = query.trim();
     if term.is_empty()
         || term.starts_with('-')
@@ -752,6 +743,11 @@ mod tests {
         assert_eq!(out.packages[0].version, "1.0");
         assert_eq!(out.packages[0].available.as_deref(), Some("2.0"));
         assert!(out.packages[1].multiple);
+        assert_eq!(out.packages[1].installations.len(), 2);
+        assert_eq!(
+            out.packages[1].installations[1].arch.as_deref(),
+            Some("x86")
+        );
         assert!(out.packages[1].available.is_none());
         let en = "Name                 Id                      Version  Match\n----------------------------------------------------------\n\
                 Visual Studio Code   Microsoft.VSCode        1.101.0  Tag: editor\n\
@@ -800,31 +796,33 @@ mod tests {
                 .contains(&"--accept-package-agreements")
         );
         let mut index = Index::default();
-        let req = Request::WingetInstall { id: id.into() };
+        let req = Change::Install { id: id.into() }.on(crate::ManagerId::Winget);
         assert!(index.authorize(&req).is_err());
-        let mut pkg = WinGetItem {
+        let mut pkg = Record {
             id: id.to_owned(),
             name: "Example".into(),
             version: "1.0".into(),
             multiple: false,
             pin: None,
             available: None,
+            ..Record::default()
         };
-        index.remember(&WinGetSearch {
+        index.remember(&Inventory {
             packages: vec![pkg.clone()],
             ..Default::default()
         });
         index.authorize(&req).unwrap();
-        let upgrade = Request::WingetUpgrade { id: id.into() };
+        let upgrade = Change::Update { id: id.into() }.on(crate::ManagerId::Winget);
         assert!(index.authorize(&upgrade).is_err());
         pkg.available = Some("2".into());
-        let mut state = WinGetCatalog {
+        let mut state = Inventory {
             version: "1".into(),
             packages: vec![pkg],
             ignored: 0,
             warning: None,
             checked_at: 0,
             supports_pins: true,
+            ..Inventory::default()
         };
         index.update(&state);
         assert!(index.authorize(&req).is_err());
@@ -832,8 +830,8 @@ mod tests {
         // Different casing in a search response must not re-enable install on
         // an already managed package. Mutations use the original exact ID.
         let alias = id.to_ascii_lowercase();
-        index.remember(&WinGetSearch {
-            packages: vec![WinGetItem {
+        index.remember(&Inventory {
+            packages: vec![Record {
                 id: alias.clone(),
                 ..state.packages[0].clone()
             }],
@@ -841,12 +839,12 @@ mod tests {
         });
         assert!(
             index
-                .authorize(&Request::WingetInstall { id: alias.clone() })
+                .authorize(&Change::Install { id: alias.clone() }.on(crate::ManagerId::Winget))
                 .is_err()
         );
         assert!(
             index
-                .authorize(&Request::WingetUpgrade { id: alias })
+                .authorize(&Change::Update { id: alias }.on(crate::ManagerId::Winget))
                 .is_err()
         );
         state.packages[0].multiple = true;
@@ -854,7 +852,7 @@ mod tests {
         assert!(index.authorize(&upgrade).is_err());
         assert!(
             index
-                .authorize(&Request::WingetUninstall { id: id.into() })
+                .authorize(&Change::Uninstall { id: id.into() }.on(crate::ManagerId::Winget))
                 .is_err()
         );
     }
@@ -876,23 +874,24 @@ mod tests {
         assert_eq!(packages[1].available.as_deref(), Some("3.0"));
         assert_eq!(packages[2].pin.as_deref(), Some("Gating 2.1.*"));
         let mut index = Index::default();
-        let mut state = WinGetCatalog {
+        let mut state = Inventory {
             version: "1".into(),
             packages,
             checked_at: 0,
             supports_pins: true,
             ignored: 0,
             warning: None,
+            ..Inventory::default()
         };
         index.update(&state);
         let id = "Vendor.Tool".to_owned();
-        let pin = Request::WingetPin { id: id.clone() };
-        let release = Request::WingetUnpin { id: id.clone() };
+        let pin = Change::Hold { id: id.clone() }.on(crate::ManagerId::Winget);
+        let release = Change::Unhold { id: id.clone() }.on(crate::ManagerId::Winget);
         assert!(index.authorize(&pin).is_err());
         index.authorize(&release).unwrap();
         assert!(
             index
-                .authorize(&Request::WingetUpgrade { id: id.clone() })
+                .authorize(&Change::Update { id: id.clone() }.on(crate::ManagerId::Winget))
                 .is_err()
         );
         assert_eq!(

@@ -39,6 +39,9 @@ export function BatchPreview({ items, requests }: { items: ManagedPackage[]; req
                   )}
                 </span>
               </div>
+              {item.instance && (
+                <small className="review-path">{item.installed?.location ?? item.instance.root}</small>
+              )}
               <code hidden={!expanded}>{command(req)}</code>
             </div>
           )

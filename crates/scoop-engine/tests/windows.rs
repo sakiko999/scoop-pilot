@@ -3,7 +3,7 @@
 //! an integration failure in Scoop itself.
 #![cfg(windows)]
 
-use scoop_engine::{Backend, Engine, Phase, Request, Settings};
+use scoop_engine::{Action, Backend, Engine, ManagerId, Phase, Settings};
 use std::{
     env, fs,
     path::PathBuf,
@@ -22,9 +22,9 @@ fn until(mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn run(engine: &Engine, request: Request, expected: Phase) {
+fn run(engine: &Engine, request: Action, expected: Phase) {
     println!("{request:?}");
-    let id = engine.enqueue(vec![request]).unwrap()[0];
+    let id = engine.enqueue(vec![request.on(ManagerId::Scoop)]).unwrap()[0];
     until(|| !engine.busy());
     let jobs = engine.tasks();
     let job = jobs.iter().find(|job| job.id == id).unwrap();
@@ -71,10 +71,13 @@ fn windows_scoop() {
     assert_eq!(snapshot.packages.len(), 1);
     assert!(snapshot.package(&id).unwrap().installed.is_none());
     let get = || engine.catalog().package(&id).unwrap().installed.clone();
-    let request = Request::Install { id: id.clone() };
+    let request = Action::Install { id: id.clone() };
     assert!(
         engine
-            .enqueue(vec![request.clone(), request.clone()])
+            .enqueue(vec![
+                request.clone().on(ManagerId::Scoop),
+                request.clone().on(ManagerId::Scoop)
+            ])
             .is_err()
     );
     assert!(engine.tasks().is_empty());
@@ -88,7 +91,7 @@ fn windows_scoop() {
         .unwrap();
     run(
         &engine,
-        Request::Download { id: id.clone() },
+        Action::Download { id: id.clone() },
         Phase::Succeeded,
     );
     assert!(get().is_none());
@@ -100,25 +103,25 @@ fn windows_scoop() {
         fs::read_to_string(&installed).unwrap(),
         "Scoop Pilot integration test\n"
     );
-    run(&engine, Request::Hold { id: id.clone() }, Phase::Succeeded);
+    run(&engine, Action::Hold { id: id.clone() }, Phase::Succeeded);
     assert!(get().unwrap().held);
     fs::write(&manifest, first.replace("1.0.0", "2.0.0")).unwrap();
     engine.refresh().unwrap();
     until(|| engine.catalog().package(&id).unwrap().updatable);
-    let update = Request::Update { id: id.clone() };
-    assert!(engine.enqueue(vec![update.clone()]).is_err());
-    run(
-        &engine,
-        Request::Unhold { id: id.clone() },
-        Phase::Succeeded,
+    let update = Action::Update { id: id.clone() };
+    assert!(
+        engine
+            .enqueue(vec![update.clone().on(ManagerId::Scoop)])
+            .is_err()
     );
+    run(&engine, Action::Unhold { id: id.clone() }, Phase::Succeeded);
     run(&engine, update, Phase::Succeeded);
     assert_eq!(get().unwrap().version, "2.0.0");
     assert_eq!(get().unwrap().previous, ["1.0.0"]);
     for version in ["1.0.0", "2.0.0"] {
         run(
             &engine,
-            Request::Reset {
+            Action::Reset {
                 id: id.clone(),
                 version: Some(version.into()),
             },
@@ -128,7 +131,7 @@ fn windows_scoop() {
     }
     run(
         &engine,
-        Request::Cleanup { id: id.clone() },
+        Action::Cleanup { id: id.clone() },
         Phase::Succeeded,
     );
     let snapshot = engine.catalog();
@@ -136,7 +139,7 @@ fn windows_scoop() {
     assert_eq!(snapshot.cache.len(), 2);
     run(
         &engine,
-        Request::ClearCache {
+        Action::ClearCache {
             files: vec![snapshot.cache[0].clone()],
         },
         Phase::Succeeded,
@@ -144,7 +147,7 @@ fn windows_scoop() {
     assert_eq!(&engine.catalog().cache, &snapshot.cache[1..]);
     run(
         &engine,
-        Request::Uninstall { id: id.clone() },
+        Action::Uninstall { id: id.clone() },
         Phase::Succeeded,
     );
     assert!(get().is_none());

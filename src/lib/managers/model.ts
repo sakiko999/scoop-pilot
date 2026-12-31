@@ -2,6 +2,8 @@ import type {
   Catalog,
   Client,
   Environment,
+  GlobalInstance,
+  ManagerRecord,
   PackageAction,
   Request,
   Target,
@@ -20,6 +22,9 @@ export type ManagedPackage = {
   icon: string
   manager: PackageManager
   source: string
+  instance?: GlobalInstance
+  installations?: ManagerRecord['installations']
+  local?: boolean
   status: Status
   latest: string | null
   installed: {
@@ -57,13 +62,15 @@ export type Source = {
 export type Inventory = {
   packages: ManagedPackage[]
   checkedAt: number
+  instance?: GlobalInstance | null
+  updatesChecked?: boolean
   version?: string | null
   ignored?: number
   warning?: string | null
 }
 export type Matches = { packages: ManagedPackage[]; ignored?: number; limited?: boolean }
 
-// The native Request discriminant is the only bridge to executable operations.
+// The native boundary dispatches each request by manager and operation.
 // Command strings are for display/copy and are never sent to a shell.
 export type Operation = {
   action: Action | 'sync' | ((t: Translate) => string)
@@ -75,7 +82,12 @@ export type Operation = {
 export type Handlers = {
   [K in Request['kind']]?: (request: Request & { kind: K }) => Operation
 }
+export type Feature = 'scoopfile' | 'cache' | 'buckets' | 'installMdm' | 'checkUpdates'
+
 export type PackageManager = {
+  ecosystem: string
+  features?: readonly Feature[]
+  globalTools?: boolean
   id: string
   name: string
   icon?: (id: string) => string
@@ -84,21 +96,27 @@ export type PackageManager = {
   describe: (t: Translate) => string
   detect: (environment: Environment) => string | null
   ready?: (environment: Environment) => boolean
-  sources: (catalog: Catalog) => Source[]
+  sources: (catalog: Catalog, inventory?: Inventory) => Source[]
   sync?: Request
   operations: Handlers
   // Local inventories can render synchronously. CLI scans run independently.
   local?: (catalog: Catalog) => Inventory
-  load?: (client: Client) => Promise<Inventory>
-  search?: (client: Client, term: string) => Promise<Matches>
+  load?: (client: Client, checkUpdates?: boolean) => Promise<Inventory>
+  search?: (client: Client, term: string, instance?: GlobalInstance) => Promise<Matches>
   details?: {
     label: (t: Translate) => string
-    read: (client: Client, id: string) => Promise<string>
+    read: (client: Client, id: string, instance?: GlobalInstance) => Promise<string>
   }
 }
 
-export function packageKey(manager: PackageManager, id: string) {
-  return `${manager.id}:${manager.normalizeId?.(id) ?? id.toLowerCase()}`
+// The registry name connects related offers. An installed package, selection,
+// task or favorite belongs to a specific manager and its global installation.
+export function packageKey(manager: PackageManager, id: string, instance?: string) {
+  return [manager.id, instance, manager.normalizeId?.(id) ?? id.toLowerCase()].filter(Boolean).join(':')
+}
+
+export function identity(item: ManagedPackage) {
+  return [item.manager.ecosystem, item.manager.normalizeId?.(item.id) ?? item.id.toLowerCase()].join(':')
 }
 
 export function sourceLabel(item: Pick<ManagedPackage, 'manager' | 'source'>) {
@@ -122,7 +140,11 @@ export function mergeMatches(local: ManagedPackage[], results: Matches[]) {
       byKey.set(match.key, match)
       continue
     }
-    const merged = { ...item, latest: item.latest ?? match.latest }
+    const merged = {
+      ...item,
+      latest: item.latest ?? match.latest,
+      description: item.description || match.description,
+    }
     if (match.status === 'multiple') {
       merged.status = match.status
       merged.actions = {}
@@ -138,7 +160,7 @@ export function conflictingDestination(items: ManagedPackage[]) {
   const seen = new Set<string>()
   for (const item of items) {
     if (!item.destination) continue
-    const key = packageKey(item.manager, item.destination)
+    const key = packageKey(item.manager, item.destination, item.instance?.key)
     if (seen.has(key)) return item.name
     seen.add(key)
   }

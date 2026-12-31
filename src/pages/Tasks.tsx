@@ -89,9 +89,11 @@ function TaskOutput({ text }: { text: string }) {
 }
 export function Tasks({ initialTask }: { initialTask?: number }) {
   const { t, go, jobs, submit, client, query, cancel, fail, library } = usePilot()
-  const [filter, view] = useState('all')
+  // A link to a particular task keeps its log visible when it finishes.
+  const [filter, view] = useState(initialTask == null ? 'active' : 'all')
   const [selected, select] = useState(initialTask)
   const count = jobs.filter(active).length
+  const idle = filter === 'active' && count === 0 && jobs.length > 0
   const list = jobs.filter((task) => {
     if ((filter === 'active' && !active(task)) || (filter === 'failed' && task.phase !== 'failed'))
       return false
@@ -116,8 +118,8 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
       <Nav>
         <Segment label={t('任务筛选', 'Task filters')}>
           {[
-            ['all', t('全部', 'All')],
             ['active', t('进行中', 'Active')],
+            ['all', t('全部', 'All')],
             ['failed', t('失败', 'Failed')],
           ].map(([key, name]) => (
             <Button key={key} selected={filter === key} onClick={() => view(key)}>
@@ -144,7 +146,11 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
             <Empty
               icon={History}
               title={
-                jobs.length ? t('没有匹配的任务', 'No matching tasks') : t('暂无任务', 'No tasks yet')
+                idle
+                  ? t('没有进行中的任务', 'No active tasks')
+                  : jobs.length
+                    ? t('没有匹配的任务', 'No matching tasks')
+                    : t('暂无任务', 'No tasks yet')
               }
               note={
                 jobs.length
@@ -155,7 +161,11 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                     )
               }
               action={
-                !jobs.length ? (
+                idle ? (
+                  <Button icon={History} onClick={() => view('all')}>
+                    {t('查看全部任务', 'View all tasks')} ({jobs.length})
+                  </Button>
+                ) : !jobs.length ? (
                   <Button icon={PackageOpen} onClick={() => go('discover')}>
                     {t('发现软件', 'Discover packages')}
                   </Button>

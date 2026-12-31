@@ -22,11 +22,21 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import logo from '../../resources/pilot.svg'
 import { Button, Segment, Select, Switch, Tool } from '../components/Base.tsx'
 import { Nav } from '../components/Chrome.tsx'
+import { InstallationPaths } from '../components/InstallationPaths.tsx'
 import { usePilot } from '../lib/context.ts'
 import { proxyPrefix, publicPrefix } from '../lib/ghproxy.ts'
+import { managers } from '../lib/managers/index.ts'
 import type { Settings } from '../lib/types.ts'
 
-function Setting({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
+function Setting({
+  label,
+  detail,
+  children,
+}: {
+  label: string
+  detail?: ReactNode
+  children: ReactNode
+}) {
   return (
     <div className="setting-row">
       <div>
@@ -307,6 +317,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
     refreshing,
   } = usePilot()
   const env = catalog.environment
+  const mdmProvider = library.provider('installMdm')
   const [savingManager, setSavingManager] = useState(false)
   const toggles: [
     keyof Pick<
@@ -418,7 +429,14 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                               ? t('读取失败', 'Read failed')
                               : inventory?.version || t('已连接', 'Connected'),
                   ].join(' · ')}
-                  detail={[manager.describe(t), error || path].filter(Boolean).join(' · ')}
+                  detail={
+                    <>
+                      {[manager.describe(t), error || path].filter(Boolean).join(' · ')}
+                      {inventory?.instance && !error && (
+                        <InstallationPaths instance={inventory.instance} />
+                      )}
+                    </>
+                  }
                 >
                   <div className="button-row">
                     {!path && (
@@ -487,7 +505,11 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                 'Review a list and install missing packages from local buckets.',
               )}
             >
-              <Button icon={FileUp} onClick={importList} disabled={!library.isReady('scoop')}>
+              <Button
+                icon={FileUp}
+                onClick={importList}
+                disabled={!library.provider('scoopfile')?.ready}
+              >
                 {t('导入 Scoopfile', 'Import Scoopfile')}
               </Button>
             </Setting>
@@ -501,7 +523,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
               <Button
                 icon={FileDown}
                 onClick={exportList}
-                disabled={!library.isEnabled('scoop') || !catalog.packages.some((p) => p.installed)}
+                disabled={!library.provider('scoopfile') || !catalog.packages.some((p) => p.installed)}
               >
                 {t('导出 Scoopfile', 'Export Scoopfile')}
               </Button>
@@ -560,8 +582,11 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
               label="Mister Download Manager"
               detail={`CLI · ${env.mdm ? t('已检测到', 'Detected') : t('未检测到', 'Missing')}     IPC · ${env.ipc ? t('已连接', 'Connected') : t('未连接', 'Offline')}`}
             >
-              {!env.mdm && library.isReady('winget') ? (
-                <Button icon={Download} onClick={() => submit([{ kind: 'installMdm' }])}>
+              {!env.mdm && mdmProvider?.ready ? (
+                <Button
+                  icon={Download}
+                  onClick={() => submit([{ manager: mdmProvider.manager.id, kind: 'installMdm' }])}
+                >
                   {t('通过 WinGet 安装', 'Install via WinGet')}
                 </Button>
               ) : (
@@ -589,8 +614,8 @@ export function About() {
           <h1>Scoop Pilot</h1>
           <p>
             {t(
-              'Windows 上的 Scoop 与 WinGet 软件管理工具',
-              'Manage Scoop and WinGet packages on Windows',
+              '统一管理 Windows 应用和全局命令行工具',
+              'Manage Windows apps and global command-line tools together',
             )}
           </p>
           <small>
@@ -606,10 +631,18 @@ export function About() {
             </Button>
           </div>
           <div className="surface settings-group">
+            {managers.map((manager) => (
+              <Setting key={manager.id} label={manager.name} detail={manager.describe(t)}>
+                <Tool
+                  icon={ExternalLink}
+                  label={manager.name}
+                  kind="quiet"
+                  onClick={() => open({ kind: 'managerGuide', manager: manager.id })}
+                />
+              </Setting>
+            ))}
             {(
               [
-                ['winget', 'WinGet', t('Windows 程序包管理器', 'Windows Package Manager')],
-                ['scoop', 'Scoop', t('安装与软件包管理', 'Installation and package management')],
                 [
                   'mdm',
                   'Mister Download Manager',
@@ -625,8 +658,8 @@ export function About() {
           </div>
           <small>
             {t(
-              'Scoop 清单在本地读取。WinGet 查询、同步和下载可能访问网络。',
-              'Scoop catalogs are read locally. WinGet queries, syncing and downloads may use the network.',
+              '全局工具仅在手动检查时查询更新。在线搜索、查看仓库信息和下载会访问对应的软件源。',
+              'Global tools check for updates on request. Online searches, registry details and downloads contact the configured sources.',
             )}
           </small>
         </div>

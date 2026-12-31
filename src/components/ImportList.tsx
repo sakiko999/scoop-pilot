@@ -53,7 +53,7 @@ export function ImportList({
             kind="primary"
             busy={busy}
             disabled={!selected.length}
-            onClick={() => install(selected.map((id) => ({ kind: 'install', id })))}
+            onClick={() => install(selected.map((id) => ({ manager: 'scoop', kind: 'install', id })))}
           >
             {t('安装所选', 'Install selected')} ({selected.length})
           </Button>

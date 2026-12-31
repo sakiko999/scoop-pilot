@@ -223,3 +223,118 @@
     text-align: left;
   }
 }
+
+.manager-tag[data-manager="npm"] {
+  color: color-mix(in srgb, var(--danger) 75%, var(--text));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.manager-tag[data-manager="pnpm"] {
+  color: color-mix(in srgb, var(--amber) 60%, var(--text));
+  background: color-mix(in srgb, var(--amber) 13%, transparent);
+}
+.manager-tag[data-manager="bun"] {
+  color: color-mix(in srgb, var(--pink) 65%, var(--text));
+  background: color-mix(in srgb, var(--pink) 12%, transparent);
+}
+.manager-tag[data-manager="cargo"] {
+  color: color-mix(in srgb, var(--green) 65%, var(--text));
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.installation-paths {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 1px;
+  max-width: 100%;
+}
+.installation-paths button {
+  padding: 3px 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 14px;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  color: var(--secondary);
+  font-size: 0.88rem;
+}
+.installation-paths :where(code) {
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--text);
+}
+.installation-paths button:hover,
+.installation-paths button:hover code {
+  color: var(--accent-ink);
+}
+.target-switch {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  display: flex;
+  gap: 4px;
+  margin: 0 14px 10px;
+}
+.target-switch > :where(button) {
+  flex: 1;
+  min-width: 0;
+  color: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+  text-align: center;
+  background: var(--hover);
+}
+.target-switch b,
+.target-switch small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 500;
+}
+.target-switch button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.target-switch button:hover {
+  border-color: var(--accent);
+}
+.review-path {
+  display: block;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  padding: 2px 0;
+}
+.review-package .review-path {
+  padding: 0 12px 7px 44px;
+}
+.installation-record {
+  display: flex;
+  padding: 0 0 0 44px;
+  gap: 22px;
+  height: 100%;
+  font-size: 0.92rem;
+  align-items: center;
+  background: var(--hover);
+  color: var(--secondary);
+}
+.expand-records {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+.expand-records:hover {
+  color: var(--accent-ink);
+}
+.welcome .button-row {
+  flex-wrap: wrap;
+}
+
+.source-group .group-row {
+  height: 31px;
+  margin-top: 3px;
+}
+.source-group .bucket-entry {
+  padding-left: 25px;
+}

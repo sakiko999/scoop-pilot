@@ -105,9 +105,18 @@ test('date series use calendar days and ignore future or expired samples', () =>
   assert.equal(bytes(0), '0 B')
 })
 test('command display distinguishes local, global and bucket-qualified actions', () => {
-  assert.equal(command({ kind: 'update', id: 'main/git@global' }), 'scoop update git --global')
-  assert.equal(command({ kind: 'install', id: 'extras/vscode' }), 'scoop install extras/vscode')
-  assert.equal(command({ kind: 'reset', id: 'main/git', version: '1.0' }), 'scoop reset git@1.0')
+  assert.equal(
+    command({ manager: 'scoop', kind: 'update', id: 'main/git@global' }),
+    'scoop update git --global',
+  )
+  assert.equal(
+    command({ manager: 'scoop', kind: 'install', id: 'extras/vscode' }),
+    'scoop install extras/vscode',
+  )
+  assert.equal(
+    command({ manager: 'scoop', kind: 'reset', id: 'main/git', version: '1.0' }),
+    'scoop reset git@1.0',
+  )
 })
 test('names outrank description matches and search accepts display architecture and bucket/name', () => {
   const results = queryRows(rows, 'discover', 'git arch:x64', noFilters, new Set())

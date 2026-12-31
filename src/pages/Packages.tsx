@@ -47,6 +47,7 @@ import {
   bytes,
   groupRows,
   noFilters,
+  offers,
   order,
   packageRows,
   queryRows,
@@ -58,11 +59,11 @@ import {
 import { usePilot } from '../lib/context.ts'
 import { owner } from '../lib/managers/index.ts'
 import type { Action, ManagedPackage as Package } from '../lib/managers/model.ts'
-import { conflictingDestination, mergeMatches, sourceLabel } from '../lib/managers/model.ts'
+import { conflictingDestination, identity, mergeMatches, sourceLabel } from '../lib/managers/model.ts'
 import { type Search as SubmittedSearch, useSearch } from '../lib/managers/useLibrary.ts'
 
 type Heading = { key: string; entries: Row[]; color: string }
-type Entry = Heading | Row
+type Entry = Heading | Row | { parent: Package; version: string; arch: string | null; index: number }
 function savedStars() {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem('pilot-stars') ?? '[]')
@@ -101,6 +102,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
   const [group, setGroup] = useState<Group>(discover ? 'none' : 'status')
   const [sort, setSort] = useState<Sort>('name')
   const [desc, setDesc] = useState(false)
+  const [expanded, expand] = useState(new Set<string>())
   const [closed, setClosed] = useState(new Set<string>())
   const [selected, select] = useState<string | null>(initialItem ?? null)
   const [marked, mark] = useState(new Set<string>())
@@ -112,7 +114,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
     () => packageRows(mergeMatches(library.items, results)),
     [library.items, results],
   )
-  const filtered = useMemo(
+  const matches = useMemo(
     () =>
       queryRows(
         index,
@@ -126,6 +128,11 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       ),
     [index, page, query, filters, stars, results],
   )
+  const combine = discover && group === 'none'
+  const { visible: filtered, related } = useMemo(
+    () => offers(matches, selected, combine),
+    [matches, selected, combine],
+  )
   const sorted = useMemo(() => sortRows(filtered, sort, desc, query), [filtered, sort, desc, query])
   const groups = useMemo(() => groupRows(sorted, group), [sorted, group])
   const entries = useMemo(() => {
@@ -134,10 +141,17 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
     groups.forEach((g, n) => {
       if (g.key)
         result.push({ ...g, color: group === 'status' ? `state-${g.key}` : series[n % series.length] })
-      if (!closed.has(g.key)) result.push(...g.entries)
+      if (!closed.has(g.key))
+        for (const row of g.entries) {
+          result.push(row)
+          if (expanded.has(row.item.key))
+            row.item.installations?.forEach((record, index) => {
+              result.push({ ...record, parent: row.item, index })
+            })
+        }
     })
     return result
-  }, [groups, closed, group])
+  }, [groups, closed, group, expanded])
   const shown = useMemo(() => entries.filter((e): e is Row => 'item' in e).map((e) => e.item), [entries])
   const reset = JSON.stringify([filters, query, sort, desc, group])
   const chosen = shown.find((p) => p.key === selected)
@@ -149,6 +163,13 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
   )
   const excluded = updates ? filtered.length - currentUpdates.length : 0
   const sync = library.sync.filter((request) => scope.some((c) => c.manager === owner(request)))
+  const checkable = scope.filter(
+    (c) =>
+      c.ready &&
+      c.manager.features?.includes('checkUpdates') &&
+      c.inventory?.packages.some((p) => !p.local && p.status !== 'multiple'),
+  )
+  const unchecked = checkable.some((c) => !c.inventory?.updatesChecked)
   const incomplete = scope.some(
     (c) => c.error || !c.ready || c.inventory?.warning || c.inventory?.ignored,
   )
@@ -171,7 +192,12 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       )
         return
       if (e.key === 'Escape') clearSelection()
-      if (e.key === 'Delete' && chosen?.actions.uninstall && !marked.size && !pending.has(chosen.key)) {
+      if (
+        e.key === 'Delete' &&
+        chosen?.actions.uninstall &&
+        (!checked.length || (checked.length === 1 && marked.has(chosen.key))) &&
+        !pending.has(chosen.key)
+      ) {
         e.preventDefault()
         submit([chosen.actions.uninstall])
       }
@@ -214,7 +240,8 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       mark(next)
       anchor.current = id
     } else {
-      select(id === selected ? null : id)
+      select(id === selected && marked.has(id) ? null : id)
+      if (!item.installations?.length) toggle(id)
       anchor.current = id
     }
   }
@@ -312,7 +339,18 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
         </button>
       )
     }
+    if ('parent' in entry)
+      return (
+        <div className="installation-record">
+          <span>
+            {t('安装记录', 'Installation')} {entry.index + 1}
+          </span>
+          <b>{entry.version}</b>
+          <span>{entry.arch ?? t('架构未知', 'Unknown architecture')}</span>
+        </div>
+      )
     const { item, status, size, updated } = entry
+    const variants = combine && item.instance ? (related.get(identity(item))?.length ?? 1) : 1
     const { installed: i, key: id } = item
     const checked = marked.has(id)
     const job = pending.get(id)
@@ -320,11 +358,27 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
       <div
         className={`package-row table-grid${selected === id ? ' selected' : ''}${checked ? ' marked' : ''}`}
       >
-        <CheckBox
-          checked={checked}
-          label={`${t('选择 ', 'Select ')}${item.name} · ${sourceLabel(item)}${i?.global ? t(' (全局)', ' (global)') : ''}`}
-          toggle={() => toggle(id)}
-        />
+        {item.installations?.length ? (
+          <button
+            type="button"
+            className="expand-records"
+            aria-expanded={expanded.has(id)}
+            aria-label={t(`查看 ${item.id} 的安装记录`, `Show installations for ${item.id}`)}
+            onClick={() => {
+              const next = new Set(expanded)
+              if (!next.delete(id)) next.add(id)
+              expand(next)
+            }}
+          >
+            {expanded.has(id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+        ) : (
+          <CheckBox
+            checked={checked}
+            label={`${t('选择 ', 'Select ')}${item.name} · ${sourceLabel(item)}${i?.global ? t(' (全局)', ' (global)') : ''}`}
+            toggle={() => toggle(id)}
+          />
+        )}
         <button
           type="button"
           className="row-hit"
@@ -337,7 +391,10 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
           title={`${sourceLabel(item)} · ${item.id}`}
           aria-pressed={selected === id}
           tabIndex={-1}
-          onClick={(e) => choose(item, e)}
+          onClick={(e) => {
+            choose(item, e)
+            if (variants > 1 && !prefs.inspector) void configure({ inspector: true })
+          }}
           onDoubleClick={() => {
             select(id)
             if (!prefs.inspector) void configure({ inspector: true })
@@ -347,6 +404,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
             <PackageIcon name={item.icon} />
             <b title={item.name}>{item.name}</b>
             {stars.has(id) && <Star className="star" size={13} fill="currentColor" />}
+            {item.installations?.length ? <small>×{item.installations.length}</small> : null}
             {i?.global && <small>{t('全局', 'Global')}</small>}
           </span>
           <span className="col-installed" title={i?.version}>
@@ -362,6 +420,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
             <span className="manager-tag" data-manager={item.manager.id}>
               {item.manager.name}
             </span>
+            {variants > 1 && <span className="source-name">+{variants - 1}</span>}
             {item.source && item.source.toLowerCase() !== item.manager.id && (
               <span className="source-name">{item.source}</span>
             )}
@@ -569,7 +628,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                     />
                   )}
                   <Tool
-                    label={t('取消多选', 'Clear selection')}
+                    label={t('取消多选', 'Clear checked rows')}
                     kind="quiet"
                     icon={X}
                     onClick={() => mark(new Set())}
@@ -651,6 +710,26 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
               submitted={!!search?.term}
               term={searchText(query)}
             />
+            {updates && !!checkable.length && (
+              <div className="library-notice registry-notice">
+                <Search size={14} />
+                <span title={checkable.map((c) => c.manager.name).join(', ')}>
+                  {unchecked
+                    ? t(
+                        '检查全局工具更新会将包名发送到对应的软件源。',
+                        'Checking global tools sends package names to their registries.',
+                      )
+                    : t('已检查全局工具的可用更新。', 'Checked global tools for available updates.')}
+                </span>
+                <Button
+                  kind="quiet"
+                  disabled={checkable.some((c) => c.busy || c.pending)}
+                  onClick={() => library.checkUpdates(scope)}
+                >
+                  {t('检查更新', 'Check for updates')}
+                </Button>
+              </div>
+            )}
             {filtered.length > 0 ? (
               <>
                 <div className="table-grid header-grid">
@@ -679,7 +758,13 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                   items={entries}
                   height={prefs.compact ? 28 : 34}
                   render={render}
-                  rowKey={(entry) => ('item' in entry ? entry.item.key : `group:${entry.key}`)}
+                  rowKey={(entry) =>
+                    'item' in entry
+                      ? entry.item.key
+                      : 'parent' in entry
+                        ? `record:${entry.parent.key}:${entry.index}`
+                        : `group:${entry.key}`
+                  }
                   reset={reset}
                   focusIndex={pos}
                   onKeyDown={keydown}
@@ -697,7 +782,9 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                       : incomplete
                         ? t('部分列表不可用', 'Some results are unavailable')
                         : updates
-                          ? t('所有软件包均为最新', 'Everything is up to date')
+                          ? unchecked
+                            ? t('尚未检查全局工具', 'Global tools have not been checked')
+                            : t('所有软件包均为最新', 'Everything is up to date')
                           : discover
                             ? t('输入名称或 ID 搜索软件', 'Search by app name or ID')
                             : t('还未安装软件包', 'No packages installed')
@@ -735,6 +822,11 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
             (chosen ? (
               <Inspector
                 item={chosen}
+                related={chosen.instance ? (related.get(identity(chosen)) ?? []) : []}
+                selectTarget={(key) => {
+                  if (key !== chosen.key && marked.has(chosen.key)) toggle(chosen.key)
+                  select(key)
+                }}
                 star={stars.has(chosen.key)}
                 toggleStar={() => toggleStar(chosen.key)}
                 onClose={() => select(null)}

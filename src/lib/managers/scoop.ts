@@ -31,16 +31,17 @@ export function scoopInventory(catalog: Catalog) {
     const status = statusOf(p)
     const actions: Capabilities = {}
     if (env.scoop && env.powershell && destination !== 'scoop') {
-      if (p.latest && p.supported) actions.download = { kind: 'download', id }
-      if (status === 'available' && !conflict) actions.install = { kind: 'install', id }
+      if (p.latest && p.supported) actions.download = { manager: 'scoop', kind: 'download', id }
+      if (status === 'available' && !conflict)
+        actions.install = { manager: 'scoop', kind: 'install', id }
       if (installed && !admin) {
-        if (status === 'update') actions.update = { kind: 'update', id }
-        if (installed.held) actions.unhold = { kind: 'unhold', id }
-        else actions.hold = { kind: 'hold', id }
+        if (status === 'update') actions.update = { manager: 'scoop', kind: 'update', id }
+        if (installed.held) actions.unhold = { manager: 'scoop', kind: 'unhold', id }
+        else actions.hold = { manager: 'scoop', kind: 'hold', id }
         if (installed.global || !globals.has(destination))
-          actions.reset = { kind: 'reset', id, version: null }
-        if (installed.previous.length) actions.cleanup = { kind: 'cleanup', id }
-        actions.uninstall = { kind: 'uninstall', id }
+          actions.reset = { manager: 'scoop', kind: 'reset', id, version: null }
+        if (installed.previous.length) actions.cleanup = { manager: 'scoop', kind: 'cleanup', id }
+        actions.uninstall = { manager: 'scoop', kind: 'uninstall', id }
       }
     }
     const warning: ManagedPackage['warning'] = !env.powershell
@@ -100,6 +101,8 @@ function preview(req: Request & { kind: PackageAction }) {
 
 export const scoop: PackageManager = {
   id: 'scoop',
+  ecosystem: 'scoop',
+  features: ['buckets', 'scoopfile', 'cache'],
   name: 'Scoop',
   guide: { kind: 'guide' },
   describe: (t) => t('本地清单、软件源和下载缓存', 'Local manifests, buckets and download cache'),
@@ -110,9 +113,9 @@ export const scoop: PackageManager = {
     catalog.buckets.map((bucket) => ({
       ...bucket,
       manager: scoop,
-      remove: { kind: 'removeBucket', name: bucket.name },
+      remove: { manager: 'scoop', kind: 'removeBucket', name: bucket.name },
     })),
-  sync: { kind: 'sync' },
+  sync: { manager: 'scoop', kind: 'sync' },
   operations: {
     install: (req) => ({ action: 'install', command: preview(req) }),
     update: (req) => ({ action: 'update', command: preview(req) }),
@@ -183,6 +186,6 @@ export const scoop: PackageManager = {
   },
   details: {
     label: (t) => t('查看清单', 'View manifest'),
-    read: (client, id) => client.manifest(id),
+    read: (client, id) => client.details('scoop', id),
   },
 }

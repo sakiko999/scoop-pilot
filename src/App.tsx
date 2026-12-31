@@ -396,7 +396,7 @@ export function App({ initial }: { initial: Initial }) {
       show(dialog)
       const render = (result: { text?: string; error?: string }) =>
         show((current) => (current === dialog ? { ...dialog, ...result } : current))
-      void reader.read(client, item.id).then(
+      void reader.read(client, item.id, item.instance).then(
         (text) =>
           render(
             text.trim() ? { text } : { error: t('未读取到软件详情', 'No package details returned') },
@@ -535,9 +535,32 @@ export function App({ initial }: { initial: Initial }) {
                   ))}
                 </>
               ) : (
-                dialog.requests.map((request) => (
-                  <code key={JSON.stringify(request)}>{command(request)}</code>
-                ))
+                dialog.requests.map((request) => {
+                  const target = request.instance
+                    ? library.connected.find(
+                        (c) =>
+                          c.manager.id === request.manager &&
+                          c.inventory?.instance?.key === request.instance,
+                      )?.inventory
+                    : undefined
+                  const path =
+                    target?.packages.find((p) => p.key === requestKey(request))?.installed?.location ??
+                    target?.instance?.root
+                  return (
+                    <div key={JSON.stringify(request)}>
+                      <code>{command(request)}</code>
+                      {request.instance && (
+                        <small className="review-path">
+                          {path ??
+                            t(
+                              '安装位置已变更，请重新选择。',
+                              'Installation changed. Choose the target again.',
+                            )}
+                        </small>
+                      )}
+                    </div>
+                  )
+                })
               )}
             </div>
           )}
@@ -592,7 +615,8 @@ export function App({ initial }: { initial: Initial }) {
             ))}
           </div>
           <p>
-            {t('组合搜索示例', 'Example search')} <code>manager:scoop bucket:main is:held</code>
+            {t('组合搜索示例', 'Example search')} <code>manager:scoop bucket:main is:held</code> ·{' '}
+            <code>ecosystem:npm typescript</code>
           </p>
         </Modal>
       )}

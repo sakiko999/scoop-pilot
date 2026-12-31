@@ -44,7 +44,7 @@ Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typesc
 
 - 在 [Rust 注册表](../crates/scoop-engine/src/managers/mod.rs)声明稳定 ID 并实现 `PackageManager`。复用已有 `Action`，为可写操作实现来源校验、目标冲突检查、执行和结果验证，按需提供搜索或详情。对仅支持读取的适配器拒绝写入。
 - 对 npm 兼容的全局工具，参考 [JavaScript 适配器](../crates/scoop-engine/src/managers/javascript.rs)复用包名、元数据和版本解析，单独实现 CLI 探测、路径解析、安装清单和命令参数。不同仓库之间不能替换搜索结果。
-- 在[前端注册表](../src/lib/managers/index.ts)加入适配器。`features` 声明附加能力。管理器可以共享动作名，必须使用唯一的管理器 ID。命令字符串用于预览和复制，原生端根据结构化请求自行构造参数。
+- 在[前端注册表](../src/lib/managers/index.ts)加入适配器。`features` 声明附加能力。例如 `prefetch` 表示支持 MDM 或 GHProxy 的安装包预下载，适配器负责选定文件、提供原始校验值并将验证后的文件交给原生工具。管理器可以共享动作名，必须使用唯一的管理器 ID。命令字符串用于预览和复制，原生端根据结构化请求自行构造参数。
 - 增加独立的[预览数据](../src/preview/developer.ts)、[适配器测试](../tests/developer.test.ts)及[界面回归](../tests/developer.spec.ts)。用 `node scripts/global-smoke.mjs` 验证真实工具。脚本在临时目录启动本机测试仓库，安装两个版本，模拟 npm 切换目录，检查同名包隔离并清理。请确保本机可调用 npm、pnpm、Bun、Cargo 和 tar。
 
 更多构建与验证命令见 [README](../README.md#开发与验证)。

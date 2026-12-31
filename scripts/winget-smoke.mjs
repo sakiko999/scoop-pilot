@@ -109,6 +109,8 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
       await dialog.getByRole('button', { name: '确认', exact: true }).click()
     })
   try {
+    await page.getByRole('combobox', { name: '下载方式' }).selectOption('native')
+    await waitFor(async () => (await invoke('settings')).backend === 'native', 'native downloads')
     const field = page.locator('#proxy-url')
     const before = await invoke('settings')
     await field.fill(proxy.base)
@@ -178,6 +180,34 @@ export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, scree
     await action('uninstall', '卸载')
     await button(id).waitFor({ state: 'hidden', timeout: 100000 })
     assert.equal(pkg(await query()), undefined)
+    // Test WinGet using the real MDM directly, with no GitHub proxy. Return
+    // to the window's settings before testing the corrupt mirror response.
+    const cli = process.env.PILOT_MDM
+    assert.ok(cli)
+    const saved = await invoke('settings')
+    const previousCli = (await invoke('catalog')).environment.mdm
+    await invoke('configure', {
+      settings: { ...saved, backend: 'mdm', mode: 'cli', cli, proxy: 'none', ghproxyEnabled: false },
+    })
+    await waitFor(async () => (await invoke('catalog')).environment.mdm === cli, 'WinGet MDM discovery')
+    const hits = proxy.hits.length
+    await invoke('manager_search', { manager, query: id })
+    const direct = await run('install', () =>
+      invoke('enqueue', { requests: [{ manager, kind: 'install', id }] }),
+    )
+    verified(direct)
+    assert.ok(direct.logs.includes('Downloader · MDM CLI'))
+    assert.ok(direct.logs.some((v) => v.includes('Direct (GHProxy off)')))
+    assert.equal(proxy.hits.length, hits)
+    assert.equal(pkg(await query())?.version, pkg(result).version)
+    await run('uninstall', () => invoke('enqueue', { requests: [{ manager, kind: 'uninstall', id }] }))
+    assert.equal(pkg(await query()), undefined)
+    await invoke('configure', { settings: saved })
+    await waitFor(
+      async () => (await invoke('catalog')).environment.mdm === previousCli,
+      'restore prior downloader',
+    )
+    console.log('Verified direct MDM transfer, SHA-256 and WinGet cache reuse with GHProxy off')
     await page.locator('nav [data-page="discover"]').click()
     await search.fill(id)
     await search.press('Enter')

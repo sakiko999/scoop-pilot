@@ -78,16 +78,20 @@ GHProxy 默认关闭。打开「设置 → GitHub 下载加速」，核对预填
 - 「测试连接」通过当前输入的前缀下载本项目的 [174 字节校验文件](https://github.com/sakiko999/scoop-pilot/releases/download/v0.1.0/SHA256SUMS.txt)，校验 SHA-256 并显示耗时。测试不会保存或启用地址。连通性和大文件速度可能随网络环境改变。
 - 开启时会保存当前地址。之后更换前缀请点击「保存地址」。关闭开关后会保留地址。加速用于后续任务，不修改系统代理、Git 远程地址、软件源或原始清单。
 - 支持公开的 GitHub Release、归档和原始文件，包括 `raw.githubusercontent.com` 与 `codeload.github.com`。只处理带 SHA-256 或 SHA-512 的静态下载，不转发含账号、签名查询参数或令牌的地址。Git 克隆、软件源同步、依赖项和安装脚本自行发起的下载仍由原工具处理。
-- Scoop 预下载使用所选的 MDM，或在使用 Scoop 原生下载及自动模式未检测到 MDM 时调用系统 curl。验证通过后按原始 URL 写入缓存。WinGet 通过 `winget show` 查找安装器 URL 和 SHA-256，用系统 curl 预下载至本次任务的临时目录。WinGet 会自行选择安装器并[再次校验](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/Workflows/DownloadFlow.cpp)，必要时重新下载。
+- 命中代理地址时，预下载使用所选的 MDM，未启用 MDM 时使用系统 curl。Scoop 验证通过后按原始 URL 写入缓存。WinGet 通过 `winget show` 查找安装器 URL 和 SHA-256，预下载至本次任务的临时目录。WinGet 会自行选择安装器并[再次校验](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/Workflows/DownloadFlow.cpp)，必要时重新下载。
 - 地址不适用、传输失败或哈希不匹配时，程序会跳过或丢弃代理文件并尝试原下载方式。可在「任务」查看 GHProxy 命中、校验和回退记录。用户主动取消会终止任务。
 
-## Scoop 下载引擎
+## 预下载与原生下载
 
-默认优先尝试 [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) 预下载，无法使用时交给 Scoop。可在设置中指定仅使用 Scoop 或仅使用 MDM 预下载。MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌面端。连接数、代理、DNS 和适配器选项用于 CLI。
+Scoop 与 WinGet 共用下载设置。自动模式优先尝试 [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) 预下载，无法确定安装器、下载或校验失败时交回包管理器处理。「包管理器原生」关闭 MDM。「仅 MDM」在预下载失败时停止任务，安装 MDM 自身时用原生方式。可从任务日志查看下载器、代理命中、哈希校验和回退原因。
+
+关闭 GHProxy 时仍可使用 MDM。WinGet 支持具有明确 SHA-256 的公开 HTTPS 安装器，包括厂商 CDN 地址。带凭据、查询参数或片段的 URL 不参与 WinGet 预下载。npm、pnpm、Bun 和 Cargo 继续通过自身的仓库和下载流程获取软件包。
+
+MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌面端。连接数、代理、DNS 和适配器选项用于 CLI。
 
 若选择 IPC，请启动 MDM 桌面版。MDM 的 `--headless` 服务器模式会忽略指定的临时保存目录，适合无窗口运行的方式是使用默认的 CLI。启动桌面版之后执行 `misterdownloadmanager-cli api on`，关闭接口用 `misterdownloadmanager-cli api off`。这会允许本机持有会话令牌的客户端查看和管理下载。Scoop Pilot 不会替你开启该接口，只向本机回环地址发送请求。支持 Scoop 安装的便携版、程序旁的 `data`、默认用户配置目录和自定义的绝对路径 `MDM_DATA_DIR`。如果指定了自定义目录，只连接该实例。可在启动 MDM 后按 F5 重新检测。
 
-引擎按当前架构读取 URL 和哈希，验证临时文件后写入 Scoop 缓存。安装脚本、依赖、解压、链接和持久化目录仍由 Scoop 管理。速度图展示 MDM 最近 60 秒报告的速度，其他曲线按本地文件修改时间统计近 30 天的分布。悬停可查看指标含义。
+引擎按当前架构读取 URL 和哈希，验证临时文件后写入 Scoop 缓存。安装脚本、依赖、解压、链接和持久化目录仍由 Scoop 管理。速度图展示最近 60 秒的预下载速度，其他曲线按本地文件修改时间统计近 30 天的分布。悬停可查看指标含义。
 
 ## 开发与验证
 
@@ -116,7 +120,7 @@ npm run test:ui
 - `src` 包含 React 界面、虚拟列表、查询逻辑和隔离的预览数据。`src/lib/managers` 负责注册管理器、统一数据模型和操作，详见[扩展包管理器](docs/package-managers.md)。
 - 已安装 npm、pnpm、Bun、Cargo 和 tar 时，可运行 `node scripts/global-smoke.mjs`。Windows CI 也会使用这些真实 CLI，对本机回环测试仓库进行查询、安装、升级、卸载和跨管理器隔离验证。成品窗口还会从旧设置启用这四个管理器，切换同名包的安装目标、核对确认框中的目录，再批量升级并单独卸载 npm 的副本。
 - Windows CI 在临时目录放置固定版本的 Scoop 和按 [Extras 清单](https://github.com/ScoopInstaller/Extras/blob/c9849b1d2d9e2f4ef8ad956615e5df51e74b874f/bucket/misterdownloadmanager.json) 校验的便携版 MDM，用回环地址提供带哈希的测试包，通过 WebView2 驱动编译后的窗口，验证 CLI 预下载、缓存复用、安装、锁定、运行中 MDM 的 IPC 升级流程、清理和卸载。测试实例使用独立数据目录并关闭远程控制。桌面流程使用 PowerShell 7，独立的真实 Scoop 队列测试通过 Windows PowerShell 5.1 验证原生下载、失败重试和本地版本切换。浏览器回归测试独立运行。
-- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
+- WinGet 集成测试限定在临时 GitHub 托管的 Windows x64 运行器上。测试使用社区源便携包 `sharkdp.hexyl`，先检查是否已安装，再通过 WebView2 验证查询、许可、锁定、解锁、升级、卸载和重新安装。最后一次批量卸载只勾选 Scoop 测试包和 WinGet 测试包，核对两条命令和各自结果。另行关闭 GHProxy 验证 MDM 直连预下载和 WinGet 缓存复用。回环服务只转发指定项目的 GitHub 安装包，验证哈希正确时的复用和错误时的回退。CI 不依赖公共 GHProxy 服务。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。
 
 ## 许可

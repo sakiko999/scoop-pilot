@@ -329,6 +329,19 @@ impl Transfer<'_> {
     }
 }
 
+/// Both CLI-backed and manifest-backed providers use the same download policy.
+/// Forced MDM must report an unavailable downloader instead of silently falling back.
+pub(crate) fn enabled(env: &Environment, settings: &Settings) -> bool {
+    match settings.backend {
+        crate::Backend::Native => false,
+        crate::Backend::Mdm => true,
+        crate::Backend::Auto => match settings.mode {
+            Mode::Cli => env.mdm.is_some(),
+            Mode::Ipc => env.ipc,
+        },
+    }
+}
+
 /// An attempt owns its staging directory. Retrying a rejected mirror must
 /// never resume the previous bytes, even for the same nominal filename.
 pub(crate) fn fetch_verified(
@@ -340,7 +353,6 @@ pub(crate) fn fetch_verified(
     stop: &AtomicBool,
     emit: &mut dyn FnMut(Event),
 ) -> Result<(), String> {
-    use crate::Backend;
     process::checked(stop)?;
     let parent = target.parent().ok_or("Missing download directory")?;
     let temp = tempfile::Builder::new()
@@ -356,13 +368,14 @@ pub(crate) fn fetch_verified(
         checksum,
         stop,
     };
-    let native = settings.backend == Backend::Scoop
-        || (settings.backend == Backend::Auto
-            && match settings.mode {
-                Mode::Cli => env.mdm.is_none(),
-                Mode::Ipc => !env.ipc,
-            });
-    if native {
+    let mdm = enabled(env, settings);
+    let transport = match (mdm, settings.mode) {
+        (false, _) => "curl",
+        (true, Mode::Cli) => "MDM CLI",
+        (true, Mode::Ipc) => "MDM IPC",
+    };
+    emit(Event::Log(format!("Downloader · {transport}")));
+    if !mdm {
         crate::ghproxy::download(url, &file, stop, emit)?;
     } else {
         match settings.mode {
@@ -399,12 +412,7 @@ pub(crate) fn prefetch(
     }
     let version = package.latest.as_deref().ok_or("Missing version")?;
     fs::create_dir_all(&env.cache).map_err(|e| e.to_string())?;
-    let mdm = settings.backend != Backend::Scoop
-        && (settings.backend == Backend::Mdm
-            || match settings.mode {
-                Mode::Cli => env.mdm.is_some(),
-                Mode::Ipc => env.ipc,
-            });
+    let mdm = enabled(env, settings);
     let mut native_needed = false;
     for (index, (raw, hash)) in package.downloads.iter().enumerate() {
         process::checked(stop)?;

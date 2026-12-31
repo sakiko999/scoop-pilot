@@ -81,7 +81,7 @@ export type Operation = {
 export type Handlers = {
   [K in Request['kind']]?: (request: Request & { kind: K }) => Operation
 }
-export type Feature = 'scoopfile' | 'cache' | 'buckets' | 'installMdm' | 'checkUpdates'
+export type Feature = 'scoopfile' | 'cache' | 'buckets' | 'installMdm' | 'checkUpdates' | 'prefetch'
 
 export type PackageManager = {
   ecosystem: string

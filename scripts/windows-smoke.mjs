@@ -310,6 +310,7 @@ try {
   // With MDM disabled, the inbox curl must also be able to populate the
   // canonical cache entry. Delete just this fixture before the MDM test.
   await invoke('configure', { settings: { ...settings, backend: 'scoop' } })
+  assert.equal((await invoke('settings')).backend, 'native', 'Legacy downloader preference')
   const native = await run('download', () =>
     invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] }),
   )

@@ -373,7 +373,7 @@ mod tests {
             "expected".into(),
         );
         let settings = Settings {
-            backend: Backend::Scoop,
+            backend: Backend::Native,
             ghproxy_url: Some(prefix),
             ghproxy_enabled: true,
             ..Settings::default()

@@ -29,7 +29,7 @@ export type Settings = {
   refreshMinutes: number
   disabledManagers: string[]
   root: string | null
-  backend: 'auto' | 'scoop' | 'mdm'
+  backend: 'auto' | 'native' | 'mdm'
   mode: 'cli' | 'ipc'
   connections: number
   ghproxyEnabled: boolean

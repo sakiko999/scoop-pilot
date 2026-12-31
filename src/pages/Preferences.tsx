@@ -318,6 +318,10 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
   } = usePilot()
   const env = catalog.environment
   const mdmProvider = library.provider('installMdm')
+  const downloaders = library.connections
+    .filter((c) => c.manager.features?.includes('prefetch'))
+    .map((c) => c.manager.name)
+    .join(' / ')
   const [savingManager, setSavingManager] = useState(false)
   const toggles: [
     keyof Pick<
@@ -540,8 +544,8 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
             <Setting
               label={t('下载方式', 'Downloader')}
               detail={t(
-                '自动模式优先使用 MDM，无法预下载时交由 Scoop 处理。',
-                'Auto prefers MDM and falls back to Scoop when prefetching is unavailable.',
+                `适用于 ${downloaders}。自动模式优先使用 MDM，预下载失败时由包管理器接管。`,
+                `Applies to ${downloaders}. Auto prefers MDM and falls back to the package manager if prefetching fails.`,
               )}
             >
               <Select
@@ -550,12 +554,12 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                 onChange={(s) => void configure({ backend: s as Settings['backend'] })}
                 options={[
                   ['auto', t('自动', 'Auto')],
-                  ['scoop', t('Scoop 原生', 'Scoop native')],
+                  ['native', t('包管理器原生', 'Manager default')],
                   ['mdm', t('仅 MDM', 'MDM only')],
                 ]}
               />
             </Setting>
-            {prefs.backend !== 'scoop' && (
+            {prefs.backend !== 'native' && (
               <Setting
                 label={t('MDM 连接方式', 'MDM connection')}
                 detail={

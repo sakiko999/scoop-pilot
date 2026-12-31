@@ -102,7 +102,7 @@ function preview(req: Request & { kind: PackageAction }) {
 export const scoop: PackageManager = {
   id: 'scoop',
   ecosystem: 'scoop',
-  features: ['buckets', 'scoopfile', 'cache'],
+  features: ['buckets', 'scoopfile', 'cache', 'prefetch'],
   name: 'Scoop',
   describe: (t) => t('本地清单、软件源和下载缓存', 'Local manifests, buckets and download cache'),
   ready: (env) => !!env.powershell,

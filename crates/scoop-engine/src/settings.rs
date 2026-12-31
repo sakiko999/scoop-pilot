@@ -32,8 +32,8 @@ pub enum Backend {
     #[default]
     #[serde(alias = "AutoMdm")]
     Auto,
-    #[serde(alias = "ScoopNative")]
-    Scoop,
+    #[serde(alias = "ScoopNative", alias = "scoop")]
+    Native,
     #[serde(alias = "MdmOnly")]
     Mdm,
 }
@@ -274,6 +274,15 @@ mod tests {
     }
 
     #[test]
+    fn legacy_native_downloader_is_a_manager_independent_choice() {
+        for value in ["ScoopNative", "scoop", "native"] {
+            let backend: Backend = serde_json::from_value(serde_json::json!(value)).unwrap();
+            assert_eq!(backend, Backend::Native);
+            assert_eq!(serde_json::to_string(&backend).unwrap(), r#""native""#);
+        }
+    }
+
+    #[test]
     fn a_missing_cli_can_be_replaced_without_blocking_unrelated_changes() {
         let dir = tempfile::tempdir().unwrap();
         let old = Settings {
@@ -282,7 +291,7 @@ mod tests {
         };
         assert!(old.save(dir.path()).is_err());
         let changed = Settings {
-            backend: Backend::Scoop,
+            backend: Backend::Native,
             theme: Theme::Dark,
             ..old.clone()
         };

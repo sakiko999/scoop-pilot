@@ -272,7 +272,7 @@ impl Action {
                 if matches!(
                     self,
                     Self::Install { .. } | Self::Update { .. } | Self::Download { .. }
-                ) && (settings.backend != Backend::Scoop || settings.ghproxy_enabled)
+                ) && (mdm::enabled(env, settings) || settings.ghproxy_enabled)
                 {
                     let package = self.package(catalog)?;
                     match mdm::prefetch(env, settings, package, cancel, emit) {

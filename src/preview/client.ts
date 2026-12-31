@@ -27,7 +27,9 @@ export function previewClient(mode: Mode): Client {
   const service = (manager: string) => (manager === 'winget' ? winget : developer)
   let settings = { ...baseSettings }
   try {
-    settings = { ...settings, ...JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}') }
+    const saved = JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}')
+    if (saved.backend === 'scoop') saved.backend = 'native'
+    settings = { ...settings, ...saved }
   } catch {}
   const t = (zh: string, en: string) => (settings.language === 'zh-CN' ? zh : en)
   let jobs: Task[] = []

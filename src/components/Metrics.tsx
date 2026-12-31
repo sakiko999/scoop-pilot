@@ -181,7 +181,7 @@ export function Metrics() {
       color: 'pink',
       values: speeds,
       click: () => go('tasks'),
-      hint: t('最近 60 秒 MDM 报告的下载速度', 'MDM transfer speed over the last 60 seconds'),
+      hint: t('最近 60 秒的预下载速度', 'Prefetch speed over the last 60 seconds'),
     },
   ]
   return (

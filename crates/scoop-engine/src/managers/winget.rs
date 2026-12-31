@@ -2,7 +2,7 @@
 use super::{Index, Installation, Inventory, PackageManager, Record};
 use crate::{Action as Change, Catalog};
 use crate::{
-    Environment, Request, Settings, ghproxy,
+    Backend, Environment, Request, Settings, ghproxy,
     mdm::{self, Event},
     now, process, valid_name,
 };
@@ -101,6 +101,14 @@ impl PackageManager for WinGet {
         emit: &mut dyn FnMut(Event),
     ) -> Result<(), String> {
         let (verb, id) = operation(req)?;
+        // Installing the downloader itself must work when it isn't installed yet.
+        if matches!(req.action, Change::InstallMdm) {
+            let bootstrap = Settings {
+                backend: Backend::Native,
+                ..settings.clone()
+            };
+            return run(&catalog.environment, verb, id, &bootstrap, stop, emit);
+        }
         run(&catalog.environment, verb, id, settings, stop, emit)
     }
 }
@@ -618,7 +626,12 @@ fn installer<'a>(detail: &'a str, id: &str) -> Option<Installer<'a>> {
                 return None;
             }
             let url = field(previous)?;
-            if !url.starts_with("https://") {
+            let parsed = crate::web_address(url)?;
+            if !url.starts_with("https://")
+                || parsed.query().is_some()
+                || parsed.fragment().is_some()
+                || url.chars().any(char::is_whitespace)
+            {
                 return None;
             }
             found = Some(Installer { version, url, hash });
@@ -632,19 +645,27 @@ fn installer<'a>(detail: &'a str, id: &str) -> Option<Installer<'a>> {
 /// downloads. Keep this directory private to this child and let WinGet
 /// decide whether the file still matches its own installer selection.
 fn stage(
-    exe: &Path,
+    env: &Environment,
     id: &str,
     settings: &Settings,
     stop: &AtomicBool,
     emit: &mut dyn FnMut(Event),
-) -> Result<Option<tempfile::TempDir>, String> {
-    let detail = show(exe, id, stop)?;
-    let Some(entry) = installer(&detail, id) else {
-        return Ok(None);
-    };
+) -> Result<tempfile::TempDir, String> {
+    let detail = show(executable(env)?, id, stop)?;
+    let entry =
+        installer(&detail, id).ok_or("Cannot identify a unique public installer and SHA-256")?;
     let checksum = format!("sha256:{}", entry.hash.to_ascii_lowercase());
-    let Some(url) = ghproxy::mirror(settings, entry.url, &checksum) else {
-        return Ok(None);
+    let mirror = ghproxy::mirror(settings, entry.url, &checksum);
+    if mirror.is_none() && !mdm::enabled(env, settings) {
+        return Err("Installer URL is not eligible for GHProxy".into());
+    }
+    let url = mirror.as_deref().unwrap_or(entry.url);
+    let route = if mirror.is_some() {
+        "GHProxy"
+    } else if settings.ghproxy_enabled {
+        "Direct (GHProxy not applicable)"
+    } else {
+        "Direct (GHProxy off)"
     };
     let temp = tempfile::Builder::new()
         .prefix("pilot-winget-")
@@ -657,17 +678,16 @@ fn stage(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(entry.hash);
     emit(Event::Log(format!(
-        "GHProxy · {} · {id} {}",
-        ghproxy::origin(&url),
+        "{route} · {} · {id} {}",
+        ghproxy::origin(url),
         entry.version
     )));
-    ghproxy::download(&url, &file, stop, emit)?;
-    mdm::verify(&file, &checksum, stop)?;
+    mdm::fetch_verified(env, settings, url, &file, &checksum, stop, emit)?;
     process::checked(stop)?;
-    emit(Event::Log(
-        "GHProxy · SHA-256 verified · staged for WinGet".into(),
-    ));
-    Ok(Some(temp))
+    emit(Event::Log(format!(
+        "{route} · SHA-256 verified · staged for WinGet"
+    )));
+    Ok(temp)
 }
 
 pub(crate) fn run(
@@ -682,13 +702,19 @@ pub(crate) fn run(
     let args = arguments(action, id)?;
     let mut cmd = Command::new(exe);
     cmd.args(&args);
-    let staging = if settings.ghproxy_enabled && matches!(action, Action::Install | Action::Upgrade)
+    let mdm = mdm::enabled(env, settings);
+    let staging = if (settings.ghproxy_enabled || mdm)
+        && matches!(action, Action::Install | Action::Upgrade)
     {
-        match stage(exe, id, settings, stop, emit) {
-            Ok(dir) => dir,
+        match stage(env, id, settings, stop, emit) {
+            Ok(dir) => Some(dir),
             Err(e) => {
                 process::checked(stop)?;
-                emit(Event::Log(format!("GHProxy → WinGet · {e}")));
+                if settings.backend == Backend::Mdm {
+                    return Err(e);
+                }
+                let from = if mdm { "MDM" } else { "GHProxy" };
+                emit(Event::Log(format!("{from} → WinGet · {e}")));
                 None
             }
         }
@@ -697,6 +723,8 @@ pub(crate) fn run(
     };
     if let Some(temp) = &staging {
         cmd.env("TMP", temp.path()).env("TEMP", temp.path());
+    } else if matches!(action, Action::Install | Action::Upgrade) {
+        emit(Event::Log("Downloader · WinGet".into()));
     }
     process::checked(stop)?;
     emit(Event::Executing);
@@ -946,6 +974,85 @@ mod tests {
         assert_eq!(list.packages[1].id, "Long.IdThatDoesNotFitInTheColumn");
         assert!(list.packages.iter().all(|p| p.available.is_none()))
     }
+    #[cfg(unix)]
+    #[test]
+    fn direct_mdm_staging_verifies_bytes_and_respects_policy_and_cancellation() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let mut env = Environment::at(temp.path());
+        env.windows = true;
+        let shim = |name: &str, commands: &str| {
+            let path = temp.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\nset -eu\n{commands}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let winget = shim(
+            "winget",
+            r#"
+hash=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+if [ "$1" = show ]; then
+  printf 'Tool [Org.Tool]\nVersion: 1.0\nURL: https://vendor.invalid/tool.zip\nInstaller SHA256: %s\n' "$hash"
+elif [ -f "${TMP:-}/WinGet/Org.Tool.1.0/$hash" ]; then
+  test "$(cat "$TMP/WinGet/Org.Tool.1.0/$hash")" = test
+  echo staged
+else
+  echo native
+fi
+"#,
+        );
+        env.tools.insert(crate::ManagerId::Winget, winget);
+        env.mdm = Some(shim(
+            "mdm",
+            r#"
+test "$3" = "https://vendor.invalid/tool.zip"
+printf 'test' > "$5"
+"#,
+        ));
+        let invoke = |env: &Environment, backend: Backend, cancelled: bool| {
+            let mut logs = Vec::new();
+            let result = run(
+                env,
+                Action::Install,
+                "Org.Tool",
+                &Settings {
+                    backend,
+                    ..Settings::default()
+                },
+                &AtomicBool::new(cancelled),
+                &mut |event| {
+                    if let Event::Log(line) = event {
+                        logs.push(line);
+                    }
+                },
+            );
+            (result, logs.join("\n"))
+        };
+        let (result, logs) = invoke(&env, Backend::Auto, false);
+        result.unwrap();
+        assert!(
+            logs.contains("Downloader · MDM CLI")
+                && logs.contains("SHA-256 verified")
+                && logs.ends_with("staged"),
+            "{logs}"
+        );
+        let (result, logs) = invoke(&env, Backend::Native, false);
+        result.unwrap();
+        assert!(!logs.contains("MDM") && logs.ends_with("native"), "{logs}");
+        env.mdm = Some(shim("bad", r#"printf 'bad' > "$5""#));
+        let (result, logs) = invoke(&env, Backend::Auto, false);
+        result.unwrap();
+        assert!(
+            logs.contains("MDM → WinGet · Checksum mismatch") && logs.ends_with("native"),
+            "{logs}"
+        );
+        let (result, logs) = invoke(&env, Backend::Mdm, false);
+        assert!(result.unwrap_err().contains("Checksum mismatch") && !logs.contains("> winget"));
+        let (result, logs) = invoke(&env, Backend::Auto, true);
+        assert_eq!(result.unwrap_err(), "Cancelled");
+        assert!(!logs.contains("> winget"));
+    }
+
     #[test]
     fn parse_installer_requires_an_exact_package_and_checksum_pair() {
         let url = "https://github.com/owner/tool/releases/download/v2/installer.zip";
@@ -960,7 +1067,24 @@ mod tests {
             assert!(installer(&text, "Another.Tool").is_none());
             assert!(installer(&text.replace("2.0", "..\\tool"), "Org.Tool").is_none());
             assert!(installer(&text.replace("FFF", "F"), "Org.Tool").is_none());
-            assert!(installer(&text.replace(url, "unknown"), "Org.Tool").is_none());
+            let direct = "https://downloads.example.org/tool.exe";
+            assert_eq!(
+                installer(&text.replace(url, direct), "Org.Tool")
+                    .unwrap()
+                    .url,
+                direct
+            );
+            for invalid in [
+                "unknown",
+                "http://example.org/a",
+                "https://test@host.invalid/file",
+                "https://example.org/file?token=secret",
+                "https://example.org/a#private",
+                "https://example.org/a b",
+            ] {
+                assert!(installer(&text.replace(url, invalid), "Org.Tool").is_none());
+            }
+            assert!(installer(&format!("{text}{text}"), "Org.Tool").is_none());
         }
     }
 }

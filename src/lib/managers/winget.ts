@@ -64,7 +64,7 @@ const download = (action: 'install' | 'upgrade', id: string) =>
 export const winget: PackageManager = {
   id: 'winget',
   ecosystem: 'winget',
-  features: ['installMdm'],
+  features: ['installMdm', 'prefetch'],
   name: 'WinGet',
   describe: (t) =>
     t(

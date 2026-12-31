@@ -25,6 +25,12 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 - 启动后在后台读取软件清单，窗口会记住上次退出时的尺寸和最大化状态。沿用 `%APPDATA%\scoop-pilot` 中的语言、主题、下载参数和窗口尺寸。收藏、分组和扩展列保存在 `workspace.json`。旧版网页存储中的收藏不会自动导入。
 - 按 `Ctrl+F` 搜索，`Ctrl+1`、`Ctrl+2`、`Ctrl+3` 切换已安装、全部软件包和可更新范围，`Ctrl+J` 打开下载面板。`F5` 刷新，`F1` 查看快捷键。使用 `--opaque-window` 禁用窗口材质，`--demo` 打开交互预览。通过 `--diagnostics` 启动时会向标准错误输出启动进度，适合排查窗口加载问题。
 
+### Windows 缩放和文字大小
+
+- 在「设置 → 系统 → 显示」里调节缩放。把窗口拖到缩放比例不同的显示器时，GPUI 按目标屏幕的 DPI 重新绘制。窗口大小以逻辑像素保存。
+- 在 Windows 11 的「设置 → 辅助功能 → 文本大小」中调整[文字大小](https://learn.microsoft.com/zh-cn/windows/apps/design/input/text-scaling)并点「应用」。Scoop Pilot 会跟随 100% 到 225% 的设置，已打开的窗口和弹窗也会更新。搜索词和勾选项会保留。
+- 空间有限时，软件包的版本和状态移到第二行。点「排序」可更改排序，勾选软件包后可用「…」展开更多批量操作。任务与下载页可以在列表和详情之间切换。
+
 ## 统一管理软件
 
 打开「软件包」就能看到已安装的软件。用列表左上角的范围菜单切换「已安装」「全部软件包」「可更新」，或直接点「可更新」。切换时会保留关键词、管理器筛选和排序，并清除多选。
@@ -132,6 +138,7 @@ cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --
 - [桌面程序](crates/scoop-desktop/src/main.rs)用 GPUI 和 [GPUI Component](https://github.com/longbridge/gpui-kit) 实现原生窗口、虚拟列表、输入和弹窗。Windows 托盘、单实例唤醒、窗口置顶和材质由 [host](crates/scoop-desktop/src/host/windows.rs) 处理。
 - [引擎](crates/scoop-engine/src/lib.rs)负责检测安装环境、读取清单、验证请求、串行执行任务和记录传输。界面直接调用 Rust 接口，后台读取按管理器独立调度。[扩展包管理器](docs/package-managers.md)介绍了请求如何绑定到管理器、软件源和安装位置。
 - `ui-test` 仅供自动验收使用。原生窗口测试派发键盘和鼠标事件，读取平台渲染结果并保存 PNG。正式可执行文件不带此功能。文中的界面截图使用预览数据。
+- 单独验证缩放可运行 `cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --test-scaling --snapshots artifacts/scaling`。测试在预览窗口内切换文字倍率、缩小窗口，用键盘和鼠标检查搜索、多选、弹窗和滚动。在 Windows 上还会验证 PerMonitorV2，向测试窗口发送 `WM_DPICHANGED`，核对渲染尺寸及物理坐标点击结果，并从 `UISettings` 重新读取系统文字倍率。测试不会修改系统设置。
 - 集成测试脚本使用 Node.js 24，直接运行即可。已安装 npm、pnpm、Bun、Cargo 和 tar 时，可执行 `node scripts/global-smoke.mjs`。测试在临时目录中使用本地仓库，验证查询、安装、更新、卸载和路径隔离。
 - Windows CI 在一次性的 GitHub 托管 Windows x64 运行器上创建独立的 Scoop 目录，通过 GPUI 窗口安装与卸载本地测试包，同时核对实际文件、列表状态和任务日志。引擎测试另行覆盖 WinGet、MDM、GHProxy、包校验、缓存复用、预下载失败回退、版本切换和批量操作。验证通过后构建便携 ZIP 和 SHA-256 校验文件。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。

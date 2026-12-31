@@ -3,7 +3,7 @@
 use crate::scale::TextScale;
 pub(crate) use crate::scale::text_px;
 use gpui::{prelude::*, *};
-use gpui_component::tooltip::Tooltip;
+use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
 
@@ -78,6 +78,18 @@ impl Palette {
         }
     }
 }
+/// Center empty states when there is room. In short windows let users scroll
+/// all the way to their actions without cutting off the first line.
+pub fn empty_panel(id: &'static str, content: Div) -> Div {
+    div().flex_1().min_h_0().min_w_0().child(
+        col()
+            .size_full()
+            .child(content.flex_none().min_h_full().w_full())
+            .overflow_y_scrollbar()
+            .id(id),
+    )
+}
+
 pub fn row() -> Div {
     div().flex().items_center()
 }

@@ -73,8 +73,10 @@ fn needs_review(requests: &[Request]) -> bool {
 #[cfg(any(windows, feature = "ui-test"))]
 impl Dialog {
     pub(crate) fn remeasure(&self) {
-        if let Self::Review(review) = self {
-            review.scroll.remeasure();
+        match self {
+            Self::Review(review) => review.scroll.remeasure(),
+            Self::Import(review) => review.scroll.remeasure(),
+            _ => {}
         }
     }
 }

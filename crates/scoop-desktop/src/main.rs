@@ -204,7 +204,6 @@ impl Pilot {
         .detach();
         cx.observe_window_bounds(window, |this, w, cx| {
             this.geometry.track(w);
-            this.library.reveal_focus();
             this.library.menu = None;
             cx.notify();
         })
@@ -267,7 +266,6 @@ impl Pilot {
         if self.text_scale != scale {
             self.text_scale = scale;
             self.library.menu = None;
-            self.library.reveal_focus();
             if let Some(dialog) = &self.dialog {
                 dialog.remeasure();
             }

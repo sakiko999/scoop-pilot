@@ -46,6 +46,129 @@ impl Walkthrough<'_> {
         Ok(())
     }
 
+    async fn scroll_down(&mut self) -> Result<()> {
+        self.frame()?;
+        self.cx.update(|w, cx| {
+            let size = w.viewport_size();
+            let position = gpui::point(size.width * 0.55, size.height * 0.57);
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::Scroll(gpui::ScrollEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-960.))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })?;
+        self.settle(90).await;
+        self.frame()
+    }
+
+    pub(super) async fn transfer_scaling(&mut self) -> Result<()> {
+        let viewport = self.cx.update(|w, _| w.viewport_size())?;
+        self.viewport(780., 560.).await?;
+        self.text_size(225)?;
+        self.capture("text-tasks").await?;
+        self.scroll_down().await?;
+        self.visible(&["task-log", "copy-log"])?;
+        self.capture("text-log").await?;
+        self.click("transfer-list")?;
+        self.capture("text-queue").await?;
+        let (id, file) = self
+            .update(|app, _, _| {
+                app.tasks
+                    .front()
+                    .and_then(|t| t.downloads.front().map(|d| (t.id, d.id)))
+            })?
+            .context("Missing transfer")?;
+        self.click(&format!("task-{id}"))?;
+        self.click("view-download")?;
+        self.capture("text-downloads").await?;
+        self.scroll_down().await?;
+        self.visible(&["transfer-stats"])?;
+        self.capture("text-stats").await?;
+        self.click("transfer-list")?;
+        self.capture("text-files").await?;
+        self.click(&format!("transfer-{id}-{file}"))?;
+        self.click("view-task-log")?;
+        ensure!(
+            self.update(|a, _, _| a.page == Page::Tasks)?,
+            "Lost the task on reflow"
+        );
+        self.text_size(100)?;
+        self.viewport(viewport.width.into(), viewport.height.into())
+            .await
+    }
+
+    async fn small_workspace(&mut self) -> Result<()> {
+        self.click("mark-all")?;
+        self.capture("text-batch").await?;
+        self.visible(&["clear-selection", "batch-Update", "row-scoop-main/git"])?;
+        self.click("clear-selection")?;
+        self.key("ctrl-3")?;
+        self.capture("text-updates").await?;
+        self.click("mark-all")?;
+        self.capture("text-update-batch").await?;
+        self.visible(&[
+            "clear-selection",
+            "batch-Update",
+            "row-scoop-main/git",
+            "check-tools",
+        ])?;
+        self.click("clear-selection")?;
+        self.key("ctrl-2")?;
+        self.query("zznotfoundzz")?;
+        self.scroll_down().await?;
+        self.capture("text-no-results").await?;
+        self.visible(&["reset-empty"])?;
+        self.query("")?;
+        self.key("ctrl-1")?;
+        self.update(|app, w, cx| {
+            app.configure(
+                Settings {
+                    inspector: false,
+                    ..app.settings.clone()
+                },
+                cx,
+            );
+            w.focus(&app.focus, cx);
+        })?;
+        self.key("end")?;
+        let id = self
+            .update(|a, _, _| {
+                a.library
+                    .focused
+                    .as_deref()
+                    .and_then(|k| a.library.index.find(k))
+                    .map(|r| format!("row-{}-{}", r.manager.id(), r.id))
+            })?
+            .context("End did not focus a package")?;
+        for percent in [225, 125, 175, 200, 225] {
+            self.text_size(percent)?;
+            self.visible(&[&id, "mark-all", "scope"])?;
+        }
+        self.key("home")?;
+        self.visible(&["row-scoop-main/git"])?;
+        self.update(|app, w, cx| {
+            app.configure(
+                Settings {
+                    inspector: true,
+                    ..app.settings.clone()
+                },
+                cx,
+            );
+            app.go(Page::Packages, w, cx);
+        })?;
+        Ok(())
+    }
+
     pub(super) async fn scaling(&mut self) -> Result<()> {
         self.update(|app, w, cx| {
             app.configure(
@@ -145,7 +268,43 @@ impl Walkthrough<'_> {
             "about",
             "settings",
         ])?;
+        self.visible(&[git])?;
         self.capture("text-small").await?;
+        self.small_workspace().await?;
+        self.click("downloads")?;
+        self.scroll_down().await?;
+        self.capture("text-empty").await?;
+        self.visible(&["browse-packages"])?;
+        self.click("settings")?;
+        self.capture("text-general").await?;
+        for section in [
+            "package-managers",
+            "downloads",
+            "github-acceleration",
+            "scoop",
+        ] {
+            self.click(&format!("settings-{section}"))?;
+            self.capture(&format!("text-pref-{section}")).await?;
+            if section == "package-managers" {
+                self.visible(&["refresh-managers"])?;
+            }
+            self.scroll_down().await?;
+            self.capture(&format!("text-pref-{section}-more")).await?;
+        }
+        self.text_size(100)?;
+        self.update(|a, _, cx| a.preview_import(cx))?;
+        self.visible(&["cancel-import", "confirm-import"])?;
+        self.text_size(225)?;
+        self.capture("text-import").await?;
+        self.visible(&["cancel-import", "confirm-import"])?;
+        self.scroll_down().await?;
+        // A virtual list may initially know only the height of its introduction.
+        self.scroll_down().await?;
+        self.capture("text-import-list").await?;
+        self.visible(&["import-row-4", "cancel-import", "confirm-import"])?;
+        self.click("cancel-import")?;
+        self.click("settings-general")?;
+        self.click("packages")?;
         self.viewport(900., 620.).await?;
         self.text_size(100)?;
         ensure!(

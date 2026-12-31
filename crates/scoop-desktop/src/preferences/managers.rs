@@ -223,6 +223,7 @@ impl Pilot {
                 .child(
                     row()
                         .gap(px(9.))
+                        .flex_wrap()
                         .child(dot(color))
                         .child(
                             div()
@@ -331,7 +332,7 @@ impl Pilot {
         row()
             .w_full()
             .min_w_0()
-            .child(hint(label, p).w(px(97.)).flex_none())
+            .child(hint(label, p).w(text_px(97.)).flex_none())
             .child(self.copy_property(format!("{}-{field}", manager.id()), path, cx))
     }
 
@@ -404,8 +405,11 @@ impl Pilot {
         let p = self.palette(cx);
         let controls = row()
             .gap(px(8.))
-            .child(heading(self.t("本机包管理器", "Local package managers")))
-            .child(spacer())
+            .child(
+                heading(self.t("本机包管理器", "Local package managers"))
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(
                 labelled(
                     tool("copy-managers", "copy", p),

@@ -202,7 +202,11 @@ impl Walkthrough<'_> {
         let viewport = self.cx.update(|w, _| w.viewport_size())?;
         self.scaling().await?;
         if std::env::args_os().any(|arg| arg == "--test-scaling") {
-            return Ok(());
+            self.click("row-scoop-main/git")?;
+            self.click("op-Download")?;
+            self.click("view-task")?;
+            self.settle(2240).await;
+            return self.transfer_scaling().await;
         }
         self.viewport(viewport.width.into(), viewport.height.into())
             .await?;

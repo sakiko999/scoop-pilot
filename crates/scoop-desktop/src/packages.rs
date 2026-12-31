@@ -76,7 +76,7 @@ pub(crate) struct Workspace {
     expanded: HashSet<String>,
     saved: Saved,
     anchor: Option<String>,
-    scroll: UniformListScrollHandle,
+    scroll: table::TableScroll,
     checked: Vec<usize>,
     updates: Vec<usize>,
     pub(super) active: HashSet<String>,
@@ -198,6 +198,7 @@ impl Workspace {
                 }
             }
         }
+        self.scroll.items_changed(self.lines.len());
         if self.focused_index().is_none() {
             self.focused = None;
         }
@@ -239,10 +240,9 @@ impl Workspace {
         let ix = self.focused_index()?;
         self.lines.iter().position(|l| *l == Line::Entry(ix))
     }
-    pub(crate) fn reveal_focus(&self) {
+    fn reveal_focus(&self) {
         if let Some(position) = self.focused_line() {
-            self.scroll
-                .scroll_to_item(position, ScrollStrategy::Nearest);
+            self.scroll.state.scroll_to_reveal_item(position);
         }
     }
     fn move_to(&mut self, key: &str, shift: bool) {
@@ -267,8 +267,7 @@ impl Workspace {
             && let Line::Entry(i) = self.lines[position]
         {
             self.select(i, false, shift);
-            self.scroll
-                .scroll_to_item(position, ScrollStrategy::Nearest);
+            self.scroll.state.scroll_to_reveal_item(position);
         }
     }
 }
@@ -295,7 +294,7 @@ impl Pilot {
             .collect();
         self.library.list(&self.query);
         if reset && !self.library.lines.is_empty() {
-            self.library.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.library.scroll.state.scroll_to(ListOffset::default());
         }
         cx.notify();
     }
@@ -383,7 +382,7 @@ impl Pilot {
         true
     }
 
-    pub(super) fn packages_page(&self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn packages_page(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let layout = self.layout(w);
         let width = layout.content;
         let inspector = self
@@ -399,11 +398,14 @@ impl Pilot {
         } else {
             width
         };
-        let table = col()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .child(self.package_table(table_width, cx));
+        let mut notice = self.feedback(layout.short(), cx);
+        let inline = if layout.short() { notice.take() } else { None };
+        let table =
+            col()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .child(self.package_table(table_width, inline, cx));
         let area = div()
             .relative()
             .flex()
@@ -439,11 +441,14 @@ impl Pilot {
                     s.child(panel)
                 }
             });
+        let batch = self.batch_toolbar(layout.capacity(), cx);
         col()
             .size_full()
-            .child(self.package_toolbar(layout.capacity(), cx))
-            .children(self.feedback(cx))
-            .children(self.batch_toolbar(layout.capacity(), cx))
+            .when(!layout.short() || batch.is_none(), |s| {
+                s.child(self.package_toolbar(layout.capacity(), cx))
+            })
+            .children(notice)
+            .children(batch)
             .child(area)
             .into_any_element()
     }

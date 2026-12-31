@@ -7,8 +7,8 @@ use crate::{
     ui::*,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, PathPromptOptions, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, Context, Div, FontWeight, ListAlignment, ListState, PathPromptOptions, Window, div,
+    list, prelude::*, px,
 };
 use gpui_component::{Disableable as _, checkbox::Checkbox, scroll::ScrollableElement as _};
 use scoop_engine::{Catalog, ManagerId, Request, valid_name, web_address};
@@ -163,7 +163,7 @@ pub(crate) struct ImportReview {
     name: String,
     items: Vec<Item>,
     snapshot: Weak<Catalog>,
-    scroll: UniformListScrollHandle,
+    pub(crate) scroll: ListState,
 }
 
 fn field<'a>(obj: &'a Value, key: &str) -> &'a str {
@@ -289,7 +289,7 @@ impl ImportReview {
             name,
             items,
             snapshot: Arc::downgrade(catalog),
-            scroll: UniformListScrollHandle::default(),
+            scroll: ListState::new(apps.len() + 1, ListAlignment::Top, px(128.)),
         })
     }
 
@@ -447,6 +447,27 @@ impl Pilot {
         .detach();
     }
 
+    #[cfg(feature = "ui-test")]
+    pub(crate) fn preview_import(&mut self, cx: &mut Context<Self>) {
+        assert!(self.demo);
+        let data = json!({"apps": [
+            {"Name":"bat","Source":"main"},
+            {"Name":"git","Source":"main"},
+            {"Name":"vim","Source":"main"},
+            {"Name":"cmake","Source":"main"},
+            {"Name":"nodejs","Source":"main","Info":"Held package"}
+        ]});
+        let review = ImportReview::plan(
+            "Scoopfile.json".into(),
+            &data,
+            self.catalog.as_ref().unwrap(),
+            &self.library.index,
+        )
+        .unwrap();
+        self.dialog = Some(Dialog::Import(Box::new(review)));
+        cx.notify();
+    }
+
     fn confirm_import(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Import(review)) = &self.dialog else {
             return;
@@ -479,35 +500,106 @@ impl Pilot {
         let p = self.palette(cx);
         let available = review.items.iter().filter(|i| i.target.is_ok()).count();
         let selected = review.items.iter().filter(|i| i.selected).count();
-        let skipped = review.items.len() - available;
         let viewport = window.viewport_size();
-        let height = (viewport.height - px(60.))
-            .min(px(580.))
-            .min(px(250. + review.items.len() as f32 * 37.));
+        let short = viewport.height < px(550.);
+        let height = (viewport.height - px(if short { 20. } else { 54. })).min(
+            p.scale
+                .extent((250. + review.items.len() as f32 * 37.).min(580.), 420.),
+        );
         let stale = !self
             .catalog
             .as_ref()
             .is_some_and(|c| review.snapshot.ptr_eq(&Arc::downgrade(c)));
         let can_install = selected > 0 && !stale && self.ready(MANAGER);
+        let list = list(
+            review.scroll.clone(),
+            cx.processor(move |this, n: usize, _, cx| {
+                let Some(Dialog::Import(review)) = &this.dialog else {
+                    return div().into_any_element();
+                };
+                if n == 0 {
+                    return this
+                        .import_header(review, available, selected, stale, cx)
+                        .into_any_element();
+                }
+                this.import_item(n - 1, &review.items[n - 1], cx)
+                    .into_any_element()
+            }),
+        )
+        .size_full();
+        let footer = row()
+            .gap(px(8.))
+            .flex_none()
+            .justify_end()
+            .child(
+                button("cancel-import", self.t("取消", "Cancel"), Kind::Normal, p)
+                    .control_id("cancel-import")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button(
+                    "confirm-import",
+                    format!("{} ({selected})", self.t("安装所选", "Install selected")),
+                    Kind::Primary,
+                    p,
+                )
+                .control_id("confirm-import")
+                .when(!can_install, |b| {
+                    b.opacity(0.45).tab_stop(false).cursor_default()
+                })
+                .when(can_install, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.confirm_import(cx)))
+                }),
+            );
+        col()
+            .w((viewport.width - px(32.)).min(p.scale.extent(640., 535.)))
+            .h(height)
+            .bg(p.canvas)
+            .text_color(p.text)
+            .text_size(text_px(13.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .gap(px(12.))
+            .p(px(if short { 12. } else { 20. }))
+            .child(title(self.t("导入 Scoopfile", "Import Scoopfile")).flex_none())
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(p.border)
+                    .child(list)
+                    .vertical_scrollbar(&review.scroll),
+            )
+            .child(footer)
+            .into_any_element()
+    }
+
+    // Keep the explanation, warning and selection in the same scrolling
+    // region. Large system text must never push the list or footer offscreen.
+    fn import_header(
+        &self,
+        review: &ImportReview,
+        available: usize,
+        selected: usize,
+        stale: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.palette(cx);
+        let skipped = review.items.len() - available;
         let summary = if self.zh() {
             format!("可安装 {available} 项 · 跳过 {skipped} 项")
         } else {
             format!("{available} available · {skipped} skipped")
         };
-        let list = uniform_list(
-            "import-rows",
-            review.items.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                let Some(Dialog::Import(review)) = &this.dialog else {
-                    return Vec::new();
-                };
-                range
-                    .map(|index| this.import_item(index, &review.items[index], cx))
-                    .collect()
-            }),
-        )
-        .size_full()
-        .track_scroll(&review.scroll);
         let select_all = Checkbox::new("import-all")
             .disabled(available == 0)
             .checked(available > 0 && selected == available)
@@ -520,7 +612,7 @@ impl Pilot {
                 }
             }));
         let head = row()
-            .h(px(36.))
+            .min_h(p.scale.control(36.))
             .flex_none()
             .gap(px(10.))
             .px(px(12.))
@@ -536,69 +628,12 @@ impl Pilot {
                     .truncate()
                     .child(review.name.clone()),
             )
-            .child(caption(summary, p));
-        let footer = row()
-            .gap(px(8.))
-            .flex_none()
-            .justify_end()
-            .child(
-                button("cancel-import", self.t("取消", "Cancel"), Kind::Normal, p)
-                    .accessibility_id("cancel-import")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.dialog = None;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                button(
-                    "confirm-import",
-                    format!("{} ({selected})", self.t("安装所选", "Install selected")),
-                    Kind::Primary,
-                    p,
-                )
-                .accessibility_id("confirm-import")
-                .when(!can_install, |b| {
-                    b.opacity(0.45).tab_stop(false).cursor_default()
-                })
-                .when(can_install, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.confirm_import(cx)))
-                }),
-            );
-        col()
-            .w((viewport.width - px(48.)).min(px(640.)))
-            .h(height)
-            .bg(p.canvas)
-            .text_color(p.text)
-            .text_size(text_px(13.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .gap(px(12.))
-            .p(px(20.))
-            .child(title(self.t("导入 Scoopfile", "Import Scoopfile")))
+            .child(caption(summary, p).flex_none());
+        col().w_full().child(col().p(px(12.)).gap(px(6.))
             .child(div().text_color(p.secondary).child(self.t(
-                "仅从本地已有的软件源补装软件，按右侧列出的可用版本安装。不会添加软件源或更改配置。",
-                "Install missing apps from local buckets at the versions shown. Buckets and settings stay unchanged.",
+                "仅从本地软件源补装所示版本，不添加软件源或更改配置。",
+                "Install the versions shown from local buckets. Sources and settings stay unchanged.",
             )))
-            .child(
-                col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(p.border)
-                    .child(head)
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .child(list)
-                            .vertical_scrollbar(&review.scroll),
-                    ),
-            )
             .child(
                 div()
                     .text_size(text_px(12.))
@@ -617,8 +652,7 @@ impl Pilot {
                         )
                     }),
             )
-            .child(footer)
-            .into_any_element()
+        ).child(head)
     }
 
     fn import_item(&self, index: usize, item: &Item, cx: &Context<Self>) -> Div {
@@ -644,16 +678,24 @@ impl Pilot {
             .on_change(cx.listener(move |this, _, _, cx| toggle(this, cx)));
         let content = row()
             .id(("import-row", index))
-            .h_full()
+            .control_id(format!("import-row-{index}"))
+            .min_h(p.scale.control(37.))
+            .flex_wrap()
             .flex_1()
             .min_w_0()
             .gap(px(8.))
             .text_color(if available { p.text } else { p.muted })
             .child(package_icon(id, &item.name, 17.))
-            .child(div().min_w_0().flex_1().truncate().child(id.to_owned()))
             .child(
                 div()
-                    .max_w(px(270.))
+                    .min_w(text_px(90.))
+                    .flex_1()
+                    .truncate()
+                    .child(id.to_owned()),
+            )
+            .child(
+                div()
+                    .max_w(text_px(205.))
                     .truncate()
                     .text_size(text_px(12.))
                     .text_color(if available { p.link } else { p.secondary })
@@ -665,7 +707,7 @@ impl Pilot {
             });
         row()
             .w_full()
-            .h(px(37.))
+            .min_h(p.scale.control(37.))
             .px(px(12.))
             .gap(px(10.))
             .border_b_1()

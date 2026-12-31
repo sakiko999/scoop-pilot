@@ -82,6 +82,15 @@ impl Layout {
         }
     }
 
+    /// Reserve enough vertical space for a package even when selecting a batch.
+    pub fn short(self) -> bool {
+        self.height < 280. + self.scale.scaled(120.)
+    }
+
+    pub fn title_height(self) -> Pixels {
+        self.scale.control(if self.short() { 45. } else { 56. })
+    }
+
     pub fn capacity(self) -> f32 {
         self.scale.capacity(self.content)
     }
@@ -136,6 +145,12 @@ mod tests {
                 let small = Layout::new(640., 400., scale, zh);
                 assert!(!small.labels);
                 assert!(small.capacity() >= 250.);
+                assert!(small.title_height() > scale.control(35.));
+                let rows = small.height
+                    - f32::from(small.title_height())
+                    - f32::from(scale.control(60.))
+                    - f32::from(scale.control(35.));
+                assert!(rows >= f32::from(scale.extent(32., 19.) + scale.extent(59., 43.)));
                 let normal = Layout::new(1920., 1080., scale, zh);
                 assert!(normal.labels);
                 assert_eq!(normal.rail + normal.content + 1., normal.width);

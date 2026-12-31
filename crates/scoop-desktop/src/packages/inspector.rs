@@ -152,13 +152,7 @@ impl Pilot {
             return;
         }
         self.relist(false, cx);
-        if let Some(i) = self.library.focused_index()
-            && let Some(n) = self.library.lines.iter().position(|l| *l == Line::Entry(i))
-        {
-            self.library
-                .scroll
-                .scroll_to_item(n, ScrollStrategy::Nearest)
-        }
+        self.library.reveal_focus();
     }
     fn targets(&self, ix: usize, r: &Row, p: Palette, cx: &Context<Self>) -> Option<Div> {
         let inst = r.instance.as_ref()?;

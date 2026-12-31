@@ -137,6 +137,7 @@ impl Walkthrough<'_> {
 
     pub(super) async fn queue_controls(&mut self) -> Result<()> {
         self.until_phase(Phase::Succeeded).await?;
+        self.transfer_scaling().await?;
         ensure!(
             self.update(|a, _, _| a
                 .tasks

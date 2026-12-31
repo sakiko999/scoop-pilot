@@ -1,6 +1,61 @@
 use super::*;
-use std::ops::Range;
 use time::{OffsetDateTime, UtcOffset};
+
+/// The same virtual list handles one-line rows, two-line rows and headings.
+/// A height hint gives the scrollbar an accurate estimate even for large
+/// catalogs. Keep the top package when the text size or row layout changes.
+pub(super) struct TableScroll {
+    pub(super) state: ListState,
+    height: Pixels,
+}
+
+impl Default for TableScroll {
+    fn default() -> Self {
+        Self {
+            state: ListState::new(0, ListAlignment::Top, px(100.)),
+            height: px(40.),
+        }
+    }
+}
+
+impl TableScroll {
+    pub(super) fn items_changed(&self, count: usize) {
+        let anchor = self.state.logical_scroll_top();
+        self.state.reset_with_uniform_height(count, self.height);
+        self.state.scroll_to(anchor);
+    }
+
+    fn resize(&mut self, height: Pixels, focus: Option<usize>) {
+        let end = self.state.is_scrolled_to_end() == Some(true);
+        let focus = focus.filter(|&ix| {
+            height > self.height
+                && self
+                    .state
+                    .bounds_for_item(ix)
+                    .is_some_and(|b| b.intersects(&self.state.viewport_bounds()))
+        });
+        let anchor = self.state.logical_scroll_top();
+        let fraction = anchor.offset_in_item / self.height;
+        self.height = height;
+        self.state
+            .reset_with_uniform_height(self.state.item_count(), height);
+        if end {
+            self.state.scroll_to_end();
+        } else if let Some(item_ix) = focus {
+            // The new viewport is not laid out yet. Pin visible focus so a
+            // larger font cannot move keyboard selection below the fold.
+            self.state.scroll_to(ListOffset {
+                item_ix,
+                ..Default::default()
+            });
+        } else {
+            self.state.scroll_to(ListOffset {
+                offset_in_item: height * fraction,
+                ..anchor
+            });
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Columns {
@@ -177,7 +232,7 @@ impl Sort {
 }
 
 impl Pilot {
-    fn table_header(&self, c: Columns, cx: &mut Context<Self>) -> Div {
+    fn table_header(&self, c: Columns, notice: Option<Div>, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let lib = &self.library;
         let all = !lib.checked.is_empty() && lib.checked.len() == lib.shown.len();
@@ -207,19 +262,24 @@ impl Pilot {
                 })),
             );
         let options = Sort::options(self.zh());
-        if c.stacked {
+        if c.stacked || notice.is_some() {
             let (_, label) = options
                 .iter()
                 .find(|(by, _)| *by == lib.filters.sort)
                 .copied()
                 .unwrap_or(options[0]);
-            return head.child(
-                button("sort-list", "", Kind::Quiet, p)
+            return head
+                .child(
+                    labelled(
+                        button("sort-list", "", Kind::Quiet, p),
+                        format!("{} {label}", self.t("排序", "Sort by")),
+                    )
                     .control_id("sort-list")
                     .px(px(4.))
                     .text_color(p.secondary)
-                    .child(self.t("排序", "Sort by"))
-                    .child(label)
+                    .when(notice.is_none(), |s| {
+                        s.child(self.t("排序", "Sort by")).child(label)
+                    })
                     .child(icon(
                         if lib.filters.desc {
                             "arrow-down"
@@ -233,7 +293,8 @@ impl Pilot {
                     .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
                         this.show_menu(menu::Popup::Sort, e.position(), w, cx)
                     })),
-            );
+                )
+                .children(notice.map(|s| s.min_w_0().flex_1().h_full().border_b_0()));
         }
         for (by, label) in options {
             if !c.extra && matches!(by, Sort::Size | Sort::Updated) {
@@ -297,7 +358,11 @@ impl Pilot {
             .aria_expanded(!hidden)
             .control_id(format!("section-{}", section.key))
             .w_full()
-            .h(self.row_height(c))
+            .h(if c.stacked {
+                p.scale.extent(32., 19.)
+            } else {
+                self.row_height(c)
+            })
             .px(px(13.))
             .gap(px(9.))
             .bg(p.inset)
@@ -354,28 +419,40 @@ impl Pilot {
             .text_color(p.secondary)
             .pl(px(44.))
             .pr(px(13.))
-            .child(
-                c.cell(Sort::Name)
-                    .pl(px(16.))
+            .map(|s| {
+                let arch = c
+                    .cell(Sort::Name)
+                    .when(c.stacked, |s| s.w(px(c.version)))
+                    .pl(px(8.))
                     .child(icon("corner-down-right", 14., p.muted))
                     .child(
                         div()
                             .truncate()
                             .child(item.arch.clone().unwrap_or_else(|| "—".into())),
-                    ),
-            )
-            .child(
-                c.cell(Sort::Installed)
-                    .child(div().truncate().child(item.version.clone())),
-            )
-            .when_some(path, |s, path| {
-                s.child(caption(path.clone(), p).flex_1()).child(
-                    labelled(
-                        tool("copy-location", "copy", p),
-                        self.t("复制路径", "Copy path"),
+                    );
+                let version = c
+                    .cell(Sort::Installed)
+                    .when(c.stacked, |s| s.flex_1())
+                    .child(div().truncate().child(item.version.clone()));
+                let location = row().min_w_0().flex_1().when_some(path, |s, path| {
+                    s.child(caption(path.clone(), p).min_w_0().flex_1()).child(
+                        labelled(
+                            tool("copy-location", "copy", p),
+                            self.t("复制路径", "Copy path"),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy(path.clone(), cx))),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy(path.clone(), cx))),
-                )
+                });
+                if c.stacked {
+                    s.child(
+                        col()
+                            .size_full()
+                            .child(row().flex_1().child(arch).child(version))
+                            .child(location),
+                    )
+                } else {
+                    s.child(arch).child(version).child(location)
+                }
             })
             .into_any_element()
     }
@@ -558,6 +635,27 @@ impl Pilot {
                     })
                     .child(version(&r.latest));
                 if c.stacked {
+                    let installed = r.installed.is_some() || !r.installations.is_empty();
+                    let changed = installed && r.latest.is_some() && r.latest != r.installed;
+                    let versions = row()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .when(installed, |s| {
+                            s.child(
+                                current
+                                    .when(changed, |s| s.w_auto().max_w(px(c.version)))
+                                    .when(!changed, |s| s.flex_1()),
+                            )
+                        })
+                        .when(changed, |s| {
+                            s.child(div().w(px(22.)).flex_none().child(icon(
+                                "arrow-right",
+                                14.,
+                                p.muted,
+                            )))
+                        })
+                        .when(!installed || changed, |s| s.child(latest.flex_1()));
                     s.child(
                         col()
                             .h_full()
@@ -565,19 +663,7 @@ impl Pilot {
                             .min_w_0()
                             .py(px(3.))
                             .child(row().flex_1().min_h_0().child(name).child(source))
-                            .child(
-                                row()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(current)
-                                    .child(div().w(px(24.)).flex_none().child(icon(
-                                        "arrow-right",
-                                        14.,
-                                        p.muted,
-                                    )))
-                                    .child(latest)
-                                    .child(status),
-                            ),
+                            .child(row().flex_1().min_h_0().child(versions).child(status)),
                     )
                 } else {
                     s.child(name)
@@ -632,32 +718,35 @@ impl Pilot {
         }
     }
 
-    pub(super) fn package_table(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn package_table(
+        &mut self,
+        width: f32,
+        notice: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = self.palette(cx);
-        let lib = &self.library;
-        let c = Columns::new(width, lib.saved.extended, p.scale);
-        let head = self.table_header(c, cx);
-        let list = uniform_list(
-            "packages-list",
-            lib.lines.len(),
-            cx.processor(move |this, range: Range<usize>, _, cx| {
-                range
-                    .map(|n| this.package_line(n, c, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .size_full()
-        .track_scroll(&lib.scroll);
-        col().size_full().child(head).child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .when(lib.lines.is_empty(), |s| s.child(self.package_empty(p, cx)))
-                .when(!lib.lines.is_empty(), |s| {
-                    s.child(list).vertical_scrollbar(&lib.scroll)
-                }),
-        )
+        let c = Columns::new(width, self.library.saved.extended, p.scale);
+        let count = self.library.lines.len();
+        let height = self.row_height(c);
+        if height != self.library.scroll.height {
+            self.library
+                .scroll
+                .resize(height, self.library.focused_line());
+        }
+        let head = self.table_header(c, notice, cx);
+        let surface = div().relative().flex_1().min_h_0();
+        let body = if count == 0 {
+            surface.child(empty_panel("empty-packages", self.package_empty(p, cx)).size_full())
+        } else {
+            let state = &self.library.scroll.state;
+            let rows = list(
+                state.clone(),
+                cx.processor(move |this, n: usize, _, cx| this.package_line(n, c, cx)),
+            )
+            .size_full();
+            surface.child(rows).vertical_scrollbar(state)
+        };
+        col().size_full().child(head).child(body)
     }
 }
 fn related_count(lib: &Workspace, i: usize) -> usize {
@@ -666,8 +755,29 @@ fn related_count(lib: &Workspace, i: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Columns, Sort};
+    use super::{Columns, Sort, TableScroll};
     use crate::TextScale;
+    use gpui::{ListOffset, px};
+
+    #[test]
+    fn resizing_preserves_the_top_package_and_relative_row_offset() {
+        let mut scroll = TableScroll::default();
+        scroll.items_changed(1_000);
+        scroll.state.scroll_to(ListOffset {
+            item_ix: 315,
+            offset_in_item: px(10.),
+        });
+        for height in [96., 113., 32., 40.] {
+            scroll.resize(px(height), None);
+            let anchor = scroll.state.logical_scroll_top();
+            assert_eq!(anchor.item_ix, 315);
+            assert_eq!(anchor.offset_in_item, px(height / 4.));
+        }
+        scroll.items_changed(12);
+        assert!(scroll.state.logical_scroll_top().item_ix <= 12);
+        scroll.items_changed(0);
+        assert_eq!(scroll.state.logical_scroll_top().item_ix, 0);
+    }
 
     #[test]
     fn every_row_fits_its_viewport_at_intermediate_text_scales() {

@@ -111,10 +111,12 @@ fn group(p: Palette) -> Div {
 
 fn line(p: Palette) -> Div {
     row()
+        .flex_wrap()
         .w_full()
         .min_w_0()
         .flex_none()
-        .gap(px(16.))
+        .gap_x(px(16.))
+        .gap_y(px(8.))
         .px(px(16.))
         .py(px(13.))
         .border_b_1()
@@ -125,7 +127,7 @@ fn setting(name: &'static str, detail: &'static str, control: impl IntoElement, 
     line(p)
         .child(
             col()
-                .min_w_0()
+                .min_w(text_px(142.))
                 .flex_1()
                 .gap(px(4.))
                 .child(div().font_weight(FontWeight::MEDIUM).child(name))
@@ -293,6 +295,8 @@ impl Pilot {
         let p = self.palette(cx);
         row()
             .gap(px(4.))
+            .max_w_full()
+            .flex_wrap()
             .flex_none()
             .children(entries.iter().enumerate().map(|(i, &(value, label))| {
                 button(
@@ -600,10 +604,10 @@ impl Pilot {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .w(px(192.))
+                    .w(text_px(192.))
                     .child(name),
             )
-            .child(hint(description, p).flex_1().min_w_0())
+            .child(hint(description, p).flex_1().min_w(text_px(150.)))
             .child(
                 labelled(tool(format!("link-{name}"), "external-link", p), name)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_url(link, cx))),

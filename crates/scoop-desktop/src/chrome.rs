@@ -420,7 +420,7 @@ impl Pilot {
         row()
             .flex_none()
             .w_full()
-            .h(p.scale.control(56.))
+            .h(layout.title_height())
             .child(brand)
             .child(search)
             .child(controls)
@@ -428,7 +428,7 @@ impl Pilot {
     fn rail(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let layout = self.layout(w);
-        let room = layout.height - f32::from(p.scale.control(56.)) - 30.;
+        let room = layout.height - f32::from(layout.title_height()) - 30.;
         let item_height = (room / Page::ALL.len() as f32).floor().clamp(
             28.,
             if layout.labels {
@@ -828,7 +828,9 @@ impl Render for Pilot {
                                     .child(page),
                             )
                             .when(
-                                self.layout(window).height >= f32::from(p.scale.control(440.)),
+                                !self.layout(window).short()
+                                    && self.layout(window).height
+                                        >= f32::from(p.scale.control(440.)),
                                 |s| s.child(self.status_bar(window, cx)),
                             ),
                     ),

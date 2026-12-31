@@ -84,7 +84,13 @@ impl Pilot {
             self.transfers.chart = chart::Chart::default();
             self.transfers.displayed = key;
         }
+        let layout = self.layout(window);
+        let single = layout.capacity() < 690.;
+        let show_queue = !single || self.transfers.show_list;
         let mut controls = toolbar(p)
+            .when(single && selected.is_some(), |s| {
+                s.child(self.list_switch(p, cx))
+            })
             .child(title(self.t("下载", "Downloads")))
             .child(spacer());
         let body = if let Some(index) = selected {
@@ -100,9 +106,13 @@ impl Pilot {
             {
                 controls = controls.child(self.cancel_control(task, p, cx));
             }
-            let width = ((f32::from(window.viewport_size().width) - 76.) * 0.28).clamp(237., 390.);
+            let width = if single {
+                layout.content
+            } else {
+                (layout.content * 0.28).clamp(p.scale.scaled(237.), p.scale.scaled(390.))
+            };
             let session_header = row()
-                .h(px(42.))
+                .h(p.scale.control(42.))
                 .flex_none()
                 .px(px(16.))
                 .gap(px(9.))
@@ -148,35 +158,40 @@ impl Pilot {
                 .min_h_0()
                 .flex_1()
                 .w_full()
-                .child(sidebar)
-                .child(self.transfer_detail(entry, window, cx))
+                .when(show_queue, |s| s.child(sidebar))
+                .when(!single || !show_queue, |s| {
+                    s.child(self.transfer_detail(entry, window, cx))
+                })
         } else if self.query.trim().is_empty() {
-            empty("download",self.t("本次会话暂无下载记录","No downloads this session"),
+            empty_panel("empty-downloads", empty("download",self.t("本次会话暂无下载记录","No downloads this session"),
                 self.t("通过 MDM 或 curl 下载文件时，可在这里查看实时速度和进度。包管理器自行下载时，请查看任务日志。",
                     "Live speed and progress appear here for MDM and curl transfers. Check the task log for manager-native downloads."),p)
-                .child(self.browse_control(p,cx))
+                .child(self.browse_control(p,cx)))
         } else {
-            empty(
-                "search",
-                self.t("没有匹配的下载", "No matching downloads"),
-                self.t(
-                    "试试文件名、包名或下载器。",
-                    "Try a file, package or downloader name.",
-                ),
-                p,
-            )
-            .child(
-                button(
-                    "clear-download-search",
-                    self.t("清空搜索", "Clear search"),
-                    Kind::Normal,
+            empty_panel(
+                "empty-download-search",
+                empty(
+                    "search",
+                    self.t("没有匹配的下载", "No matching downloads"),
+                    self.t(
+                        "试试文件名、包名或下载器。",
+                        "Try a file, package or downloader name.",
+                    ),
                     p,
                 )
-                .control_id("clear-download-search")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.transfers.reveal = true;
-                    this.set_query("", window, cx);
-                })),
+                .child(
+                    button(
+                        "clear-download-search",
+                        self.t("清空搜索", "Clear search"),
+                        Kind::Normal,
+                        p,
+                    )
+                    .control_id("clear-download-search")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.transfers.reveal = true;
+                        this.set_query("", window, cx);
+                    })),
+                ),
             )
         };
         let label = if key.is_some() {
@@ -196,7 +211,10 @@ impl Pilot {
                 16.,
                 p.secondary,
             ))
-            .child(label)
+            .when(layout.capacity() >= 385., |b| b.child(label))
+            .when(layout.capacity() < 385., |b| {
+                labelled(b.size(px(36.)).px_0(), label)
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go(Page::Tasks, window, cx);
                 if let Some((id, _)) = key {
@@ -263,9 +281,14 @@ impl Pilot {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.transfers.transfer = Some(key);
+                this.transfers.show_list = false;
                 cx.notify();
             }));
-        div().w_full().h(px(91.)).px(px(8.)).child(item)
+        div()
+            .w_full()
+            .h(p.scale.extent(91., 58.))
+            .px(px(8.))
+            .child(item)
     }
 
     fn transfer_detail(
@@ -293,8 +316,8 @@ impl Pilot {
         );
         let elapsed = readings.elapsed;
         let series = Series::new(samples, elapsed);
-        let compact =
-            window.viewport_size().height < px(660.) || window.viewport_size().width < px(940.);
+        let layout = self.layout(window);
+        let compact = p.scale.capacity(layout.height) < 660. || layout.capacity() < 860.;
         let gap = if compact { 12. } else { 21. };
         let chart = if series.points.is_empty() {
             let message = if file.peak.is_some() {
@@ -400,7 +423,7 @@ impl Pilot {
         };
         let speed = col()
             .flex_1()
-            .min_h(px(192.))
+            .min_h(p.scale.extent(192., 128.))
             .gap(px(if compact { 9. } else { 17. }))
             .border_y_1()
             .border_color(p.divider)
@@ -408,14 +431,15 @@ impl Pilot {
             .child(
                 row()
                     .gap(px(8.))
-                    .h(px(24.))
+                    .min_h(p.scale.control(24.))
+                    .flex_wrap()
                     .flex_none()
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.t("下载速度", "Download speed")),
                     )
-                    .child(caption(span, p))
+                    .when(layout.capacity() >= 430., |s| s.child(caption(span, p)))
                     .child(spacer())
                     .when(readings.active, |el| {
                         el.child(
@@ -430,7 +454,7 @@ impl Pilot {
             .child(chart);
         let stat = |label: &'static str, text: String| {
             col()
-                .min_w_0()
+                .min_w(text_px(91.))
                 .flex_1()
                 .gap(px(5.))
                 .child(caption(label, p))
@@ -443,7 +467,10 @@ impl Pilot {
                 )
         };
         let stats = row()
+            .id("transfer-stats")
+            .control_id("transfer-stats")
             .w_full()
+            .flex_wrap()
             .flex_none()
             .gap(px(if compact { 6. } else { 12. }))
             .child(stat(self.t("平均速度", "Average"), rate(readings.average)))

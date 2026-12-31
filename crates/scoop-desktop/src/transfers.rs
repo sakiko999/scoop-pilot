@@ -40,6 +40,7 @@ pub(crate) struct Transfers {
     displayed: Option<(u64, u64)>,
     chart: chart::Chart,
     reveal: bool,
+    show_list: bool,
     list: UniformListScrollHandle,
     log: ScrollHandle,
     log_task: Option<u64>,
@@ -99,9 +100,6 @@ fn badge(name: &'static str, text: &'static str, color: Hsla) -> Div {
 
 fn empty(glyph: &'static str, title: &'static str, message: &'static str, p: Palette) -> Div {
     col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
         .gap(px(12.))
         .items_center()
         .justify_center()
@@ -117,7 +115,7 @@ fn empty(glyph: &'static str, title: &'static str, message: &'static str, p: Pal
         .when(!message.is_empty(), |el| {
             el.child(
                 div()
-                    .max_w(px(442.))
+                    .max_w(text_px(442.))
                     .text_size(text_px(13.))
                     .text_color(p.secondary)
                     .child(message),
@@ -155,6 +153,24 @@ fn progress_bar(progress: Option<&Progress>, label: &'static str, p: Palette) ->
 }
 
 impl Pilot {
+    fn list_switch(&self, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let (glyph, label) = if self.transfers.show_list {
+            ("arrow-left", self.t("返回详情", "Back to details"))
+        } else if self.page == Page::Downloads {
+            ("list", self.t("下载列表", "Downloads list"))
+        } else {
+            ("list-todo", self.t("任务队列", "Task queue"))
+        };
+        labelled(tool("transfer-list", glyph, p).size(px(36.)), label)
+            .control_id("transfer-list")
+            .aria_expanded(self.transfers.show_list)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.transfers.show_list = !this.transfers.show_list;
+                this.transfers.reveal = true;
+                cx.notify();
+            }))
+    }
+
     fn cancel_control(&self, task: &Task, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let id = task.id;
         let disabled = task.phase == Phase::Cancelling;

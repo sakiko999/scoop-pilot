@@ -95,7 +95,7 @@ impl Pilot {
                     .child(
                         col()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(text_px(153.))
                             .gap(px(4.))
                             .child("Mister Download Manager")
                             .child(hint(status, p)),
@@ -149,7 +149,7 @@ impl Pilot {
                                     p,
                                 )
                                 .flex_1()
-                                .min_w_0(),
+                                .min_w(text_px(138.)),
                             )
                             .child(
                                 button(
@@ -210,7 +210,7 @@ impl Pilot {
                         },
                         p,
                     )
-                    .min_w_0()
+                    .min_w(text_px(138.))
                     .flex_1(),
                 )
                 .when(!self.demo, |line| {
@@ -238,7 +238,7 @@ impl Pilot {
                 let path = path.clone();
                 paths = paths.child(
                     line(p)
-                        .child(div().w(px(128.)).child(title))
+                        .child(div().w(text_px(128.)).child(title))
                         .child(self.copy_property(id, path.display().to_string(), cx))
                         .when(!self.demo, |line| {
                             line.child(
@@ -298,19 +298,27 @@ impl Pilot {
             .pref_input(field, label, placeholder.to_owned(), window, cx)
             .disabled(self.demo && path);
         line(p)
-            .child(div().w(px(180.)).flex_none().child(label))
-            .child(div().min_w_0().flex_1().child(input))
-            .when(path && !self.demo, |line| {
-                line.child(
-                    labelled(
-                        tool(format!("browse-{field:?}"), "folder-open", p),
-                        self.t("浏览", "Browse"),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose_path(field, label, window, cx)
-                    })),
-                )
-            })
+            .child(div().w(text_px(180.)).flex_none().child(label))
+            .child(
+                row()
+                    .flex_1()
+                    .gap(px(8.))
+                    .min_w(text_px(210.))
+                    .child(div().min_w_0().flex_1().child(input))
+                    .when(path && !self.demo, |line| {
+                        line.child(
+                            labelled(
+                                tool(format!("browse-{field:?}"), "folder-open", p),
+                                self.t("浏览", "Browse"),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.choose_path(field, label, window, cx)
+                                },
+                            )),
+                        )
+                    }),
+            )
     }
 
     fn choose_path(

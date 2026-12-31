@@ -51,7 +51,7 @@ impl Chart {
             None => last,
         };
         let tip = self.cursor.is_some();
-        let narrow = window.viewport_size().width < px(930.);
+        let narrow = window.viewport_size().width < px(p.scale.scaled(930.));
         let ticks = if narrow { 2 } else { 4 };
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let rect = bounds.clone();
@@ -167,13 +167,13 @@ impl Chart {
             } else {
                 label
                     .left(relative(ix as f32 / ticks as f32))
-                    .w(px(70.))
-                    .ml(px(-35.))
+                    .w(text_px(70.))
+                    .ml(text_px(-35.))
                     .text_center()
             });
         }
         if tip {
-            let width = if narrow { 144. } else { 162. };
+            let width = p.scale.scaled(if narrow { 144. } else { 162. });
             plot = plot.child(
                 col()
                     .absolute()
@@ -207,7 +207,7 @@ impl Chart {
         row()
             .w_full()
             .flex_1()
-            .min_h(px(130.))
+            .min_h(p.scale.extent(130., 104.))
             .gap(px(10.))
             .text_size(text_px(11.5))
             .line_height(text_px(16.))
@@ -215,8 +215,8 @@ impl Chart {
             .child(
                 col()
                     .h_full()
-                    .pb(px(18.))
-                    .w(px(76.))
+                    .pb(text_px(18.))
+                    .w(text_px(76.))
                     .justify_between()
                     .items_end()
                     .whitespace_nowrap()
@@ -232,7 +232,7 @@ impl Chart {
                     .flex_1()
                     .pt(px(7.))
                     .pr(px(6.))
-                    .pb(px(25.))
+                    .pb(text_px(25.))
                     .child(plot),
             )
             .into_any_element()

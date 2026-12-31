@@ -394,7 +394,7 @@ impl Pilot {
             None
         }
     }
-    pub(super) fn feedback(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn feedback(&self, short: bool, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.palette(cx);
         let f = &self.library.filters;
         let warning = self.scope_warning();
@@ -423,7 +423,7 @@ impl Pilot {
         } else {
             0
         };
-        let separate_hint = unchecked && (failures || !names.is_empty() || skipped > 0);
+        let separate_hint = !short && unchecked && (failures || !names.is_empty() || skipped > 0);
         let message = if let Some(warning) = warning {
             warning.to_owned()
         } else if !names.is_empty() {
@@ -464,6 +464,15 @@ impl Pilot {
         } else {
             return None;
         };
+        let brief = if short && !failures && !searching && skipped > 0 {
+            if self.zh() {
+                format!("已跳过 {skipped} 项")
+            } else {
+                format!("{skipped} skipped")
+            }
+        } else {
+            message.clone()
+        };
         let color = if failures { p.warning } else { p.secondary };
         Some(
             row()
@@ -494,7 +503,10 @@ impl Pilot {
                         .flex_1()
                         .min_w_0()
                         .py(px(6.))
-                        .child(caption(message, p).text_color(color))
+                        .child(labelled(
+                            caption(brief, p).id("summary").text_color(color),
+                            message,
+                        ))
                         .when(separate_hint, |s| {
                             s.child(caption(self.check_hint(), p).text_color(p.secondary))
                         }),
@@ -512,7 +524,11 @@ impl Pilot {
                         labelled(
                             button(
                                 "check-tools",
-                                self.t("检查工具更新", "Check CLI updates"),
+                                if short {
+                                    self.t("检查工具", "Check CLI")
+                                } else {
+                                    self.t("检查工具更新", "Check CLI updates")
+                                },
                                 Kind::Quiet,
                                 p,
                             ),
@@ -708,6 +724,7 @@ impl Pilot {
                             Kind::Normal,
                             p,
                         )
+                        .control_id("reset-empty")
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.clear_filters(cx);
                             this.set_query("", w, cx)
@@ -731,7 +748,9 @@ impl Pilot {
         col()
             .items_center()
             .justify_center()
-            .size_full()
+            .px(px(14.))
+            .py(px(10.))
+            .text_center()
             .gap(px(15.))
             .child(icon(
                 if loading {

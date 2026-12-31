@@ -84,7 +84,7 @@ impl Pilot {
             };
             controls = controls.child(
                 button(id, label, kind, p)
-                    .h(px(28.))
+                    .h(p.scale.control(28.))
                     .control_id(id)
                     .aria_selected(mode == filter)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -103,14 +103,26 @@ impl Pilot {
             el.on_click(cx.listener(|this, _, _, cx| this.clear_history(cx)))
         })
         .when(!finished, |el| el.opacity(0.4).cursor_default());
+        let layout = self.layout(window);
+        let single = layout.capacity() < 690.;
+        let show_queue = !single || self.transfers.show_list;
         let toolbar = toolbar(p)
-            .child(title(self.t("任务", "Tasks")))
+            .when(single && selected.is_some(), |s| {
+                s.child(self.list_switch(p, cx))
+            })
+            .when(layout.capacity() >= 370., |s| {
+                s.child(title(self.t("任务", "Tasks")))
+            })
             .child(spacer())
             .child(controls)
             .child(clear);
-        let width = f32::from(window.viewport_size().width);
+        let width = if single {
+            layout.content
+        } else {
+            (layout.content * 0.34).clamp(p.scale.scaled(290.), p.scale.scaled(480.))
+        };
         let queue = col()
-            .w(px(((width - 76.) * 0.34).clamp(290., 480.)))
+            .w(px(width))
             .flex_none()
             .h_full()
             .border_r_1()
@@ -118,7 +130,7 @@ impl Pilot {
             .child(
                 row()
                     .flex_none()
-                    .h(px(46.))
+                    .h(p.scale.control(46.))
                     .px(px(16.))
                     .gap(px(10.))
                     .border_b_1()
@@ -156,17 +168,21 @@ impl Pilot {
             )
             .track_scroll(handle)
             .size_full();
-            body.child(
-                queue.child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .child(entries)
-                        .child(Scrollbar::vertical(handle).viewport_from_layout()),
-                ),
-            )
-            .child(self.task_details(task, p, cx))
+            body.when(show_queue, |body| {
+                body.child(
+                    queue.child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(entries)
+                            .child(Scrollbar::vertical(handle).viewport_from_layout()),
+                    ),
+                )
+            })
+            .when(!single || !show_queue, |body| {
+                body.child(self.task_details(task, p, cx))
+            })
         } else {
             let idle = filter == Filter::Active && active == 0 && !self.tasks.is_empty();
             let no_rows = if self.tasks.is_empty() {
@@ -207,15 +223,21 @@ impl Pilot {
                     })),
                 )
             };
-            body.child(queue.child(no_rows)).child(empty(
-                "square-terminal",
-                self.t("任务详情", "Task details"),
-                self.t(
-                    "选中任务查看下载进度、执行结果和命令输出。",
-                    "Select a task for progress, results and command output.",
-                ),
-                p,
-            ))
+            body.child(queue.child(empty_panel("empty-task-list", no_rows)))
+                .when(!single, |b| {
+                    b.child(empty_panel(
+                        "empty-task-details",
+                        empty(
+                            "square-terminal",
+                            self.t("任务详情", "Task details"),
+                            self.t(
+                                "选中任务查看下载进度、执行结果和命令输出。",
+                                "Select a task for progress, results and command output.",
+                            ),
+                            p,
+                        ),
+                    ))
+                })
         };
 
         col()
@@ -260,7 +282,7 @@ impl Pilot {
             .tab_index(0)
             .aria_label(format!("{name} · {description}"))
             .aria_selected(selected)
-            .h(px(66.))
+            .h(p.scale.extent(66., 40.))
             .w_full()
             .pr(px(17.))
             .gap(px(11.))
@@ -294,6 +316,7 @@ impl Pilot {
             .child(phase_badge(task.phase, zh, p))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.transfers.task = Some(id);
+                this.transfers.show_list = false;
                 cx.notify();
             }))
     }
@@ -311,7 +334,7 @@ impl Pilot {
         let mut heading = row()
             .w_full()
             .flex_none()
-            .h(px(56.))
+            .h(p.scale.control(56.))
             .gap(px(10.))
             .child(labelled(
                 div()
@@ -381,7 +404,7 @@ impl Pilot {
                                 .gap(px(6.))
                                 .child(icon("download", 16., p.secondary))
                                 .when(progress.is_some(), |el| {
-                                    el.child(caption(progress_text(progress, ""), p))
+                                    el.child(caption(progress_text(progress, ""), p).min_w_0())
                                 })
                                 .child(spacer())
                                 .child(
@@ -427,7 +450,8 @@ impl Pilot {
                         )),
                 )
             })
-            .child(self.task_output(task, p, cx));
+            .child(self.task_output(task, p, cx).min_h(text_px(142.)))
+            .overflow_y_scrollbar();
         col().min_w_0().min_h_0().flex_1().child(detail)
     }
 
@@ -454,7 +478,7 @@ impl Pilot {
         let controls = row()
             .w_full()
             .flex_none()
-            .h(px(46.))
+            .h(p.scale.control(46.))
             .mt(px(14.))
             .gap(px(8.))
             .border_t_1()

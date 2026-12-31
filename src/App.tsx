@@ -31,7 +31,7 @@ import { desktop } from './lib/client.ts'
 import type { Pilot } from './lib/context.ts'
 import { PilotContext } from './lib/context.ts'
 import { managerSummary, operation, owner, requestKey } from './lib/managers/index.ts'
-import type { ManagedPackage } from './lib/managers/model.ts'
+import { conflictingDestination, type ManagedPackage, sharedDirectories } from './lib/managers/model.ts'
 import { type Search, useLibrary } from './lib/managers/useLibrary.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
 import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
@@ -308,6 +308,21 @@ export function App({ initial }: { initial: Initial }) {
         requests.length > 1 &&
         items?.length === requests.length &&
         requests.every((req, i) => requestKey(req) === items[i].key)
+      if (matched && items) {
+        const conflict = conflictingDestination(
+          items.filter((item, i) => item.instance || requests[i].kind === 'install'),
+        )
+        if (conflict) {
+          tell(
+            t(
+              `${conflict} 的安装位置重复，请只选择一个目标。`,
+              `Multiple entries for ${conflict} share an installation directory. Choose one target.`,
+            ),
+            true,
+          )
+          return
+        }
+      }
       show({ kind: 'submit', requests, items: matched ? items : undefined })
     } else void enqueue(requests)
   }
@@ -523,6 +538,23 @@ export function App({ initial }: { initial: Initial }) {
           {explanations.map((text) => (
             <p key={text}>{text}</p>
           ))}
+          {sharedDirectories(dialog.requests, library.connected).map(({ kind, path, owners }) => {
+            const names = owners.join(' / ')
+            return (
+              <p className="warning shared-directory" key={kind + path}>
+                {kind === 'root'
+                  ? t(
+                      `${names} 共用全局目录，操作可能影响其他管理器中的包。`,
+                      `${names} share a package directory. This change may affect another manager’s packages.`,
+                    )
+                  : t(
+                      `${names} 共用命令目录，同名命令可能被覆盖或移除。`,
+                      `${names} share a command directory. Matching commands may be overwritten or removed.`,
+                    )}
+                <code>{path}</code>
+              </p>
+            )
+          })}
           {dialog.items ? (
             <BatchPreview items={dialog.items} requests={dialog.requests} />
           ) : (

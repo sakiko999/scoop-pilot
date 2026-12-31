@@ -52,6 +52,11 @@ export async function verifyGlobals({ invoke, run, page, waitFor, screenshots })
     instances.set(manager, instance)
   }
   assert.equal(new Set([...instances.values()].map((v) => v.key)).size, 4)
+  assert.equal(
+    realpathSync.native(instances.get('cargo').root),
+    realpathSync.native(process.env.CARGO_INSTALL_ROOT),
+    'CARGO_INSTALL_ROOT must override the root in the included profile',
+  )
   await page.locator('.manager-settings .installation-paths').nth(3).waitFor()
   await shot('global-directories')
 

@@ -31,53 +31,95 @@ struct Config {
     index: Option<String>,
 }
 
-fn configuration(home: &Path, override_root: Option<PathBuf>) -> Result<Config, String> {
-    // Cargo gives the legacy, extensionless file priority if both exist.
-    let config = [home.join("config"), home.join("config.toml")]
+// Visit the defining file before its includes. Later includes win over earlier
+// ones, so a stack gives the same precedence as Cargo for our scalar fields.
+// Retain each file's base: install.root is relative to the directory *above*
+// the one holding the file, while include paths are relative to the file itself.
+fn layers(home: &Path) -> Result<Vec<(PathBuf, toml::Value)>, String> {
+    let mut layers = Vec::new();
+    // Cargo gives the extensionless config priority if both exist.
+    let Some(file) = [home.join("config"), home.join("config.toml")]
         .into_iter()
-        .find(|p| p.is_file());
-    let mut root = None;
-    let mut registry = env::var("CARGO_REGISTRY_DEFAULT").ok();
-    let mut index = None;
-    if let Some(file) = config {
-        let raw = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        .find(|p| p.is_file())
+    else {
+        return Ok(layers);
+    };
+    let mut pending = vec![(file, false)];
+    while let Some((file, optional)) = pending.pop() {
+        if layers.len() >= 64 {
+            return Err("Too many Cargo configuration files. Check include cycles.".into());
+        }
+        let raw = match std::fs::read_to_string(&file) {
+            Ok(raw) => raw,
+            Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
         let value: toml::Value =
             toml::from_str(&raw).map_err(|_| "Cannot parse Cargo configuration")?;
-        if let Some(path) = value
-            .get("install")
-            .and_then(|v| v.get("root"))
-            .and_then(|s| s.as_str())
-        {
-            root = Some(home.parent().unwrap_or(home).join(path));
+        let dir = file.parent().ok_or("Invalid Cargo configuration path")?;
+        if let Some(includes) = value.get("include").and_then(|v| v.as_array()) {
+            for item in includes {
+                let path = item
+                    .as_str()
+                    .or_else(|| item.get("path")?.as_str())
+                    .ok_or("Invalid Cargo include path")?;
+                let optional = item
+                    .get("optional")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                pending.push((dir.join(path), optional));
+            }
         }
-        if registry.is_none() {
-            registry = value
-                .get("registry")
-                .and_then(|v| v.get("default"))
-                .and_then(|s| s.as_str())
-                .map(str::to_owned);
-        }
-        if let Some(name) = registry.as_ref() {
-            index = value
-                .get("registries")
-                .and_then(|v| v.get(name))
-                .and_then(|v| v.get("index"))
-                .and_then(|s| s.as_str())
-                .map(str::to_owned);
-        }
+        layers.push((dir.parent().unwrap_or(dir).to_owned(), value));
     }
-    let root = override_root.or(root).unwrap_or_else(|| home.to_path_buf());
+    Ok(layers)
+}
+
+fn configuration(home: &Path, override_root: Option<PathBuf>) -> Result<Config, String> {
+    let configs = layers(home)?;
+    let root = if let Some(path) = override_root {
+        path
+    } else if let Some((base, path)) = configs.iter().find_map(|(base, cfg)| {
+        let path = cfg.get("install")?.get("root")?.as_str()?;
+        Some((base, path))
+    }) {
+        // Cargo can resolve a bare name against the process working directory,
+        // unlike "./tools" or "tools/". That location is temporary in Pilot.
+        if !path.contains(std::path::is_separator) {
+            return Err("Cargo install.root may depend on the working directory. Use an absolute path or a config-relative path such as ./tools.".into());
+        }
+        base.join(path)
+    } else {
+        home.to_path_buf()
+    };
     if !root.is_absolute() {
         return Err("Cargo install root must be absolute".into());
     }
-    let registry = registry
-        .filter(|id| crate_name(id))
+    let registry = env::var("CARGO_REGISTRY_DEFAULT")
+        .ok()
+        .or_else(|| {
+            configs.iter().find_map(|(_, cfg)| {
+                cfg.get("registry")?
+                    .get("default")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+        })
+        .filter(|id| crate_name(id) && id != "crates-io")
         .unwrap_or_else(|| "crates.io".into());
     let variable = format!(
         "CARGO_REGISTRIES_{}_INDEX",
         registry.to_ascii_uppercase().replace('-', "_")
     );
-    let index = env::var(variable).ok().or(index);
+    let index = env::var(variable).ok().or_else(|| {
+        configs.iter().find_map(|(_, cfg)| {
+            cfg.get("registries")?
+                .get(&registry)?
+                .get("index")?
+                .as_str()
+                .map(str::to_owned)
+        })
+    });
     Ok(Config {
         root,
         registry,
@@ -230,15 +272,66 @@ mod tests {
     }
 
     #[test]
+    fn included_roots_are_relative_to_their_defining_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(".cargo");
+        let shared = home.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(home.join(file), text).unwrap();
+        write("first.toml", "[install]\nroot = './first'");
+        write("shared/nested.toml", "[install]\nroot = './from-include'");
+        write("shared/last.toml", "include = ['nested.toml']");
+        write(
+            "config.toml",
+            "include = ['first.toml', 'shared/last.toml', { path = 'absent.toml', optional = true }]",
+        );
+        assert_eq!(
+            configuration(&home, None).unwrap().root,
+            home.join("from-include")
+        );
+        write(
+            "config.toml",
+            "include = ['shared/last.toml']\n[install]\nroot = './custom'",
+        );
+        assert_eq!(
+            configuration(&home, None).unwrap().root,
+            dir.path().join("custom")
+        );
+        write("config.toml", "include = ['config.toml']");
+        assert!(configuration(&home, None).is_err());
+        write("config", "[install]\nroot = './legacy'");
+        assert_eq!(
+            configuration(&home, None).unwrap().root,
+            dir.path().join("legacy")
+        );
+    }
+
+    #[test]
     fn install_root_precedence() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join(".cargo");
         std::fs::create_dir_all(&home).unwrap();
         let root = |p| configuration(&home, p).unwrap().root;
         assert_eq!(root(None), home);
-        std::fs::write(home.join("config.toml"), "[install]\nroot = 'tools'\n").unwrap();
-        assert_eq!(root(None), dir.path().join("tools"));
         let custom = dir.path().join("custom");
-        assert_eq!(root(Some(custom.clone())), custom);
+        let config = |value: &str| {
+            std::fs::write(
+                home.join("config.toml"),
+                format!("[install]\nroot = '{value}'\n"),
+            )
+            .unwrap();
+        };
+        for name in ["", ".", "..", "tools"] {
+            config(name);
+            assert!(configuration(&home, None).is_err());
+            assert_eq!(root(Some(custom.clone())), custom);
+        }
+        for path in ["./tools", "tools/"] {
+            config(path);
+            assert_eq!(root(None), dir.path().join("tools"));
+        }
+        config(custom.to_str().unwrap());
+        assert_eq!(root(None), custom);
+        assert!(configuration(&home, Some(PathBuf::from("relative"))).is_err());
     }
 }

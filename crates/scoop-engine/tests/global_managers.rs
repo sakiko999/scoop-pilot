@@ -126,6 +126,12 @@ fn real_global_managers() {
                 canonical_home.join(bin)
             );
         }
+        if manager == ManagerId::Cargo {
+            assert_eq!(
+                instance.root.canonicalize().unwrap(),
+                canonical_home.join("cargo home").join("crates root")
+            );
+        }
         assert!(list.packages.is_empty());
         assert!(!roots.contains(&instance.root));
         assert!(!keys.contains(&instance.key));
@@ -207,6 +213,11 @@ fn real_global_managers() {
         .unwrap();
     assert_ne!(switched.key, keys[0]);
     assert!(engine.enqueue(vec![installs[0].clone()]).is_err());
+    // A relative npm prefix resolves inside each fresh temporary CLI
+    // directory. Reject it at scan time, even before a user can select it.
+    fs::write(&npmrc, "prefix=temporary-prefix\n").unwrap();
+    let err = engine.inventory(ManagerId::Npm, false).unwrap_err();
+    assert!(err.contains("working directory"), "{err}");
     fs::write(npmrc, config).unwrap();
     let restored = engine
         .inventory(ManagerId::Npm, false)
@@ -269,6 +280,16 @@ fn real_global_managers() {
             }
         }
     }
+    let cargo_config = home.join("cargo home").join("profile").join("install.toml");
+    let config = fs::read_to_string(&cargo_config).unwrap();
+    fs::write(
+        &cargo_config,
+        config.replace("./crates root", "crates root"),
+    )
+    .unwrap();
+    let err = engine.inventory(ManagerId::Cargo, false).unwrap_err();
+    assert!(err.contains("install.root"), "{err}");
+    println!("Rejected working-directory-dependent npm and Cargo roots");
     assert!(
         fs::read_to_string(home.join("launch/package.json"))
             .unwrap()

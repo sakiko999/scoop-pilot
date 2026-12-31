@@ -304,6 +304,11 @@
 .target-switch button:hover {
   border-color: var(--accent);
 }
+.shared-directory :where(code) {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .review-path {
   display: block;
   color: var(--secondary);

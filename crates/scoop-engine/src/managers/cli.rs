@@ -188,6 +188,20 @@ impl<'a> Tool<'a> {
         if !root.is_absolute() || !bin.is_absolute() {
             return Err("Cannot resolve global installation directories".into());
         }
+        // An npmrc prefix can be relative to the invocation directory. Such a
+        // "global" installation would disappear with this tool's TempDir.
+        let root_id = path_identity(&root)?;
+        let bin_id = path_identity(&bin)?;
+        let work = path_identity(self.work.path())?;
+        if [&root_id, &bin_id]
+            .into_iter()
+            .any(|dir| Path::new(dir).starts_with(&work))
+        {
+            return Err(format!(
+                "{} global directory depends on the working directory. Configure an absolute path.",
+                self.id.name()
+            ));
+        }
         // Keep the path supplied by the CLI for display. The token binds
         // actions to the tool, installation, executable directory and registry.
         // The frontend never supplies a directory or an executable to run.
@@ -196,8 +210,8 @@ impl<'a> Tool<'a> {
             self.id.id(),
             self.exe.to_str().ok_or("Invalid executable path")?,
             &path_identity(self.exe)?,
-            &path_identity(&root)?,
-            &path_identity(&bin)?,
+            &root_id,
+            &bin_id,
             registry.as_deref().unwrap_or(""),
         ] {
             digest.update(value.as_bytes());
@@ -205,6 +219,8 @@ impl<'a> Tool<'a> {
         }
         Ok(Instance {
             key: format!("{:x}", digest.finalize()),
+            root_key: format!("{:x}", Sha256::digest(root_id.as_bytes())),
+            bin_key: format!("{:x}", Sha256::digest(bin_id.as_bytes())),
             root: dunce::simplified(&root).to_owned(),
             bin: dunce::simplified(&bin).to_owned(),
             registry,
@@ -272,6 +288,48 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         assert_eq!(original, path_identity(&root).unwrap());
         assert_ne!(original, path_identity(&home.path().join("other")).unwrap());
+    }
+
+    #[test]
+    fn a_global_tool_must_outlive_the_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = Tool {
+            id: ManagerId::Npm,
+            exe: dir.path(),
+            work: tempfile::tempdir_in(&dir).unwrap(),
+        };
+        let regular = dir.path().join("modules");
+        let ephemeral = tool.work.path().canonicalize().unwrap().join("missing");
+        assert!(
+            tool.instance(regular.clone(), ephemeral.clone(), None)
+                .is_err()
+        );
+        assert!(tool.instance(ephemeral, regular.clone(), None).is_err());
+        assert!(tool.instance(regular, dir.path().join("bin"), None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn different_tools_and_symlinks_can_share_physical_directories() {
+        let home = tempfile::tempdir().unwrap();
+        let real = home.path().join("physical");
+        let alias = home.path().join("alias");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let tool = |id| Tool {
+            id,
+            exe: home.path(),
+            work: tempfile::tempdir_in(&home).unwrap(),
+        };
+        let npm = tool(ManagerId::Npm)
+            .instance(real.join("node_modules"), real.clone(), None)
+            .unwrap();
+        let bun = tool(ManagerId::Bun)
+            .instance(alias.join("node_modules"), alias.clone(), None)
+            .unwrap();
+        assert_ne!(npm.key, bun.key);
+        assert_eq!(npm.root_key, bun.root_key);
+        assert_eq!(npm.bin_key, bun.bin_key);
     }
 
     #[test]

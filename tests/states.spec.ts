@@ -242,6 +242,44 @@ test('same package name in two buckets requires an explicit choice before instal
   await expect(page.locator('.task-tile')).toHaveCount(0)
 })
 
+test('aliases of one global root warn before a change and reject a duplicate batch', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    catalog.environment.tools = {npm:'npm.cmd', bun:'bun.exe'}
+    const npm = (await client.inventory('npm')).instance
+    const inventory=client.inventory
+    client.inventory=async(...args)=>{
+      const list=await inventory(...args)
+      if(args[0]==='bun'){
+        // The CLI spells both directory paths differently but the engine
+        // has resolved their filesystem aliases.
+        list.instance={...list.instance,rootKey:npm.rootKey,binKey:npm.binKey}
+      }
+      return list
+    }
+  `,
+  )
+  await page.locator('#search').fill('typescript')
+  const rows = page.locator('.package-row')
+  await expect(rows).toHaveCount(2)
+  await rows.first().locator('.row-hit').click()
+  await page.locator('.package-inspector').getByRole('button', { name: '卸载', exact: true }).click()
+  const warnings = page.locator('dialog .shared-directory')
+  await expect(warnings).toHaveCount(2)
+  await expect(warnings.first()).toContainText('npm / Bun 共用全局目录')
+  await expect(warnings.last()).toContainText('共用命令目录')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await rows.last().locator('.row-hit').click()
+  await page.getByRole('button', { name: '批量卸载', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('typescript 的安装位置重复')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.press('Control+4')
+  await expect(page.locator('.task-tile')).toHaveCount(0)
+})
+
 test('WinGet drops late results and refreshes only a submitted online query', async ({ page }) => {
   await fixture(
     page,

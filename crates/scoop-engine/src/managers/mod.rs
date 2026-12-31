@@ -99,6 +99,10 @@ pub(crate) fn detect_tools(environment: &crate::Environment) -> BTreeMap<Manager
 #[serde(rename_all = "camelCase")]
 pub struct Instance {
     pub key: String,
+    // These identify physical directories independent of the CLI. Two
+    // managers can share one of them even if the installation keys differ.
+    pub root_key: String,
+    pub bin_key: String,
     pub root: PathBuf,
     pub bin: PathBuf,
     pub registry: Option<String>,

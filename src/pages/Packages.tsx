@@ -59,7 +59,7 @@ import {
 import { usePilot } from '../lib/context.ts'
 import { owner } from '../lib/managers/index.ts'
 import type { Action, ManagedPackage as Package } from '../lib/managers/model.ts'
-import { conflictingDestination, identity, mergeMatches, sourceLabel } from '../lib/managers/model.ts'
+import { identity, mergeMatches, sourceLabel } from '../lib/managers/model.ts'
 import { type Search as SubmittedSearch, useSearch } from '../lib/managers/useLibrary.ts'
 
 type Heading = { key: string; entries: Row[]; color: string }
@@ -92,7 +92,6 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
     configure,
     submit,
     open,
-    toast,
     client,
     filters,
     setFilters,
@@ -295,17 +294,6 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
   }
   const batch = (kind: Action) => {
     const list = actions[kind] ?? []
-    const conflict = kind === 'install' && conflictingDestination(list)
-    if (conflict) {
-      toast(
-        t(
-          `${conflict} 的安装位置重复，请在同一包管理器中只选一个来源。`,
-          `Choose a single source per manager for ${conflict}.`,
-        ),
-        true,
-      )
-      return
-    }
     submit(
       list.flatMap((p) => p.actions[kind] ?? []),
       list,

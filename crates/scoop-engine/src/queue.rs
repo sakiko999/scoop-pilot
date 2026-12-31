@@ -604,8 +604,15 @@ impl Engine {
             .chain(requests.iter())
         {
             let manager = request.manager;
+            // A custom prefix may map two CLIs from the same ecosystem
+            // onto the same package tree. Use the engine's resolved root,
+            // never a location or ownership claim supplied by the caller.
+            let instance = state.session(manager).index.instance.as_ref();
+            let domain = instance.map_or((manager.id(), None), |inst| {
+                (manager.ecosystem(), Some(inst.root_key.as_str()))
+            });
             if let Some(target) = manager.provider().destination(request, &state.catalog)
-                && !destinations.insert((manager, &request.instance, target))
+                && !destinations.insert((domain, target))
             {
                 return Err(format!("Conflicting package target: {}", request.target()));
             }
@@ -778,6 +785,45 @@ esac
         assert!(!commands.contains("install --id"));
         engine.configure(settings).unwrap();
         assert!(engine.enqueue(vec![install]).is_err());
+    }
+
+    #[test]
+    fn aliased_roots_cannot_receive_the_same_package_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            disabled_managers: vec!["scoop".into()],
+            ..Settings::default()
+        };
+        let engine = Engine::new(dir.path().to_owned(), settings, |_| {}).unwrap();
+        let requests = [ManagerId::Npm, ManagerId::Bun]
+            .into_iter()
+            .map(|manager| {
+                let key = manager.id().to_owned();
+                let mut request = crate::Action::Install {
+                    id: "example".into(),
+                }
+                .on(manager);
+                request.instance = Some(key.clone());
+                request.target_version = Some("1.0.0".into());
+                engine.shared.lock().session_mut(manager).index.instance =
+                    Some(managers::Instance {
+                        key,
+                        root: dir.path().join("modules"),
+                        root_key: "shared".into(),
+                        bin: dir.path().join(manager.id()),
+                        bin_key: manager.id().into(),
+                        registry: None,
+                    });
+                request
+            })
+            .collect();
+        assert!(
+            engine
+                .enqueue(requests)
+                .unwrap_err()
+                .contains("Conflicting package target")
+        );
+        assert!(engine.tasks().is_empty());
     }
 
     #[test]

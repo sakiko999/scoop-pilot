@@ -22,7 +22,9 @@ Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typesc
 | [Bun](https://bun.com/docs/pm/cli/pm) | `bun pm ls --global` 返回的全局项目和 `bun pm bin --global`。 | 从全局项目直接依赖读取包名，再查对应安装的 `package.json` 得到实际版本。按完整包名查询仓库。 |
 | [Cargo](https://doc.rust-lang.org/cargo/commands/cargo-install.html) | 优先取 `CARGO_INSTALL_ROOT`、Cargo 配置 `install.root`，再使用 `CARGO_HOME` 或用户的 `.cargo`。命令目录是根目录下的 `bin`。 | `cargo install --list` 按 crate 枚举工具。`cargo install <name> --version <version>` 编译安装可执行 crate。卸载按 crate 名操作。 |
 
-每个管理器当前管理一套生效的 CLI 和全局环境。若路径指向 [Corepack](https://github.com/nodejs/corepack#environment-variables) 启动器，Pilot 仅使用本机已有的工具版本。请先在终端准备好需要的版本。改动 prefix 或安装根后按 F5。若系统 PATH 本身改变，需要重启应用以继承新环境。全局安装不等于管理员权限，也不能保证该目录在系统 PATH 中优先。多个管理器共用命令目录时，命令仍可能重名。
+各 CLI 的工作目录是一次性的。npm 的 `prefix` 等设置若把全局包或命令目录指向这个临时位置，Pilot 会在读取时提示改用绝对路径。Cargo 的 `install.root` 只写 `tools` 时，一些版本会按工作目录解释。请使用绝对路径，或按 [Cargo 配置文件的相对路径规则](https://doc.rust-lang.org/cargo/reference/config.html#config-relative-paths) 写成 `./tools`。`CARGO_INSTALL_ROOT` 需要使用绝对路径。支持通过 `include` 引入的配置。若多处都设置了安装目录，主文件优先，后引入的文件优先于先引入的文件。相对路径从定义该设置的配置文件所在目录的上一级开始解析。
+
+每个管理器当前管理一套生效的 CLI 和全局环境。若路径指向 [Corepack](https://github.com/nodejs/corepack#environment-variables) 启动器，Pilot 仅使用本机已有的工具版本。请先在终端准备好需要的版本。改动 prefix 或安装根后按 F5。若系统 PATH 本身改变，需要重启应用以继承新环境。全局安装不等于管理员权限，也不能保证该目录在系统 PATH 中优先。原生端另行记录规范化后的全局目录和命令目录标识。若已经读取的管理器共用全局目录或命令目录，确认框会提示涉及的管理器。处于同一生态且共用全局目录时，队列会拒绝对同名包的重复操作。仅共用命令目录时，命令仍可能重名，操作前需核对目标。
 
 ## 软件源与安装环境
 

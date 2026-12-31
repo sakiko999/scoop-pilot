@@ -47,6 +47,8 @@ export function developerDemo() {
   ) {
     const instance = {
       key: `preview-${id}`,
+      rootKey: `preview-root-${id}`,
+      binKey: `preview-bin-${id}`,
       root,
       bin,
       registry: id === 'cargo' ? 'crates.io' : 'https://registry.npmjs.org/',

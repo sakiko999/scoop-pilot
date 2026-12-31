@@ -161,11 +161,39 @@ export function mergeMatches(local: ManagedPackage[], results: Matches[]) {
   return [...byKey.values()]
 }
 
+// A CLI owns the operation. Its package tree or command directory may
+// nevertheless be shared through custom settings or filesystem aliases.
+export function sharedDirectories(
+  requests: Request[],
+  connections: { manager: PackageManager; inventory?: Inventory }[],
+) {
+  const selected = new Set(requests.map((r) => r.instance).filter(Boolean))
+  if (!selected.size) return []
+  const directories = new Map<
+    string,
+    { kind: 'root' | 'bin'; path: string; owners: string[]; selected: boolean }
+  >()
+  for (const { manager, inventory } of connections) {
+    const instance = inventory?.instance
+    if (!instance) continue
+    for (const kind of ['root', 'bin'] as const) {
+      const key = `${kind}:${kind === 'root' ? instance.rootKey : instance.binKey}`
+      const group = directories.get(key) ?? { kind, path: instance[kind], owners: [], selected: false }
+      group.owners.push(manager.name)
+      group.selected ||= selected.has(instance.key)
+      directories.set(key, group)
+    }
+  }
+  return [...directories.values()].filter((g) => g.selected && g.owners.length > 1)
+}
+
 export function conflictingDestination(items: ManagedPackage[]) {
   const seen = new Set<string>()
   for (const item of items) {
     if (!item.destination) continue
-    const key = packageKey(item.manager, item.destination, item.instance?.key)
+    const key = item.instance
+      ? JSON.stringify([item.manager.ecosystem, item.instance.rootKey, item.destination.toLowerCase()])
+      : packageKey(item.manager, item.destination)
     if (seen.has(key)) return item.name
     seen.add(key)
   }

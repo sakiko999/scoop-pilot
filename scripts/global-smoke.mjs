@@ -162,9 +162,12 @@ try {
   const bun = directory('bun home')
   const cwd = directory('launch')
   writeFileSync(join(cwd, 'package.json'), '{"name":"untouched","version":"1.0.0"}')
+  const profile = directory('cargo home/profile')
+  directory('cargo home/crates root')
+  writeFileSync(join(profile, 'install.toml'), '[install]\nroot="./crates root"\n')
   writeFileSync(
     join(cargo, 'config.toml'),
-    `[registry]\ndefault="pilot"\n[registries.pilot]\nindex="sparse+${origin}/"\n`,
+    `include = ["profile/install.toml"]\n[registry]\ndefault="pilot"\n[registries.pilot]\nindex="sparse+${origin}/"\n`,
   )
   const npmrc = join(home, '.npmrc')
   const prefix = directory('npm prefix').replaceAll('\\', '/')
@@ -212,6 +215,9 @@ try {
   // Use a different global layout in the engine test than in WebView2.
   // The package and command paths cannot be derived from the CLI's home.
   if (!desktop) {
+    // Exercise a config-relative Cargo path directly. WebView2 uses
+    // CARGO_INSTALL_ROOT, which has precedence over install.root.
+    delete env.CARGO_INSTALL_ROOT
     env.PNPM_CONFIG_GLOBAL_DIR = directory('pnpm packages')
     env.PNPM_CONFIG_GLOBAL_BIN_DIR = directory('pnpm commands')
     const packages = directory('bun project')

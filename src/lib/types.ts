@@ -106,6 +106,8 @@ export type Catalog = {
 
 export type GlobalInstance = {
   key: string
+  rootKey: string
+  binKey: string
   root: string
   bin: string
   registry: string | null

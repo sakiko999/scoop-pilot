@@ -15,6 +15,13 @@ export function rate(speed?: number | null) {
   return speed == null ? '—' : `${bytes(speed)}/s`
 }
 
+export function progressLabel(p: Transfer['progress']) {
+  if (!p?.total) return null
+  if (p.downloaded >= p.total) return '100%'
+  // Rounding the final fraction up would announce completion before the last byte.
+  return `${Math.min(99.9, (100 * p.downloaded) / p.total).toFixed(1)}%`
+}
+
 export function duration(ms: number) {
   const seconds = Math.floor(ms / 1000)
   const pad = (v: number) => String(v).padStart(2, '0')

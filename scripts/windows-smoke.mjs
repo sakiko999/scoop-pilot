@@ -126,6 +126,9 @@ await writeFile(
     disabledManagers: ['npm', 'pnpm', 'bun', 'cargo'],
     scoop_root_override: '',
     proxy: '',
+    download_backend: 'scoop',
+    ghproxyEnabled: true,
+    ghproxyUrl: `http://127.0.0.1:${server.address().port}/gh/`,
   }),
   { flag: 'wx' },
 )
@@ -332,15 +335,11 @@ try {
   // Scoop must then use these exact bytes without a second transfer.
   const cli = process.env.PILOT_MDM
   assert.ok(cli)
-  const settings = {
-    ...(await invoke('settings')),
-    ghproxyEnabled: true,
-    ghproxyUrl: `http://127.0.0.1:${server.address().port}/gh/`,
-  }
   // With MDM disabled, the inbox curl must also be able to populate the
   // canonical cache entry. Delete just this fixture before the MDM test.
-  await invoke('configure', { settings: { ...settings, backend: 'scoop' } })
-  assert.equal((await invoke('settings')).backend, 'native', 'Legacy downloader preference')
+  const settings = await invoke('settings')
+  assert.equal(settings.backend, 'native', 'Legacy downloader preference')
+  await button('GHProxy · 已开启').waitFor()
   const native = await run('download', async () => {
     await invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] })
     await page.locator('nav [data-page=downloads]').click()
@@ -352,6 +351,8 @@ try {
   assert.ok(readings.every((point, index) => index === 0 || readings[index - 1].elapsed < point.elapsed))
   assert.deepEqual(await invoke('download_samples', { taskId: native.id, downloadId: 0 }), [])
   await page.locator('.transfer-detail .verified').waitFor()
+  assert.equal(await page.locator('.transfer-position strong').innerText(), '100%')
+  assert.equal(await page.locator('.transfer-position progress').evaluate((el) => el.position), 1)
   await page.locator('.speed-line').first().waitFor()
   await page.locator('.sample-picker').press('Home')
   await page.locator('.sample-info').waitFor()

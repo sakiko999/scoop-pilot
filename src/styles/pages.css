@@ -233,7 +233,6 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: var(--accent);
   border-radius: 8px;
-  transition: width calc(0.25s * var(--motion));
 }
 .log-title {
   padding: 0;

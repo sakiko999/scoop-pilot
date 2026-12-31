@@ -15,7 +15,15 @@ import { Button, Empty } from '../components/Base.tsx'
 import { Toolbar } from '../components/Chrome.tsx'
 import { bytes, clock, targetName } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
-import { duration, eta, nearestPoint, plotSeries, rate, transferStatus } from '../lib/downloads.ts'
+import {
+  duration,
+  eta,
+  nearestPoint,
+  plotSeries,
+  progressLabel,
+  rate,
+  transferStatus,
+} from '../lib/downloads.ts'
 import { owner } from '../lib/managers/index.ts'
 import type { SpeedPoint, Task, Transfer } from '../lib/types.ts'
 
@@ -211,7 +219,7 @@ function Details({ entry }: { entry: Entry }) {
   const remaining = eta(transfer, elapsed)
   const fresh = active && elapsed - transfer.elapsed <= 3000
   const avg = p && elapsed > 0 ? (p.downloaded * 1000) / elapsed : null
-  const percentage = p?.total ? Math.min(100, (100 * p.downloaded) / p.total) : null
+  const percentage = progressLabel(p)
   return (
     <section className="transfer-detail scroller">
       <div className="transfer-heading">
@@ -230,7 +238,7 @@ function Details({ entry }: { entry: Entry }) {
             {p ? bytes(p.downloaded) : '—'}{' '}
             {p?.total ? ` / ${bytes(p.total)}` : active ? t(' · 大小未知', ' · Size unknown') : ''}
           </span>
-          {percentage !== null && <strong>{percentage === 100 ? '100' : percentage.toFixed(1)}%</strong>}
+          {percentage && <strong>{percentage}</strong>}
         </div>
         {(active || !!p?.total) && (
           <progress

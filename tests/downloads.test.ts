@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { duration, eta, nearestPoint, plotSeries, rate } from '../src/lib/downloads.ts'
+import { duration, eta, nearestPoint, plotSeries, progressLabel, rate } from '../src/lib/downloads.ts'
 import type { SpeedPoint, Transfer } from '../src/lib/types.ts'
 
 const point = (elapsed: number, speed: number): SpeedPoint => ({
@@ -40,6 +40,18 @@ test('speed units, missing reports, elapsed times and ETA distinguish zero and u
   ]) {
     assert.equal(eta({ ...transfer, progress: { ...progress, ...change } }, 2000), null)
   }
+})
+test('the percentage reaches 100% only once the reported file size has arrived', () => {
+  const label = (downloaded: number, total: number | null = 10000) =>
+    progressLabel({ downloaded, total, speed: null, connections: null })
+  assert.equal(progressLabel(null), null)
+  assert.equal(label(1, null), null)
+  assert.equal(label(0, 0), null)
+  assert.equal(label(0), '0.0%')
+  assert.equal(label(6875), '68.8%')
+  assert.equal(label(9999), '99.9%')
+  assert.equal(label(10000), '100%')
+  assert.equal(label(10001), '100%')
 })
 test('download plots use elapsed times, trim to a minute, and leave gaps for missing reports', () => {
   const { start, end, top, segments, locations } = plotSeries(

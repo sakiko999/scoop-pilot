@@ -2,15 +2,18 @@ use super::*;
 use gpui_component::checkbox::Checkbox;
 use model::{By, CacheView};
 use scoop_engine::CacheFile;
-use std::sync::Weak;
+use std::{path::PathBuf, sync::Weak};
 
 /// The catalog can contain tens of thousands of manifests. Compute the
 /// obsolete set once per snapshot and render just the visible cache rows.
 #[derive(Default)]
 pub(super) struct CacheState {
     snapshot: Weak<Catalog>,
+    directory: PathBuf,
     obsolete: HashSet<usize>,
-    selected: HashSet<usize>,
+    // Keep the exact metadata accepted by the engine. Indices and filenames
+    // alone can refer to different downloads after a refresh.
+    selected: HashSet<CacheFile>,
     view: CacheView,
     visible: Rc<[usize]>,
     total: u64,
@@ -20,9 +23,10 @@ pub(super) struct CacheState {
 
 impl CacheState {
     fn set_filter(&mut self, old: bool) {
-        self.selected.clear();
-        self.view.old = old;
-        self.dirty = true;
+        if self.view.old != old {
+            self.view.old = old;
+            self.dirty = true;
+        }
     }
 
     fn update(&mut self, catalog: &Arc<Catalog>, query: &str) {
@@ -30,6 +34,10 @@ impl CacheState {
         let changed = !self.snapshot.ptr_eq(&snapshot);
         if changed {
             self.snapshot = snapshot;
+            if self.directory != catalog.environment.cache {
+                self.selected.clear();
+                self.directory.clone_from(&catalog.environment.cache);
+            }
             self.obsolete = model::obsolete_files(
                 &catalog.cache,
                 catalog.packages.iter().map(|p| {
@@ -42,13 +50,16 @@ impl CacheState {
             );
         }
         if changed || query != self.view.query {
-            self.selected.clear();
             self.view.query = query.to_owned();
             self.dirty = true;
         }
         if self.dirty {
             self.visible = self.view.indices(&catalog.cache, &self.obsolete).into();
             self.total = self.visible.iter().map(|&i| catalog.cache[i].size).sum();
+            if !self.selected.is_empty() {
+                let shown: HashSet<_> = self.visible.iter().map(|&i| &catalog.cache[i]).collect();
+                self.selected.retain(|file| shown.contains(file));
+            }
             if !self.visible.is_empty() {
                 self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
             }
@@ -56,20 +67,33 @@ impl CacheState {
         }
     }
 
-    fn toggle(&mut self, index: usize) {
-        if !self.selected.remove(&index) {
-            self.selected.insert(index);
+    fn toggle(&mut self, file: &CacheFile) {
+        if !self.selected.remove(file) {
+            self.selected.insert(file.clone());
+        }
+    }
+
+    fn toggle_all(&mut self) {
+        if self.selected.len() == self.visible.len() {
+            self.selected.clear();
+        } else if let Some(catalog) = self.snapshot.upgrade() {
+            self.selected = self
+                .visible
+                .iter()
+                .map(|&i| catalog.cache[i].clone())
+                .collect();
         }
     }
 
     fn targets(&self, catalog: &Arc<Catalog>) -> Vec<CacheFile> {
-        if !self.snapshot.ptr_eq(&Arc::downgrade(catalog)) {
+        if self.selected.is_empty() || !self.snapshot.ptr_eq(&Arc::downgrade(catalog)) {
             return Vec::new();
         }
         self.visible
             .iter()
-            .filter(|i| self.selected.is_empty() || self.selected.contains(i))
-            .map(|&i| catalog.cache[i].clone())
+            .map(|&i| &catalog.cache[i])
+            .filter(|file| self.selected.contains(*file))
+            .cloned()
             .collect()
     }
 }
@@ -119,15 +143,13 @@ impl Pilot {
         let query = !cache.view.query.trim().is_empty();
         let size = cache.visible.len();
         let count = cache.selected.len();
-        let selected_bytes = cache.selected.iter().map(|&i| catalog.cache[i].size).sum();
-        let label = if count > 0 {
-            self.t("删除所选", "Delete selected")
-        } else if query {
-            self.t("删除搜索结果", "Delete matches")
+        let selected_bytes = cache.selected.iter().map(|file| file.size).sum();
+        let select_label = if query {
+            self.t("全选搜索结果", "Select matches")
         } else if old {
-            self.t("清理旧缓存", "Clear old files")
+            self.t("全选旧版本", "Select old files")
         } else {
-            self.t("清空缓存", "Clear cache")
+            self.t("全选文件", "Select all")
         };
         let path = catalog.environment.cache.clone();
         let bar = bar
@@ -138,7 +160,7 @@ impl Pilot {
                     if old { Kind::Quiet } else { Kind::Selected },
                     p,
                 )
-                .accessibility_id("cache-all")
+                .control_id("cache-all")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preferences.cache.set_filter(false);
                     cx.notify();
@@ -155,7 +177,7 @@ impl Pilot {
                     if old { Kind::Selected } else { Kind::Quiet },
                     p,
                 )
-                .accessibility_id("cache-old")
+                .control_id("cache-old")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preferences.cache.set_filter(true);
                     cx.notify();
@@ -196,21 +218,33 @@ impl Pilot {
                     .text_color(p.link),
                 )
             })
-            .child(
-                optional_button("delete-cache", label, Kind::Danger, size > 0, p)
-                    .accessibility_id("delete-cache")
+            .child(if count == 0 {
+                optional_button("cache-select-all", select_label, Kind::Normal, size > 0, p)
+                    .control_id("cache-select-all")
                     .when(size > 0, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
-                            let Some(snapshot) = this.catalog.as_ref() else {
-                                return;
-                            };
-                            let files = this.preferences.cache.targets(snapshot);
-                            if !files.is_empty() {
-                                this.submit(vec![Action::ClearCache { files }.on(manager)], cx);
-                            }
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.preferences.cache.toggle_all();
+                            cx.notify();
                         }))
-                    }),
-            );
+                    })
+            } else {
+                button(
+                    "delete-cache",
+                    self.t("删除所选", "Delete selected"),
+                    Kind::Danger,
+                    p,
+                )
+                .control_id("delete-cache")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(snapshot) = this.catalog.as_ref() else {
+                        return;
+                    };
+                    let files = this.preferences.cache.targets(snapshot);
+                    if !files.is_empty() {
+                        this.submit(vec![Action::ClearCache { files }.on(manager)], cx);
+                    }
+                }))
+            });
         if size == 0 {
             let empty = if query {
                 self.t("没有匹配的文件", "No matches")
@@ -247,12 +281,7 @@ impl Pilot {
                     .accessibility_label(self.t("全选文件", "Select all files"))
                     .indeterminate(count > 0 && count < size)
                     .on_change(cx.listener(|this, _, _, cx| {
-                        let cache = &mut this.preferences.cache;
-                        if cache.selected.len() == cache.visible.len() {
-                            cache.selected.clear();
-                        } else {
-                            cache.selected = cache.visible.iter().copied().collect();
-                        }
+                        this.preferences.cache.toggle_all();
                         cx.notify();
                     })),
             );
@@ -339,21 +368,24 @@ impl Pilot {
         cx: &Context<Self>,
     ) -> Div {
         let p = self.palette(cx);
-        let selected = self.preferences.cache.selected.contains(&index);
-        let one = file.clone();
+        let selected = self.preferences.cache.selected.contains(file);
+        let one = Rc::new(file.clone());
+        let choice = one.clone();
         let checkbox = Checkbox::new(("file", index))
             .checked(selected)
             .accessibility_label(format!("{} {}", self.t("选择", "Select"), file.file))
             .on_change(cx.listener(move |this, _, _, cx| {
-                this.preferences.cache.toggle(index);
+                this.preferences.cache.toggle(&choice);
                 cx.notify();
             }));
+        let choice = one.clone();
         let content = row()
             .flex_1()
             .min_w_0()
             .h_full()
             .gap(px(14.))
             .id(("cache-file", index))
+            .control_id(format!("cache-file-{}", file.file))
             .cursor_pointer()
             .text_size(px(13.))
             .child(
@@ -380,19 +412,19 @@ impl Pilot {
             })
             .child(cache_column(By::Size).child(bytes(file.size)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.preferences.cache.toggle(index);
+                this.preferences.cache.toggle(&choice);
                 cx.notify();
             }));
         let delete = labelled(
             tool(("cache-delete", index), "trash", p),
             format!("{} {}", self.t("删除", "Delete"), file.file),
         )
-        .accessibility_id(format!("cache-delete-{}", file.file))
+        .control_id(format!("cache-delete-{}", file.file))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.submit(
                 vec![
                     Action::ClearCache {
-                        files: vec![one.clone()],
+                        files: vec![(*one).clone()],
                     }
                     .on(ManagerId::Scoop),
                 ],
@@ -432,19 +464,18 @@ mod tests {
     use crate::demo::Demo;
 
     #[test]
-    fn cleanup_scope_tracks_selection_filters_and_catalog() {
+    fn cleanup_requires_an_explicit_visible_selection() {
         let catalog = Arc::new(Demo::default().load().0);
         let mut state = CacheState::default();
         state.update(&catalog, "");
+        assert!(state.targets(&catalog).is_empty());
+        state.toggle_all();
         assert_eq!(state.targets(&catalog).len(), catalog.cache.len());
-        let first = state.visible[0];
-        state.toggle(first);
-        state.view.sort(By::App);
-        state.dirty = true;
-        state.update(&catalog, "");
-        assert_eq!(state.targets(&catalog), [catalog.cache[first].clone()]);
+        state.toggle_all();
+        assert!(state.targets(&catalog).is_empty());
         state.update(&catalog, "vscode");
-        assert!(state.selected.is_empty());
+        assert!(state.targets(&catalog).is_empty());
+        state.toggle_all();
         let matches = state.targets(&catalog);
         assert!(!matches.is_empty());
         assert!(matches.iter().all(|f| f.app == "vscode"));
@@ -452,9 +483,53 @@ mod tests {
         state.update(&catalog, "vscode");
         let old = state.targets(&catalog);
         assert!(!old.is_empty() && old.len() < matches.len());
-        let replacement = Arc::new((*catalog).clone());
-        assert!(state.targets(&replacement).is_empty());
-        state.update(&replacement, "no known file");
-        assert!(state.targets(&replacement).is_empty());
+        state.set_filter(false);
+        state.update(&catalog, "");
+        assert_eq!(state.targets(&catalog), old);
+        state.update(&catalog, "git");
+        assert!(state.targets(&catalog).is_empty());
+        assert!(!state.visible.is_empty());
+    }
+
+    #[test]
+    fn sorting_filtering_and_rescanning_only_keep_unchanged_files_in_the_same_directory() {
+        let catalog = Arc::new(Demo::default().load().0);
+        let mut state = CacheState::default();
+        state.update(&catalog, "");
+        let first = &catalog.cache[0];
+        state.toggle(first);
+        state.set_filter(false);
+        state.view.sort(By::App);
+        state.dirty = true;
+        state.update(&catalog, &first.app);
+        assert_eq!(state.targets(&catalog), std::slice::from_ref(first));
+        let mut changed = (*catalog).clone();
+        changed.cache.swap(0, 1);
+        let reordered = Arc::new(changed.clone());
+        assert!(state.targets(&reordered).is_empty());
+        state.update(&reordered, "");
+        assert_eq!(state.targets(&reordered), std::slice::from_ref(first));
+        changed.cache[1].modified += 1;
+        let replaced = Arc::new(changed.clone());
+        state.update(&replaced, "");
+        assert!(state.targets(&replaced).is_empty());
+        state.toggle_all();
+        changed.environment.cache.push("other");
+        let moved = Arc::new(changed);
+        state.update(&moved, "");
+        assert!(state.targets(&moved).is_empty());
+    }
+
+    #[test]
+    fn cache_versions_sort_by_numeric_components() {
+        let mut catalog = Demo::default().load().0;
+        catalog.cache.truncate(2);
+        catalog.cache[0].version = "1.10".into();
+        catalog.cache[1].version = "1.2".into();
+        let mut view = CacheView::default();
+        view.sort(By::Version);
+        assert_eq!(view.indices(&catalog.cache, &HashSet::new()), [1, 0]);
+        view.sort(By::Version);
+        assert_eq!(view.indices(&catalog.cache, &HashSet::new()), [0, 1]);
     }
 }

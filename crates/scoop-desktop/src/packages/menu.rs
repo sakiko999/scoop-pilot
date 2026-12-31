@@ -328,6 +328,13 @@ impl Pilot {
                         "copy",
                         Choice::Copy(r.id.clone()),
                     ));
+                    if let Some(command) = r.primary_command() {
+                        options.push(Item::new(
+                            t("复制命令", "Copy command"),
+                            "clipboard",
+                            Choice::Copy(command),
+                        ));
+                    }
                     if r.location.is_some() && !self.demo {
                         options.push(Item::new(
                             t("打开安装目录", "Open installation folder"),
@@ -372,8 +379,8 @@ impl Pilot {
     fn sync_requests(&self) -> Vec<scoop_engine::Request> {
         ManagerId::ALL
             .into_iter()
-            .filter(|&m| self.in_scope(m) && self.ready(m))
-            .filter_map(|m| catalog::sync_request(m, &self.settings))
+            .filter(|&m| self.in_scope(m))
+            .filter_map(|m| self.source_sync(m))
             .collect()
     }
     pub(super) fn clear_filters(&mut self, cx: &mut Context<Self>) {
@@ -575,6 +582,9 @@ impl Pilot {
                 row()
                     .id(("choice", i))
                     .role(Role::MenuItem)
+                    .when(matches!(action, Choice::Check), |s| {
+                        labelled(s, self.check_hint())
+                    })
                     .aria_label(item.name.clone())
                     .control_id(format!("choice-{i}"))
                     .aria_selected(item.checked)

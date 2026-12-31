@@ -172,7 +172,11 @@ impl Pilot {
                     Kind::Normal,
                     p,
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.set_query("", window, cx))),
+                .control_id("clear-download-search")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.transfers.reveal = true;
+                    this.set_query("", window, cx);
+                })),
             )
         };
         let label = if key.is_some() {
@@ -218,8 +222,10 @@ impl Pilot {
         let key = (task.id, file.id);
         let name = target_name(&task.request, self.zh());
         let source = format!("{} · {}", task.request.manager.name(), transport(file));
+        let id = format!("transfer-{}-{}", task.id, file.id);
         let item = col()
-            .id(format!("transfer-{}-{}", task.id, file.id))
+            .id(id.clone())
+            .control_id(id)
             .role(Role::Button)
             .aria_label(format!("{} · {} · {}", name, file.file, source))
             .aria_selected(selected)

@@ -18,6 +18,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     path::Path,
+    rc::Rc,
     sync::{Arc, Weak},
 };
 
@@ -316,6 +317,18 @@ impl ImportReview {
     }
 }
 
+// Esc or a new dialog cancels the previous read. A slow network file must
+// never reopen the import flow over a more recent confirmation.
+fn close_reader(dialog: &mut Option<Dialog>, ticket: &Rc<()>) -> bool {
+    if matches!(dialog, Some(Dialog::Text { loading: Some(active), .. }) if Rc::ptr_eq(active, ticket))
+    {
+        *dialog = None;
+        true
+    } else {
+        false
+    }
+}
+
 impl Pilot {
     fn file_error(&mut self, error: FileError, cx: &mut Context<Self>) {
         let message = match error {
@@ -372,28 +385,43 @@ impl Pilot {
         if !self.ready(MANAGER) {
             return self.notify(self.t("请先连接 Scoop", "Connect Scoop first"), cx);
         }
+        let ticket = Rc::new(());
+        let heading = self.t("导入 Scoopfile", "Import Scoopfile");
+        self.dialog = Some(Dialog::Text {
+            heading: heading.into(),
+            text: self.t("正在读取…", "Loading…").into(),
+            loading: Some(ticket.clone()),
+        });
+        cx.notify();
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             directories: false,
             files: true,
             multiple: false,
-            prompt: Some(self.t("导入 Scoopfile", "Import Scoopfile").into()),
+            prompt: Some(heading.into()),
         });
         cx.spawn(async move |this, cx| {
             let result = match prompt.await {
-                Ok(Ok(Some(mut files))) => {
-                    let Some(path) = files.pop() else { return };
+                Ok(Ok(Some(files))) if !files.is_empty() => {
+                    let path = files[0].clone();
                     let name = path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    cx.background_spawn(async move { read(&path).map(|data| (name, data)) })
-                        .await
+                    Some(
+                        cx.background_spawn(async move { read(&path).map(|data| (name, data)) })
+                            .await,
+                    )
                 }
-                Ok(Err(e)) => Err(FileError::Io(io::Error::other(e))),
-                _ => return,
+                Ok(Err(e)) => Some(Err(FileError::Io(io::Error::other(e)))),
+                _ => None,
             };
             let _ = this.update(cx, move |this, cx| {
+                if !close_reader(&mut this.dialog, &ticket) {
+                    return;
+                }
+                cx.notify();
+                let Some(result) = result else { return };
                 let Some(catalog) = this.catalog.as_ref().filter(|_| this.ready(MANAGER)) else {
                     return this.notify(
                         this.t(
@@ -654,6 +682,24 @@ mod tests {
     use crate::demo::Demo;
     use scoop_engine::{Action, Settings};
     use std::fs;
+
+    #[test]
+    fn cancelled_or_superseded_import_does_not_replace_another_dialog() {
+        let old = Rc::new(());
+        let current = Rc::new(());
+        let mut dialog = Some(Dialog::Text {
+            heading: String::new(),
+            text: String::new(),
+            loading: Some(current.clone()),
+        });
+        assert!(!close_reader(&mut dialog, &old));
+        assert!(close_reader(&mut dialog, &current));
+        assert!(dialog.is_none());
+        assert!(!close_reader(&mut dialog, &current));
+        dialog = Some(Dialog::Clear);
+        assert!(!close_reader(&mut dialog, &old));
+        assert!(matches!(dialog, Some(Dialog::Clear)));
+    }
 
     fn fixture() -> (Arc<Catalog>, Index) {
         let (catalog, inventories) = Demo::default().load();

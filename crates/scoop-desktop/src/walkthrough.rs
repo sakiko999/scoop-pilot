@@ -1,5 +1,7 @@
 //! Test the same platform renderer, hitboxes, keyboard bindings, and controls
 //! as the application. Compiled only into the optional test binary.
+mod scenarios;
+pub(super) mod scoop;
 use crate::{Dialog, Page, Pilot, View, diagnostics};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -153,6 +155,9 @@ impl Walkthrough<'_> {
     async fn run(&mut self) -> Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         self.settle(300).await;
+        if !self.update(|app, _, _| app.demo)? {
+            return self.scoop_lifecycle().await;
+        }
         self.update(|app, _, cx| {
             assert!(app.demo && app.engine.is_none());
             app.configure(
@@ -165,6 +170,7 @@ impl Walkthrough<'_> {
             );
         })?;
         self.capture("light").await?;
+        self.workspace().await?;
         self.click("mark-scoop-main/git")?;
         self.click("mark-winget-Microsoft.PowerToys")?;
         ensure!(
@@ -219,6 +225,7 @@ impl Walkthrough<'_> {
         self.capture("ghproxy").await?;
         self.click("settings-package-managers")?;
         self.capture("managers").await?;
+        self.index_source().await?;
         for (name, page) in [
             ("sources", Page::Sources),
             ("cache", Page::Cache),
@@ -227,18 +234,19 @@ impl Walkthrough<'_> {
             self.click(name)?;
             ensure!(self.update(|app, _, _| app.page)? == page, "page {name}");
             self.capture(name).await?;
+            if page == Page::Cache {
+                self.cache_review().await?;
+            }
         }
+        self.click("settings")?;
+        self.click("settings-general")?;
+        self.click("theme-2")?;
+        self.click("language-1")?;
+        ensure!(
+            self.update(|a, _, _| !a.zh() && a.settings.theme == Theme::Dark)?,
+            "settings switches"
+        );
         self.click("packages")?;
-        self.update(|app, _, cx| {
-            app.configure(
-                Settings {
-                    theme: Theme::Dark,
-                    language: Language::En,
-                    ..app.settings.clone()
-                },
-                cx,
-            )
-        })?;
         self.capture("dark").await?;
         self.click("row-scoop-main/git")?;
         self.click("op-Download")?;
@@ -255,10 +263,19 @@ impl Walkthrough<'_> {
             "log link"
         );
         self.capture("tasks").await?;
+        self.queue_controls().await?;
         self.click("packages")?;
         self.cx.update(|w, _| w.resize(size(px(780.), px(560.))))?;
         self.settle(200).await;
         self.capture("compact").await?;
+        self.click("row-scoop-main/git")?;
+        self.capture("compact-inspector").await?;
+        self.click("close-inspector")?;
+        self.key("ctrl-j")?;
+        ensure!(
+            self.update(|a, _, _| a.page == Page::Downloads && a.library.focused.is_none())?,
+            "narrow inspector focus did not return to the main view"
+        );
         Ok(())
     }
 }

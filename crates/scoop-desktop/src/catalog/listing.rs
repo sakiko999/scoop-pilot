@@ -198,6 +198,10 @@ fn matches_arch(arch: &str, value: &str) -> bool {
 }
 
 impl Filters {
+    pub fn combine_targets(&self) -> bool {
+        self.view == View::Catalog && self.group == Group::None
+    }
+
     fn includes_source(&self, manager: ManagerId, source: &str) -> bool {
         self.manager.is_none_or(|m| m == manager)
             && self
@@ -226,7 +230,7 @@ impl Filters {
 
 // Compare digit runs by magnitude without assuming they fit in an integer.
 // This is display ordering only. The engine owns version eligibility.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
     while let (Some(&x), Some(&y)) = (a.first(), b.first()) {
         let order = if x.is_ascii_digit() && y.is_ascii_digit() {
@@ -289,6 +293,7 @@ fn compare(a: &Row, b: &Row, filters: &Filters) -> Ordering {
 }
 
 impl Index {
+    #[cfg(test)]
     pub fn view(
         &self,
         query: &str,
@@ -296,11 +301,22 @@ impl Index {
         stars: &HashSet<String>,
         selected: Option<&str>,
     ) -> Listing {
+        self.view_with_marks(query, filters, stars, selected, &HashSet::new())
+    }
+
+    pub fn view_with_marks(
+        &self,
+        query: &str,
+        filters: &Filters,
+        stars: &HashSet<String>,
+        selected: Option<&str>,
+        marks: &HashSet<String>,
+    ) -> Listing {
         let query = query.to_lowercase();
         let terms: Vec<_> = query.split_whitespace().map(Term::parse).collect();
         let mut visible = Vec::new();
         let mut related = HashMap::new();
-        let combine = filters.view == View::Catalog && filters.group == Group::None;
+        let combine = filters.combine_targets();
         let mut families = HashMap::<_, Vec<usize>>::new();
         for (i, row) in self.rows.iter().enumerate() {
             if !filters.matches(row, stars, &terms) {
@@ -319,12 +335,18 @@ impl Index {
         for mut family in families.into_values() {
             family.sort_unstable_by_key(|&i| self.rows[i].manager);
             if combine {
-                // Prefer the chosen target, then an existing installation, then
-                // the first registered manager. Async arrival order is irrelevant.
+                // Focusing a different package must not move a checked offer
+                // back to a different global installation when results refresh.
                 let chosen = family
                     .iter()
                     .copied()
                     .find(|&i| Some(self.rows[i].key.as_str()) == selected)
+                    .or_else(|| {
+                        family
+                            .iter()
+                            .copied()
+                            .find(|&i| marks.contains(&self.rows[i].key))
+                    })
                     .or_else(|| {
                         family
                             .iter()

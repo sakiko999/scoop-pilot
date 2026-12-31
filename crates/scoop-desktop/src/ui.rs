@@ -245,7 +245,11 @@ pub fn package_icon(id: &str, name: &str, size: f32) -> AnyElement {
         k => k,
     };
     let asset = format!("brands/{brand}.svg");
-    if Files::get(&asset).is_some() {
+    if brand
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && Files::get(&asset).is_some()
+    {
         return img(asset)
             .size(px(size))
             .flex_shrink_0()
@@ -263,7 +267,7 @@ pub fn package_icon(id: &str, name: &str, size: f32) -> AnyElement {
         "aria2" => ("cloud-download", 0x009d8c),
         "fzf" => ("search", 0x8845bb),
         "fastfetch" => ("monitor", 0x208cda),
-        "jq" => ("file-json", 0xb16c0a),
+        "jq" => ("file-braces", 0xb16c0a),
         "sudo" => ("terminal", 0x363b43),
         "pwsh" | "powershell" => ("terminal", 0x117fd2),
         "ripgrep" => ("search", 0xbd521e),

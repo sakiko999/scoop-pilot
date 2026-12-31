@@ -1,5 +1,5 @@
 use super::*;
-use crate::catalog::{Source, sources};
+use crate::catalog::{Source, natural, sources};
 use gpui::Focusable as _;
 use model::BucketError;
 use scoop_engine::{Bucket, Request};
@@ -33,9 +33,25 @@ impl SourceState {
     }
 }
 
+fn source_command_available(manager: ManagerId, catalog: &Catalog) -> bool {
+    manager != ManagerId::Scoop || catalog.environment.powershell.is_some()
+}
+
 impl Pilot {
-    fn source_sync(&self, manager: ManagerId) -> Option<Request> {
-        if !self.ready(manager) || self.manager_busy(manager) {
+    // An index read can fail precisely because the source needs a sync.
+    // Source commands require the executable, not a successful inventory.
+    pub(crate) fn can_manage_source(&self, manager: ManagerId) -> bool {
+        self.active_manager(manager)
+            && !self.refreshing
+            && !self.manager_busy(manager)
+            && self
+                .catalog
+                .as_ref()
+                .is_some_and(|catalog| source_command_available(manager, catalog))
+    }
+
+    pub(crate) fn source_sync(&self, manager: ManagerId) -> Option<Request> {
+        if !self.can_manage_source(manager) {
             return None;
         }
         sync_request(manager, &self.settings)
@@ -53,7 +69,7 @@ impl Pilot {
         let p = self.palette(cx);
         let width = window.viewport_size().width;
         let show_date = width >= px(1000.);
-        let can_add = self.ready(ManagerId::Scoop);
+        let can_add = self.can_manage_source(ManagerId::Scoop);
         let sync: Vec<_> = ManagerId::ALL
             .into_iter()
             .filter_map(|m| self.source_sync(m))
@@ -100,7 +116,7 @@ impl Pilot {
                     !sync.is_empty(),
                     p,
                 )
-                .accessibility_id("sync-sources")
+                .control_id("sync-sources")
                 .when(!sync.is_empty(), |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.submit(sync.clone(), cx)))
                 }),
@@ -113,7 +129,7 @@ impl Pilot {
                     can_add,
                     p,
                 )
-                .accessibility_id("add-bucket")
+                .control_id("add-bucket")
                 .when(can_add, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| {
                         this.preferences.fields.remove(&Field::BucketName);
@@ -195,7 +211,7 @@ impl Pilot {
                     .tab_index(0)
                     .aria_label(manager.name())
                     .aria_expanded(!closed)
-                    .accessibility_id(format!("source-group-{}", manager.id()))
+                    .control_id(format!("source-group-{}", manager.id()))
                     .h(px(34.))
                     .flex_none()
                     .gap(px(9.))
@@ -276,7 +292,7 @@ impl Pilot {
             .role(gpui::Role::Button)
             .tab_index(0)
             .aria_label(name.clone())
-            .accessibility_id(format!("source-{}-{name}", manager.id()))
+            .control_id(format!("source-{}-{name}", manager.id()))
             .w_full()
             .min_w_0()
             .flex_none()
@@ -347,14 +363,14 @@ impl Pilot {
             .when(!name.eq_ignore_ascii_case(manager.id()), |head| {
                 head.child(caption(manager.name(), p).flex_none())
             });
-        if source.path.is_some() && self.ready(manager) {
+        if source.path.is_some() && self.can_manage_source(manager) {
             let action = Action::RemoveBucket { name: name.clone() }.on(manager);
             head = head.child(
                 labelled(
                     tool("remove-source", "trash", p),
                     self.t("移除软件源", "Remove bucket"),
                 )
-                .accessibility_id("remove-bucket")
+                .control_id("remove-bucket")
                 .on_click(cx.listener(move |this, _, _, cx| this.submit(vec![action.clone()], cx))),
             );
         }
@@ -365,7 +381,7 @@ impl Pilot {
                 Kind::Primary,
                 p,
             )
-            .accessibility_id("browse-source")
+            .control_id("browse-source")
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.browse_source(manager, name.clone(), window, cx)
             })),
@@ -378,7 +394,7 @@ impl Pilot {
             };
             actions = actions.child(
                 labelled(tool("sync-current", "refresh-cw", p), label)
-                    .accessibility_id("sync-current")
+                    .control_id("sync-current")
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.submit(vec![sync.clone()], cx)),
                     ),
@@ -440,7 +456,7 @@ impl Pilot {
                 })
                 .map(|(i, _)| i)
                 .collect();
-            packages.sort_unstable_by(|&a, &b| rows[a].name.cmp(&rows[b].name));
+            packages.sort_unstable_by(|&a, &b| natural(&rows[a].name, &rows[b].name));
             let count = packages.len();
             let list = uniform_list(
                 "source-installed",
@@ -520,7 +536,7 @@ impl Pilot {
     }
 
     pub(super) fn finish_bucket(&mut self, cx: &mut Context<Self>) {
-        if !self.preferences.sources.adding || !self.ready(ManagerId::Scoop) {
+        if !self.preferences.sources.adding || !self.can_manage_source(ManagerId::Scoop) {
             return;
         }
         let Ok(action) = self.bucket_request(cx) else {
@@ -551,7 +567,7 @@ impl Pilot {
         );
         let name = self.preferences.text(Field::BucketName, cx);
         let validation = self.bucket_request(cx);
-        let valid = validation.is_ok() && self.ready(ManagerId::Scoop);
+        let valid = validation.is_ok() && self.can_manage_source(ManagerId::Scoop);
         let suggestions = [
             "main",
             "extras",
@@ -586,7 +602,7 @@ impl Pilot {
                             },
                             p,
                         )
-                        .accessibility_id(format!("bucket-{choice}"))
+                        .control_id(format!("bucket-{choice}"))
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.preferences.replace(
@@ -631,7 +647,7 @@ impl Pilot {
             .justify_end()
             .child(
                 button("cancel-bucket", self.t("取消", "Cancel"), Kind::Normal, p)
-                    .accessibility_id("cancel-bucket")
+                    .control_id("cancel-bucket")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.preferences.sources.adding = false;
                         cx.notify();
@@ -645,7 +661,7 @@ impl Pilot {
                     valid,
                     p,
                 )
-                .accessibility_id("continue-bucket")
+                .control_id("continue-bucket")
                 .when(valid, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.finish_bucket(cx)))
                 }),
@@ -674,6 +690,15 @@ impl Pilot {
 mod tests {
     use super::*;
     use crate::demo::Demo;
+
+    #[test]
+    fn only_scoop_source_writes_require_powershell() {
+        let (mut catalog, _) = Demo::default().load();
+        assert!(source_command_available(ManagerId::Scoop, &catalog));
+        catalog.environment.powershell = None;
+        assert!(!source_command_available(ManagerId::Scoop, &catalog));
+        assert!(source_command_available(ManagerId::Winget, &catalog));
+    }
 
     #[test]
     fn pick_source_by_manager_and_name_and_skip_collapsed_groups() {

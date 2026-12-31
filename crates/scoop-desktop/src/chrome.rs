@@ -4,6 +4,34 @@ use gpui_component::input::Input;
 use scoop_engine::{ManagerId, Theme};
 use time::{OffsetDateTime, UtcOffset};
 
+// Native caption hit testing is handled by the Windows shell. Build these
+// controls directly so that every state, including close, has one hover style.
+fn caption_button(id: &'static str, glyph: &'static str, p: Palette) -> Stateful<Div> {
+    let close = id == "close-window";
+    row()
+        .id(id)
+        .role(Role::Button)
+        .tab_index(0)
+        .justify_center()
+        .flex_none()
+        .w(px(44.))
+        .h(px(34.))
+        .text_color(p.secondary)
+        .cursor_pointer()
+        .hover(move |style| {
+            if close {
+                style.bg(p.danger).text_color(white())
+            } else {
+                style.bg(p.hover)
+            }
+        })
+        .focus_visible(move |style| style.bg(p.selected))
+        .child(svg().path(format!("icons/{glyph}.svg")).size(px(17.)))
+        .when(cfg!(windows), |s| {
+            s.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+        })
+}
+
 impl Page {
     pub fn label(self, zh: bool) -> &'static str {
         let (cn, en) = match self {
@@ -303,15 +331,6 @@ impl Pilot {
             .when(mac, |s| s.pr(px(14.)).items_center())
             .when(!mac, |s| {
                 // Windows handles mouse clicks in caption areas via WM_NCLBUTTONUP.
-                let control = |name, id| {
-                    tool(id, name, p)
-                        .w(px(44.))
-                        .h(px(34.))
-                        .rounded_none()
-                        .when(cfg!(windows), |s| {
-                            s.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                        })
-                };
                 s.when(cfg!(windows), |s| {
                     s.child(
                         labelled(
@@ -339,7 +358,7 @@ impl Pilot {
                     )
                 })
                 .child(
-                    control("minus", "minimize")
+                    caption_button("minimize", "minus", p)
                         .aria_label(self.t("最小化", "Minimize"))
                         .window_control_area(WindowControlArea::Min)
                         .on_click(|e, w, _| {
@@ -349,20 +368,23 @@ impl Pilot {
                         }),
                 )
                 .child(
-                    control(if w.is_maximized() { "copy" } else { "square" }, "maximize")
-                        .aria_label(self.t("最大化或还原", "Maximize or restore"))
-                        .window_control_area(WindowControlArea::Max)
-                        .on_click(|e, w, _| {
-                            if !cfg!(windows) || e.is_keyboard() {
-                                w.zoom_window()
-                            }
-                        }),
+                    caption_button(
+                        "maximize",
+                        if w.is_maximized() { "copy" } else { "square" },
+                        p,
+                    )
+                    .aria_label(self.t("最大化或还原", "Maximize or restore"))
+                    .window_control_area(WindowControlArea::Max)
+                    .on_click(|e, w, _| {
+                        if !cfg!(windows) || e.is_keyboard() {
+                            w.zoom_window()
+                        }
+                    }),
                 )
                 .child(
-                    control("x", "close-window")
+                    caption_button("close-window", "x", p)
                         .aria_label(self.t("关闭", "Close"))
                         .window_control_area(WindowControlArea::Close)
-                        .hover(move |s| s.bg(p.danger).text_color(white()))
                         .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
                             if (!cfg!(windows) || e.is_keyboard()) && this.may_close(false, cx) {
                                 w.remove_window()
@@ -642,13 +664,15 @@ impl Pilot {
                         .occlude()
                         .text_size(px(13.))
                         .child(icon(
-                            if task.is_some() {
+                            if toast.failed {
+                                "triangle-alert"
+                            } else if task.is_some() {
                                 "circle-check"
                             } else {
                                 "info"
                             },
                             16.,
-                            p.link,
+                            if toast.failed { p.danger } else { p.link },
                         ))
                         .child(div().min_w_0().line_clamp(3).child(toast.message.clone()))
                         .when_some(task, |s, id| {
@@ -660,6 +684,7 @@ impl Pilot {
                                     p,
                                 )
                                 .text_color(p.link)
+                                .control_id("view-task")
                                 .on_click(cx.listener(
                                     move |this, _, w, cx| {
                                         this.go(Page::Tasks, w, cx);
@@ -746,5 +771,25 @@ impl Render for Pilot {
                     .children(self.menu_layer(window, cx))
             })
             .children(self.dialog_view(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Palette, caption_button};
+
+    #[test]
+    fn native_caption_buttons_build_with_one_hover_style_on_all_platforms() {
+        for dark in [true, false] {
+            let p = Palette::new(dark);
+            for (id, glyph) in [
+                ("minimize", "minus"),
+                ("maximize", "square"),
+                ("maximize", "copy"),
+                ("close-window", "x"),
+            ] {
+                let _ = caption_button(id, glyph, p);
+            }
+        }
     }
 }

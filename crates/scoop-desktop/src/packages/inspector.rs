@@ -7,6 +7,36 @@ use gpui_component::label::Label;
 use scoop_engine::Action;
 use std::path::Path;
 
+impl Workspace {
+    fn select_target(&mut self, key: &str) -> bool {
+        let Some(ix) = self.focused_index() else {
+            return false;
+        };
+        let old = &self.index.rows[ix].key;
+        if old == key
+            || !self
+                .listing
+                .related
+                .get(&ix)
+                .is_some_and(|family| family.iter().any(|&i| self.index.rows[i].key == key))
+        {
+            return false;
+        }
+        // Only a merged offer replaces the checked row. In split views each
+        // installation has its own checkbox, independent of inspector focus.
+        if self.filters.combine_targets() {
+            if self.marks.remove(old) {
+                self.marks.insert(key.to_owned());
+            }
+            if self.anchor.as_ref() == Some(old) {
+                self.anchor = Some(key.to_owned());
+            }
+        }
+        self.focused = Some(key.to_owned());
+        true
+    }
+}
+
 impl Pilot {
     pub(super) fn package_home(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(row) = self.library.index.find(key) else {
@@ -118,12 +148,9 @@ impl Pilot {
             )
     }
     fn switch_target(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(old) = &self.library.focused
-            && old != key
-        {
-            self.library.marks.remove(old);
+        if !self.library.select_target(key) {
+            return;
         }
-        self.library.focused = Some(key.to_owned());
         self.relist(false, cx);
         if let Some(i) = self.library.focused_index()
             && let Some(n) = self.library.lines.iter().position(|l| *l == Line::Entry(i))
@@ -340,6 +367,36 @@ impl Pilot {
                 );
             }
         }
+        if let Some(command) = r.primary_command() {
+            content = content.child(
+                row()
+                    .gap(px(6.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(6.))
+                    .bg(p.inset)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(p.secondary)
+                            .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
+                            .child(Label::new(command.clone()).selectable(true)),
+                    )
+                    .child(
+                        labelled(
+                            tool("copy-command", "copy", p).size(px(24.)),
+                            self.t("复制命令", "Copy command"),
+                        )
+                        .control_id("copy-command")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.copy(command.clone(), cx)),
+                        ),
+                    ),
+            );
+        }
         let id = r.id.clone();
         let pair = |label: &'static str, value: String| {
             row()
@@ -495,7 +552,7 @@ impl Pilot {
                         button(("switch", i), version.clone(), Kind::Quiet, p)
                             .justify_between()
                             .h(px(28.))
-                            .child(icon("history", 14., p.secondary))
+                            .child(icon("rotate-ccw-clock", 14., p.secondary))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(r) = this.library.index.find(&key)
                                     && r.previous.contains(&version)
@@ -543,5 +600,77 @@ impl Pilot {
                         .id(format!("inspector-{}", r.key)),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Group, Index, Settings, View, Workspace};
+    use scoop_engine::{
+        ManagerId::{Bun, Npm, Pnpm},
+        Record,
+    };
+
+    #[test]
+    fn checked_offers_keep_their_independent_global_targets() {
+        let (_, mut inventories) = crate::demo::Demo::default().load();
+        inventories.retain(|id, _| matches!(id, Npm | Bun | Pnpm));
+        let mut offers = inventories.clone();
+        for list in inventories.values_mut() {
+            list.packages.clear();
+        }
+        for list in offers.values_mut() {
+            list.packages = ["alpha", "beta"]
+                .map(|id| Record {
+                    id: id.into(),
+                    name: id.into(),
+                    version: "1.2.3".into(),
+                    ..Record::default()
+                })
+                .into();
+        }
+        let mut w = Workspace::new(None);
+        w.index = Index::build(None, &Settings::default(), &inventories, &offers);
+        w.switch(View::Catalog);
+        w.list("");
+        let alpha = w.shown_index("npm:preview-npm:alpha").unwrap();
+        w.select(alpha, false, false);
+        w.toggle(alpha);
+        assert!(!w.select_target("bun:preview-bun:beta"));
+        assert!(w.select_target("bun:preview-bun:alpha"));
+        w.list("");
+        assert_eq!(w.checked, [w.focused_index().unwrap()]);
+        let beta = w.shown_index("npm:preview-npm:beta").unwrap();
+        w.select(beta, false, false);
+        assert!(w.select_target("pnpm:preview-pnpm:beta"));
+        w.list("");
+        w.toggle(w.focused_index().unwrap());
+        w.list("");
+        let commands = w
+            .checked
+            .iter()
+            .filter_map(|&ix| w.index.rows[ix].primary_command())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                "bun add --global alpha@1.2.3",
+                "pnpm add --global beta@1.2.3"
+            ]
+        );
+        w.filters.group = Group::Manager;
+        w.list("");
+        assert!(w.select_target("npm:preview-npm:beta"));
+        w.list("");
+        assert_eq!(w.checked.len(), 2);
+        assert!(w.marks.contains("pnpm:preview-pnpm:beta"));
+        w.index.block(Bun);
+        assert_eq!(
+            w.index
+                .find("bun:preview-bun:alpha")
+                .unwrap()
+                .primary_command(),
+            None
+        );
     }
 }

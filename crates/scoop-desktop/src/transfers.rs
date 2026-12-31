@@ -130,7 +130,7 @@ fn progress_bar(progress: Option<&Progress>, label: &'static str, p: Palette) ->
     // intentionally leave the track indeterminate.
     div()
         .id("download-progress")
-        .accessibility_id("download-progress")
+        .control_id("download-progress")
         .role(Role::ProgressIndicator)
         .aria_label(label)
         .w_full()
@@ -160,7 +160,7 @@ impl Pilot {
         let disabled = task.phase == Phase::Cancelling;
         let label = self.t("取消任务", "Cancel task");
         button("cancel-task", "", Kind::Normal, p)
-            .accessibility_id("cancel-task")
+            .control_id("cancel-task")
             .aria_label(label)
             .child(icon("square", 14., p.secondary))
             .child(label)
@@ -177,6 +177,7 @@ impl Pilot {
             Kind::Normal,
             p,
         )
+        .control_id("browse-packages")
         .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx)))
     }
 }

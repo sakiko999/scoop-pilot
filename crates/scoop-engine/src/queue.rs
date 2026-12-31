@@ -358,6 +358,14 @@ impl Shared {
     }
 }
 
+/// Captured under one queue lock. Catalog notices also follow individual tasks,
+/// so a caller cannot infer refresh completion from the type of notice alone.
+pub struct EngineSnapshot {
+    pub catalog: Arc<Catalog>,
+    pub tasks: VecDeque<Task>,
+    pub refreshing: bool,
+}
+
 /// One worker owns the catalog cache and serializes package mutations. The UI
 /// can inspect or cancel pending work without acquiring that worker's lock.
 #[derive(Clone)]
@@ -418,6 +426,14 @@ impl Engine {
 
     pub fn catalog(&self) -> Arc<Catalog> {
         self.shared.lock().catalog.clone()
+    }
+    pub fn snapshot(&self) -> EngineSnapshot {
+        let state = self.shared.lock();
+        EngineSnapshot {
+            catalog: state.catalog.clone(),
+            tasks: state.tasks.clone(),
+            refreshing: state.refreshing,
+        }
     }
     pub fn tasks(&self) -> VecDeque<Task> {
         self.shared.lock().tasks.clone()

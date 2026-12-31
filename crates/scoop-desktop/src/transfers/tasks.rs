@@ -85,7 +85,7 @@ impl Pilot {
             controls = controls.child(
                 button(id, label, kind, p)
                     .h(px(28.))
-                    .accessibility_id(id)
+                    .control_id(id)
                     .aria_selected(mode == filter)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.transfers.filter = mode;
@@ -197,10 +197,13 @@ impl Pilot {
                         Kind::Normal,
                         p,
                     )
+                    .control_id("show-all")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.go(Page::Tasks, window, cx);
+                        // Keep an explicitly chosen task pinned after it leaves
+                        // the active filter, even if another task was queued later.
                         this.transfers.filter = Filter::All;
-                        cx.notify();
+                        this.transfers.reveal = true;
+                        this.set_query("", window, cx);
                     })),
                 )
             };
@@ -252,6 +255,7 @@ impl Pilot {
         };
         row()
             .id(("task", id))
+            .control_id(format!("task-{id}"))
             .role(Role::Button)
             .tab_index(0)
             .aria_label(format!("{name} · {description}"))
@@ -327,12 +331,12 @@ impl Pilot {
             let request = req.clone();
             heading = heading.child(
                 button("retry-task", self.t("重试", "Retry"), Kind::Normal, p)
-                    .accessibility_id("retry-task")
+                    .control_id("retry-task")
                     .child(icon("rotate-cw", 14., p.secondary))
                     .when(!ready, |el| el.opacity(0.45).cursor_default())
                     .when(ready, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.submit(vec![request.clone()], cx);
+                        el.on_click(cx.listener(move |this, _, window, cx| {
+                            this.retry_task(request.clone(), window, cx);
                         }))
                     }),
             );
@@ -464,6 +468,7 @@ impl Pilot {
                         tool("follow-log", "arrow-down-to-line", p),
                         self.t("回到最新输出", "Jump to latest output"),
                     )
+                    .control_id("follow-log")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.transfers.log.scroll_to_bottom();
                         cx.notify();
@@ -472,7 +477,7 @@ impl Pilot {
             })
             .child(
                 labelled(tool("copy-log", "copy", p), self.t("复制日志", "Copy log"))
-                    .accessibility_id("copy-log")
+                    .control_id("copy-log")
                     .when(!populated, |el| el.opacity(0.4).cursor_default())
                     .when(populated, |el| {
                         el.on_click(cx.listener(move |this, _, _, cx| this.copy(logs.clone(), cx)))
@@ -480,7 +485,7 @@ impl Pilot {
             );
         let output = div()
             .id(("task-log", task.id))
-            .accessibility_id("task-log")
+            .control_id("task-log")
             .role(Role::Log)
             .aria_label(self.t("命令输出", "Command output"))
             .relative()

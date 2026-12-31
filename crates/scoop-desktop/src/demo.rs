@@ -51,7 +51,85 @@ struct Tool {
 pub struct Demo {
     pub offers: Inventories,
     next: u64,
-    tick: usize,
+    transfer: Option<PreviewTransfer>,
+}
+
+/// The engine snapshots the effective downloader when it dequeues a task.
+/// A settings change applies to the next job, even during verification.
+struct PreviewTransfer {
+    transport: &'static str,
+    via_proxy: bool,
+    mdm_connections: Option<u64>,
+    next_chunk: usize,
+}
+
+impl PreviewTransfer {
+    fn plan(request: &Request, settings: &Settings) -> Option<Self> {
+        if !matches!(request.manager, ManagerId::Scoop | ManagerId::Winget)
+            || !matches!(
+                request.action,
+                Action::Download { .. } | Action::Install { .. } | Action::Update { .. }
+            )
+        {
+            return None;
+        }
+        let id = request.action.package_id()?.to_ascii_lowercase();
+        let via_proxy = settings.ghproxy_enabled
+            && ["git", "powertoys", "hexyl", "githubdesktop", "ripgrep"]
+                .iter()
+                .any(|v| id.ends_with(v));
+        let transport = match settings.backend {
+            Backend::Native if via_proxy => "curl",
+            Backend::Native => return None,
+            _ if settings.mode == Mode::Ipc => "MDM IPC",
+            _ => "MDM CLI",
+        };
+        Some(Self {
+            transport,
+            via_proxy,
+            mdm_connections: (settings.backend != Backend::Native)
+                .then_some(settings.connections.into()),
+            next_chunk: 0,
+        })
+    }
+
+    fn advance(&mut self, job: &mut Task, now: u64) -> bool {
+        const CHUNKS: &[u64] = &[1, 2, 4, 3, 5, 2, 1, 3, 3, 5, 4, 2, 1, 3, 4, 5];
+        let total = CHUNKS.iter().sum::<u64>() * 1_048_576;
+        let Some(file) = job.downloads.front_mut() else {
+            job.logs.push_back(format!(
+                "Downloader · {}{}",
+                self.transport,
+                if self.via_proxy { " · GHProxy" } else { "" }
+            ));
+            let id = job.request.action.package_id().unwrap_or_default();
+            let name = format!("{}-x64.zip", id.rsplit('/').next().unwrap_or(id));
+            job.downloads
+                .push_front(Download::new(1, name, self.transport, self.via_proxy));
+            job.phase = Phase::Downloading;
+            return false;
+        };
+        if let Some(&value) = CHUNKS.get(self.next_chunk) {
+            self.next_chunk += 1;
+            let chunk = value * 1_048_576;
+            let elapsed = now.saturating_sub(file.started + file.elapsed).max(1);
+            file.record(Progress {
+                // The curl preview only learns the file length at verification.
+                total: self.mdm_connections.map(|_| total),
+                downloaded: file.progress.as_ref().map_or(0, |p| p.downloaded) + chunk,
+                speed: Some(chunk * 1000 / elapsed),
+                connections: self.mdm_connections,
+            });
+        } else if file.state == DownloadState::Downloading {
+            file.verifying(Some(total));
+            job.phase = Phase::Running;
+        } else {
+            file.transition(DownloadState::Verified);
+            return true;
+        }
+        job.progress.clone_from(&file.progress);
+        false
+    }
 }
 
 fn path(instance: &Instance, id: &str, manager: ManagerId) -> PathBuf {
@@ -293,19 +371,26 @@ impl Demo {
     }
     pub fn cancel(&mut self, job: &mut Task) {
         if job.phase.active() {
+            if job.phase != Phase::Queued {
+                self.transfer = None;
+            }
             job.phase = Phase::Cancelled;
             job.finished = Some(millis());
             if let Some(d) = job.downloads.front_mut() {
                 d.transition(DownloadState::Cancelled);
+                job.progress.clone_from(&d.progress);
             }
         }
     }
     /// Advance one simulated job. The native queue remains serial even when
     /// checking a batch with several independent global package installations.
     pub fn advance(&mut self, job: &mut Task, settings: &Settings) -> bool {
+        if !job.phase.active() {
+            return false;
+        }
         let now = millis();
         if job.phase == Phase::Queued {
-            self.tick = 0;
+            self.transfer = PreviewTransfer::plan(&job.request, settings);
             job.phase = Phase::Running;
             job.started = Some(now);
             job.logs.push_front(
@@ -318,63 +403,12 @@ impl Demo {
             );
             return false;
         }
-        self.tick += 1;
-        let req = &job.request;
-        let id = req.action.package_id().unwrap_or("");
-        let proxy = settings.ghproxy_enabled
-            && ["git", "powertoys", "hexyl", "githubdesktop", "ripgrep"]
-                .iter()
-                .any(|v| id.to_lowercase().ends_with(v));
-        let via_curl = settings.backend == Backend::Native;
-        if matches!(req.manager, ManagerId::Scoop | ManagerId::Winget)
-            && matches!(
-                req.action,
-                Action::Download { .. } | Action::Install { .. } | Action::Update { .. }
-            )
-            && (!via_curl || proxy)
+        if let Some(transfer) = &mut self.transfer
+            && !transfer.advance(job, now)
         {
-            const CHUNKS: &[u64] = &[1, 2, 4, 3, 5, 2, 1, 3, 3, 5, 4, 2, 1, 3, 4, 5];
-            let total = CHUNKS.iter().sum::<u64>() * 1_048_576;
-            if job.downloads.is_empty() {
-                let transport = if via_curl {
-                    "curl"
-                } else if settings.mode == Mode::Ipc {
-                    "MDM IPC"
-                } else {
-                    "MDM CLI"
-                };
-                job.logs.push_back(format!(
-                    "Downloader · {transport}{}",
-                    if proxy { " · GHProxy" } else { "" }
-                ));
-                let file = format!("{}-x64.zip", id.rsplit('/').next().unwrap_or(id));
-                job.downloads
-                    .push_front(Download::new(1, file, transport, proxy));
-                job.phase = Phase::Downloading;
-                return false;
-            }
-            let file = job.downloads.front_mut().unwrap();
-            if let Some(&value) = CHUNKS.get(self.tick - 2) {
-                let chunk = value * 1_048_576;
-                let elapsed = now.saturating_sub(file.started + file.elapsed).max(1);
-                let progress = Progress {
-                    total: (!via_curl).then_some(total),
-                    downloaded: file.progress.as_ref().map_or(0, |p| p.downloaded) + chunk,
-                    speed: Some(chunk * 1000 / elapsed),
-                    connections: (!via_curl).then_some(settings.connections.into()),
-                };
-                file.record(progress.clone());
-                job.progress = Some(progress);
-                return false;
-            }
-            if file.state == DownloadState::Downloading {
-                file.verifying(Some(total));
-                job.progress = file.progress.clone();
-                job.phase = Phase::Running;
-                return false;
-            }
-            file.transition(DownloadState::Verified);
+            return false;
         }
+        self.transfer = None;
         job.phase = Phase::Succeeded;
         job.finished = Some(now);
         job.logs.push_back(
@@ -520,6 +554,108 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn install(id: &str) -> Request {
+        Action::Install { id: id.into() }.on(ManagerId::Scoop)
+    }
+
+    #[test]
+    fn changing_backend_preserves_the_current_download_and_affects_the_next_job() {
+        let mut demo = Demo::default();
+        let mdm = Settings {
+            backend: Backend::Mdm,
+            mode: Mode::Ipc,
+            connections: 23,
+            ..Default::default()
+        };
+        let native = Settings {
+            backend: Backend::Native,
+            ghproxy_enabled: false,
+            ..Default::default()
+        };
+        let mut job = Task::new(1, install("extras/blender"));
+        for _ in 0..3 {
+            assert!(!demo.advance(&mut job, &mdm));
+        }
+        assert_eq!(job.phase, Phase::Downloading);
+        let mut verified_size = None;
+        for _ in 0..24 {
+            if demo.advance(&mut job, &native) {
+                break;
+            }
+            let file = &job.downloads[0];
+            assert_eq!(file.transport, "MDM IPC");
+            let p = file.progress.as_ref().unwrap();
+            assert_eq!(p.total, Some(48 * 1_048_576));
+            if file.state == DownloadState::Downloading {
+                assert_eq!(p.connections, Some(23));
+            } else if file.state == DownloadState::Verifying {
+                verified_size = Some(p.downloaded);
+            }
+        }
+        assert_eq!(verified_size, Some(48 * 1_048_576));
+        assert_eq!(job.phase, Phase::Succeeded);
+        assert_eq!(job.downloads[0].state, DownloadState::Verified);
+        let mut next = Task::new(2, install("extras/blender"));
+        assert!(!demo.advance(&mut next, &native));
+        assert!(demo.advance(&mut next, &mdm));
+        assert!(next.downloads.is_empty());
+    }
+
+    #[test]
+    fn switching_off_ghproxy_keeps_curl_indeterminate_until_verification() {
+        let mut demo = Demo::default();
+        let proxy = Settings {
+            backend: Backend::Native,
+            ghproxy_enabled: true,
+            ..Default::default()
+        };
+        let mut job = Task::new(1, install("main/git"));
+        assert!(!demo.advance(&mut job, &proxy));
+        assert!(!demo.advance(&mut job, &proxy));
+        let changed = Settings {
+            ghproxy_enabled: false,
+            ..Default::default()
+        };
+        assert!(!demo.advance(&mut job, &changed));
+        let file = &job.downloads[0];
+        assert!(file.via_proxy);
+        assert_eq!(file.transport, "curl");
+        let p = file.progress.as_ref().unwrap();
+        assert_eq!((p.total, p.connections), (None, None));
+        for _ in 0..24 {
+            if demo.advance(&mut job, &changed) {
+                break;
+            }
+        }
+        let p = job.progress.unwrap();
+        assert_eq!(p.total, Some(p.downloaded));
+        assert_eq!(job.downloads[0].state, DownloadState::Verified);
+    }
+
+    #[test]
+    fn cancellation_only_stops_the_selected_job_and_clears_its_live_speed() {
+        let mut demo = Demo::default();
+        let settings = Settings::default();
+        let mut running = Task::new(1, install("main/git"));
+        let mut waiting = Task::new(2, install("extras/blender"));
+        for _ in 0..3 {
+            assert!(!demo.advance(&mut running, &settings));
+        }
+        demo.cancel(&mut waiting);
+        assert_eq!(waiting.phase, Phase::Cancelled);
+        assert!(!demo.advance(&mut running, &settings));
+        assert!(running.progress.as_ref().unwrap().speed.is_some());
+        let before = running.progress.as_ref().unwrap().downloaded;
+        demo.cancel(&mut running);
+        assert!(!demo.advance(&mut running, &settings));
+        assert_eq!(running.phase, Phase::Cancelled);
+        assert_eq!(running.downloads[0].state, DownloadState::Cancelled);
+        let p = running.progress.unwrap();
+        assert_eq!((p.speed, p.downloaded), (None, before));
+        assert!(!running.downloads[0].samples().is_empty());
+    }
+
     #[test]
     fn independent_global_tools_and_sequential_transfers() {
         let mut demo = Demo::default();

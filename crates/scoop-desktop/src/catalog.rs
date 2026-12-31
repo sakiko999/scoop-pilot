@@ -262,6 +262,13 @@ impl Row {
         self.can(Op::Update)
     }
 
+    pub fn primary_command(&self) -> Option<String> {
+        [Op::Install, Op::Update, Op::Unhold, Op::Hold]
+            .into_iter()
+            .find_map(|op| self.request(op))
+            .map(|request| command(&request))
+    }
+
     pub fn can(&self, op: Op) -> bool {
         let installed = self.installed.is_some();
         match self.access {

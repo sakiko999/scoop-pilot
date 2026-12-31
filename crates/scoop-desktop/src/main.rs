@@ -68,6 +68,7 @@ fn diagnostics(message: impl AsRef<str>) {
 struct Toast {
     message: String,
     task: Option<u64>,
+    failed: bool,
     expires: Instant,
 }
 struct Pilot {
@@ -84,6 +85,7 @@ struct Pilot {
     generations: HashMap<ManagerId, u64>,
     startup_error: Option<String>,
     refreshing: bool,
+    visible: bool,
     last_refresh: Instant,
     loading: bool,
     library: Workspace,
@@ -169,6 +171,7 @@ impl Pilot {
             online: Default::default(),
             startup_error: None,
             refreshing: false,
+            visible: window.is_visible(),
             loading: !demo,
             last_refresh: Instant::now(),
         };
@@ -197,6 +200,10 @@ impl Pilot {
             this.geometry.track(w);
             this.library.menu = None;
             cx.notify();
+        })
+        .detach();
+        cx.observe_window_visibility(window, |this, visibility, _, _| {
+            this.visible = visibility.is_visible();
         })
         .detach();
         cx.observe_window_appearance(window, |this, _, cx| {
@@ -242,6 +249,7 @@ impl Pilot {
         self.toast = Some(Toast {
             message: message.into(),
             task: None,
+            failed: false,
             expires: Instant::now() + Duration::from_secs(5),
         });
         cx.notify();
@@ -325,23 +333,29 @@ impl Pilot {
     }
 }
 
+fn configuration(demo: bool) -> (Option<PathBuf>, Settings) {
+    if demo {
+        return (None, Settings::default());
+    }
+    #[cfg(feature = "ui-test")]
+    if walkthrough::scoop::requested() {
+        let (dir, settings) = walkthrough::scoop::profile().expect("Isolated Windows fixture");
+        return (Some(dir), settings);
+    }
+    let dir = Settings::directory().expect("Scoop Pilot configuration directory");
+    let settings = Settings::load(&dir).unwrap_or_default();
+    (Some(dir), settings)
+}
+
 fn main() {
     let args = std::env::args_os().collect::<Vec<_>>();
     let flag = |name: &str| args.iter().any(|v| v == name);
     let demo = !cfg!(windows) || flag("--demo");
     let force_opaque = flag("--opaque-window");
-    let dir = if demo {
-        None
-    } else {
-        Some(Settings::directory().expect("Scoop Pilot configuration directory"))
-    };
     let Some(_instance) = host::single_instance(demo) else {
         return;
     };
-    let settings = dir
-        .as_deref()
-        .and_then(|dir| Settings::load(dir).ok())
-        .unwrap_or_default();
+    let (dir, settings) = configuration(demo);
     let geometry = Geometry::load(dir.as_deref());
     diagnostics("Starting GPUI");
     gpui_platform::application()
@@ -354,7 +368,7 @@ fn main() {
                 let pilot =
                     cx.new(|cx| Pilot::new(dir, settings, geometry, force_opaque, window, cx));
                 #[cfg(feature = "ui-test")]
-                if demo {
+                if demo || walkthrough::scoop::requested() {
                     walkthrough::start(&pilot, window, cx);
                 }
                 diagnostics("GPUI window initialized");

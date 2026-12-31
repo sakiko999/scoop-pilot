@@ -71,6 +71,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 6
         run: node scripts/native-ui.mjs "target/$env:WINDOWS_TARGET/debug/scoop-pilot.exe" artifacts/windows
+      - name: Install and uninstall an isolated Scoop fixture from the GPUI window
+        id: live_ui
+        continue-on-error: true
+        timeout-minutes: 6
+        run: node scripts/windows-smoke.mjs --gpui $env:WINDOWS_TARGET
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -97,7 +102,7 @@ jobs:
         timeout-minutes: 20
         run: node scripts/native-engine.mjs $env:WINDOWS_TARGET
       - name: Require every independent integration check
-        if: steps.ui.outcome != 'success' || steps.globals.outcome != 'success' || steps.engine.outcome != 'success'
+        if: steps.ui.outcome != 'success' || steps.live_ui.outcome != 'success' || steps.globals.outcome != 'success' || steps.engine.outcome != 'success'
         run: throw 'A GPUI, global manager or Scoop integration check failed'
       - name: Build the production executable without test features
         run: cargo build --release --locked -p scoop-desktop --bin scoop-pilot --target $env:WINDOWS_TARGET

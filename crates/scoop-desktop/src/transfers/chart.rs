@@ -4,7 +4,7 @@ use super::telemetry::{Series, rate};
 use crate::{
     Pilot,
     catalog::bytes,
-    ui::{Palette, col, row},
+    ui::{ControlId, Palette, col, row},
 };
 use gpui::{
     AccessibleAction, AnyElement, Bounds, CursorStyle, FocusHandle, FontWeight, KeyDownEvent,
@@ -73,7 +73,7 @@ impl Chart {
         let y = graph.y(sample);
         let mut plot = div()
             .id("speed-chart")
-            .accessibility_id("speed-chart")
+            .control_id("speed-chart")
             .role(Role::Slider)
             .aria_label(if zh {
                 "查看速度采样"

@@ -1,5 +1,8 @@
 use super::*;
-use std::sync::Weak;
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 pub(super) const INDEX_OWNER: ManagerId = ManagerId::Winget;
 
@@ -33,9 +36,14 @@ impl<K> Probe<K> {
     }
 }
 
+struct IndexRead {
+    executable: PathBuf,
+    refreshed: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct IndexPicker {
-    snapshot: Option<Weak<Catalog>>,
+    read: Option<Rc<IndexRead>>,
     loading: bool,
     options: Vec<PackageSource>,
     error: Option<String>,
@@ -44,6 +52,53 @@ pub(super) struct IndexPicker {
 }
 
 impl IndexPicker {
+    // A Scoop operation replaces the catalog, but has no bearing on the
+    // WinGet executable or the user's pending index choice.
+    fn start_read(
+        &mut self,
+        executable: &Path,
+        refreshed: Instant,
+        force: bool,
+    ) -> Option<Rc<IndexRead>> {
+        if !force
+            && self
+                .read
+                .as_ref()
+                .is_some_and(|read| read.executable == executable && read.refreshed == refreshed)
+        {
+            return None;
+        }
+        let read = Rc::new(IndexRead {
+            executable: executable.to_owned(),
+            refreshed,
+        });
+        *self = Self {
+            read: Some(read.clone()),
+            ..Self::default()
+        };
+        Some(read)
+    }
+
+    fn finish_read(
+        &mut self,
+        read: &Rc<IndexRead>,
+        result: Result<Vec<PackageSource>, String>,
+    ) -> bool {
+        if !self
+            .read
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, read))
+        {
+            return false;
+        }
+        self.loading = false;
+        match result {
+            Ok(options) => self.options = options,
+            Err(e) => self.error = Some(e),
+        }
+        true
+    }
+
     pub(super) fn default_source(&self) -> Option<&PackageSource> {
         self.options
             .iter()
@@ -127,10 +182,10 @@ impl Pilot {
         }
     }
 
-    pub(super) fn manager_busy(&self, id: ManagerId) -> bool {
+    pub(crate) fn manager_busy(&self, id: ManagerId) -> bool {
         self.tasks
             .iter()
-            .any(|job| job.request.manager == id && job.phase.active())
+            .any(|job| job.phase.active() && self.same_installation(job.request.manager, id))
     }
 
     fn manager_row(&self, manager: ManagerId, cx: &Context<Self>) -> Div {
@@ -188,7 +243,7 @@ impl Pilot {
                                         Kind::Quiet,
                                         p,
                                     )
-                                    .accessibility_id("manager-index")
+                                    .control_id("manager-index")
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {
                                             this.preferences.section("index-sources");
@@ -365,7 +420,7 @@ impl Pilot {
                     Kind::Normal,
                     p,
                 )
-                .accessibility_id("refresh-managers")
+                .control_id("refresh-managers")
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             );
         let available = self.active_manager(INDEX_OWNER);
@@ -399,20 +454,16 @@ impl Pilot {
         if !self.active_manager(manager) || self.refreshing {
             return;
         }
-        let Some(catalog) = &self.catalog else { return };
-        let snapshot = Arc::downgrade(catalog);
-        let index = &mut self.preferences.index;
-        if !force
-            && index
-                .snapshot
-                .as_ref()
-                .is_some_and(|previous| previous.ptr_eq(&snapshot))
-        {
+        let Some(executable) = self
+            .catalog
+            .as_ref()
+            .and_then(|c| c.environment.tool(manager))
+        else {
             return;
-        }
-        *index = IndexPicker {
-            snapshot: Some(snapshot.clone()),
-            ..IndexPicker::default()
+        };
+        let index = &mut self.preferences.index;
+        let Some(read) = index.start_read(executable, self.last_refresh, force) else {
+            return;
         };
         if self.demo {
             index.options = vec![
@@ -431,26 +482,13 @@ impl Pilot {
             return;
         };
         index.loading = true;
-        let revision = self.preferences.revision;
         let task = cx.background_spawn(async move { engine.sources(manager) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, move |this, cx| {
-                let index = &mut this.preferences.index;
-                if revision != this.preferences.revision
-                    || !index
-                        .snapshot
-                        .as_ref()
-                        .is_some_and(|previous| previous.ptr_eq(&snapshot))
-                {
-                    return;
+                if this.preferences.index.finish_read(&read, result) {
+                    cx.notify();
                 }
-                index.loading = false;
-                match result {
-                    Ok(options) => index.options = options,
-                    Err(e) => index.error = Some(e),
-                }
-                cx.notify();
             });
         })
         .detach();
@@ -564,7 +602,7 @@ impl Pilot {
                         },
                         p,
                     )
-                    .accessibility_id(format!("select-index-{}", source.name))
+                    .control_id(format!("select-index-{}", source.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.preferences.index.candidate = Some(pick.clone());
                         this.preferences.index.probe = Probe::Idle;
@@ -594,7 +632,7 @@ impl Pilot {
                     !checking,
                     p,
                 )
-                .accessibility_id("test-index")
+                .control_id("test-index")
                 .when(!checking, |el| {
                     el.on_click(
                         cx.listener(move |this, _, _, cx| this.probe_index(target.clone(), cx)),
@@ -611,7 +649,7 @@ impl Pilot {
                         can_apply,
                         p,
                     )
-                    .accessibility_id("apply-index")
+                    .control_id("apply-index")
                     .when(can_apply, |el| {
                         el.on_click(cx.listener(move |this, _, _, cx| {
                             this.change_setting(cx, |s| {
@@ -639,7 +677,7 @@ impl Pilot {
                     can_apply,
                     p,
                 )
-                .accessibility_id("restore-index")
+                .control_id("restore-index")
                 .when(can_apply, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| {
                         this.preferences.index.candidate = None;
@@ -662,7 +700,7 @@ impl Pilot {
                     tool("refresh-index", "refresh-cw", p),
                     self.t("重新读取软件源", "Refresh source list"),
                 )
-                .accessibility_id("refresh-index")
+                .control_id("refresh-index")
                 .when(!index.loading, |el| {
                     el.on_click(cx.listener(|this, _, _, cx| this.discover_indexes(true, cx)))
                 }),
@@ -680,6 +718,33 @@ impl Pilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_discovery_survives_unrelated_scans_and_ignores_late_reads() {
+        let mut picker = IndexPicker::default();
+        let path = Path::new("winget.exe");
+        let refreshed = Instant::now();
+        let source = PackageSource {
+            name: "custom".into(),
+            url: "https://example.org".into(),
+        };
+        let old = picker.start_read(path, refreshed, false).unwrap();
+        picker.candidate = Some(source.clone());
+        assert!(picker.start_read(path, refreshed, false).is_none());
+        assert_eq!(picker.candidate, Some(source.clone()));
+        let new = picker.start_read(path, refreshed, true).unwrap();
+        assert!(picker.candidate.is_none());
+        assert!(!picker.finish_read(&old, Err("stale".into())));
+        assert!(picker.finish_read(&new, Ok(vec![source.clone()])));
+        assert_eq!(picker.options, [source]);
+        assert!(picker.error.is_none());
+        assert!(
+            picker
+                .start_read(Path::new("other/winget.exe"), refreshed, false)
+                .is_some()
+        );
+        assert!(!picker.finish_read(&new, Ok(vec![])));
+    }
 
     #[test]
     fn a_late_probe_cannot_overwrite_a_new_test_of_the_same_prefix() {

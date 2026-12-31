@@ -189,12 +189,13 @@ impl Pilot {
         cx: &mut Context<Self>,
     ) -> Input {
         let p = self.palette(cx);
+        let placeholder = placeholder.into();
         let (entity, _) = self.preferences.fields.entry(field).or_insert_with(|| {
             let value = field.value(&self.settings);
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(value)
-                    .placeholder(placeholder)
+                    .placeholder(placeholder.clone())
             });
             let subscription = cx.subscribe_in(
                 &input,
@@ -217,6 +218,13 @@ impl Pilot {
             );
             (input, subscription)
         });
+        // Detection can finish after the editor opens. Update the path hint
+        // without replacing an unsaved value or disturbing the selection.
+        if entity.read(cx).presentation().placeholder() != &placeholder {
+            entity.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
         Input::new(entity)
             .bg(if p.dark { p.base } else { p.canvas })
             .text_color(p.text)

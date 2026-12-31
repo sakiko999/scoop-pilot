@@ -1,6 +1,6 @@
 // Run the feature-gated walkthrough with the platform's native GPUI renderer.
-// The debug process supplies its own deterministic fixture data and exits
-// after the last capture. Keep its diagnostics even on a timeout or panic.
+// The default walkthrough uses demo data. Only windows-smoke.mjs passes
+// --test-scoop and supplies a disposable installation on a hosted runner.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -10,25 +10,40 @@ import { join, resolve } from 'node:path'
 
 const executable = resolve(process.argv[2])
 const output = resolve(process.argv[3] ?? 'artifacts/windows')
-const expected = [
-  'light',
+assert.ok(process.argv[4] === undefined || process.argv[4] === '--test-scoop')
+const live = process.argv[4] === '--test-scoop'
+const expected = live ? ['scoop-installed', 'scoop-log'] : [
+  'about',
+  'cache',
+  'cleanup',
+  'commands',
+  'compact',
+  'compact-inspector',
   'dark',
   'discovery',
   'downloads',
   'ghproxy',
+  'index',
+  'inspector',
+  'install',
+  'light',
+  'managers',
+  'menu',
   'mixed',
+  'sources',
   'targets',
+  'tasks',
   'tools-updates',
 ]
 await mkdir(output, { recursive: true })
-const diagnostics = join(output, 'gpui.log')
+const diagnostics = join(output, live ? 'gpui-scoop.log' : 'gpui.log')
 const log = await open(diagnostics, 'w')
 try {
   // A previous run may already have written files into the output folder.
   const started = Date.now()
   const child = spawn(
     executable,
-    ['--demo', '--opaque-window', '--diagnostics', '--snapshots', output],
+    [live ? '--test-scoop' : '--demo', '--opaque-window', '--diagnostics', '--snapshots', output],
     {
       env: { ...process.env, RUST_BACKTRACE: '1' },
       stdio: ['ignore', log.fd, log.fd],

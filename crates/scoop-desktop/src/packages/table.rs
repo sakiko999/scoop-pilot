@@ -137,7 +137,7 @@ impl Pilot {
     fn table_header(&self, c: Columns, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let lib = &self.library;
-        let all = !lib.checked.is_empty() && lib.checked.len() == lib.listing.visible.len();
+        let all = !lib.checked.is_empty() && lib.checked.len() == lib.shown.len();
         let partial = !all && !lib.checked.is_empty();
         let mut head = row()
             .w_full()
@@ -225,8 +225,9 @@ impl Pilot {
         } else {
             count.to_string()
         };
+        let section_key = section.key.clone();
         row()
-            .id(("section", g))
+            .id(format!("group-{}", section.key))
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_expanded(!hidden)
@@ -262,7 +263,7 @@ impl Pilot {
             )
             .child(caption(sum, p))
             .on_click(cx.listener(move |this, _, w, cx| {
-                this.library.toggle_section(g);
+                this.library.toggle_section(&section_key);
                 w.focus(&this.focus, cx);
                 cx.notify();
             }))
@@ -374,6 +375,7 @@ impl Pilot {
             |s| {
                 let expanded = lib.expanded.contains(&r.key);
                 let count = r.installations.len();
+                let target = r.key.clone();
                 s.child(
                     labelled(
                         button("instances", format!("×{count}"), Kind::Selected, p)
@@ -395,7 +397,7 @@ impl Pilot {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.library.toggle_installations(ix);
+                        this.library.toggle_installations(&target);
                         cx.notify()
                     })),
                 )
@@ -435,8 +437,10 @@ impl Pilot {
             r.status.label(self.zh())
         );
         let key = r.key.clone();
+        let check_key = key.clone();
+        let select_key = key.clone();
         row()
-            .id(("row", ix))
+            .id(format!("row-{}", r.key))
             .role(Role::Button)
             .aria_label(a11y)
             .aria_selected(focused || marked)
@@ -462,6 +466,9 @@ impl Pilot {
                 .control_id(format!("mark-{}-{}", r.manager.id(), r.id))
                 .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                     cx.stop_propagation();
+                    let Some(ix) = this.library.shown_index(&check_key) else {
+                        return;
+                    };
                     if e.modifiers().shift {
                         this.library.select(ix, false, true)
                     } else {
@@ -506,6 +513,9 @@ impl Pilot {
                 if e.is_right_click() {
                     return;
                 }
+                let Some(ix) = this.library.shown_index(&select_key) else {
+                    return;
+                };
                 let mods = e.modifiers();
                 this.library
                     .select(ix, mods.platform || mods.control, mods.shift);

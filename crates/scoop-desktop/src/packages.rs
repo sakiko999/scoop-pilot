@@ -4,6 +4,8 @@
 mod inspector;
 mod menu;
 mod table;
+#[cfg(test)]
+mod tests;
 mod toolbar;
 
 use crate::{
@@ -68,13 +70,16 @@ pub(crate) struct Workspace {
     pub menu: Option<menu::Menu>,
     listing: Listing,
     lines: Vec<Line>,
+    // Exclude folded groups and nested read-only installation records from
+    // range selection, keyboard focus, and batch actions.
+    shown: Vec<usize>,
     expanded: HashSet<String>,
     saved: Saved,
     anchor: Option<String>,
     scroll: UniformListScrollHandle,
     checked: Vec<usize>,
     updates: Vec<usize>,
-    active: HashSet<String>,
+    pub(super) active: HashSet<String>,
 }
 
 impl Workspace {
@@ -110,7 +115,7 @@ impl Workspace {
                 .and_then(|id| self.visible_position(id))
             && let Some(end) = self.visible_position(&key)
         {
-            self.marks = self.listing.visible[start.min(end)..=start.max(end)]
+            self.marks = self.shown[start.min(end)..=start.max(end)]
                 .iter()
                 .map(|&i| self.index.rows[i].key.clone())
                 .collect();
@@ -138,20 +143,21 @@ impl Workspace {
         self.update_selection();
     }
     fn visible_position(&self, key: &str) -> Option<usize> {
-        self.listing
-            .visible
+        self.shown
             .iter()
             .position(|&i| self.index.rows[i].key == key)
     }
+    fn shown_index(&self, key: &str) -> Option<usize> {
+        self.visible_position(key).map(|n| self.shown[n])
+    }
     fn focused_index(&self) -> Option<usize> {
-        Some(self.listing.visible[self.visible_position(self.focused.as_ref()?)?])
+        self.shown_index(self.focused.as_ref()?)
     }
     fn update_selection(&mut self) {
         self.checked.clear();
         if !self.marks.is_empty() {
             self.checked.extend(
-                self.listing
-                    .visible
+                self.shown
                     .iter()
                     .copied()
                     .filter(|&i| self.marks.contains(&self.index.rows[i].key)),
@@ -164,18 +170,15 @@ impl Workspace {
     }
     fn toggle_all(&mut self) {
         self.marks.clear();
-        if self.checked.len() != self.listing.visible.len() {
-            self.marks.extend(
-                self.listing
-                    .visible
-                    .iter()
-                    .map(|&i| self.index.rows[i].key.clone()),
-            );
+        if self.checked.len() != self.shown.len() {
+            self.marks
+                .extend(self.shown.iter().map(|&i| self.index.rows[i].key.clone()));
         }
         self.update_selection();
     }
     fn flatten(&mut self) {
         self.lines.clear();
+        self.shown.clear();
         let heading = self.filters.group != Group::None
             && (self.filters.group != Group::Status || self.listing.groups.len() > 1);
         for (n, section) in self.listing.groups.iter().enumerate() {
@@ -186,6 +189,7 @@ impl Workspace {
                 }
             }
             for &ix in &section.entries {
+                self.shown.push(ix);
                 self.lines.push(Line::Entry(ix));
                 let item = &self.index.rows[ix];
                 if self.expanded.contains(&item.key) {
@@ -194,38 +198,37 @@ impl Workspace {
                 }
             }
         }
+        if self.focused_index().is_none() {
+            self.focused = None;
+        }
+        self.update_selection();
     }
     fn list(&mut self, query: &str) {
-        self.listing = self.index.view(
+        self.listing = self.index.view_with_marks(
             query,
             &self.filters,
             &self.saved.stars,
             self.focused.as_deref(),
+            &self.marks,
         );
         self.marks.retain(|key| self.index.find(key).is_some());
-        if self.focused_index().is_none() {
-            self.focused = None;
-        }
         self.updates.clear();
         self.updates
             .extend(self.listing.visible.iter().copied().filter(|&i| {
                 let r = &self.index.rows[i];
                 r.updatable() && !self.active.contains(&r.key)
             }));
-        self.update_selection();
         self.flatten();
     }
-    fn toggle_section(&mut self, g: usize) {
-        let key = &self.listing.groups[g].key;
+    fn toggle_section(&mut self, key: &str) {
         if !self.collapsed.remove(key) {
-            self.collapsed.insert(key.clone());
+            self.collapsed.insert(key.to_owned());
         }
         self.flatten();
     }
-    fn toggle_installations(&mut self, i: usize) {
-        let key = &self.index.rows[i].key;
+    fn toggle_installations(&mut self, key: &str) {
         if !self.expanded.remove(key) {
-            self.expanded.insert(key.clone());
+            self.expanded.insert(key.to_owned());
         }
         self.flatten();
     }
@@ -357,9 +360,7 @@ impl Pilot {
                     self.set_inspector(true, cx)
                 }
             }
-            "space" | " " if self.library.focused_index().is_some() => {
-                self.library.toggle(self.library.focused_index().unwrap())
-            }
+            "space" | " " if let Some(ix) = self.library.focused_index() => self.library.toggle(ix),
             "delete"
                 if let Some(key) = self.library.focused.clone()
                     && (self.library.checked.is_empty()

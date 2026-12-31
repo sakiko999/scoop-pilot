@@ -1,5 +1,7 @@
 //! Operations stay structured until the engine executes them. The strings in a
 //! confirmation are for inspection and copying only.
+mod review;
+mod validation;
 use crate::{
     Pilot,
     catalog::{self, Row},
@@ -8,8 +10,13 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{label::Label, scroll::ScrollableElement as _};
-use scoop_engine::{Action, ManagerId, Request};
-use std::{collections::BTreeMap, path::PathBuf, rc::Rc};
+use scoop_engine::{Action, Catalog, ManagerId, Phase, Request};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, Weak},
+};
 
 pub(crate) enum Dialog {
     Review(Review),
@@ -31,6 +38,8 @@ struct Snapshot {
     location: Option<PathBuf>,
     source: String,
     held: bool,
+    status: catalog::Status,
+    local: bool,
 }
 impl From<&Row> for Snapshot {
     fn from(r: &Row) -> Self {
@@ -41,6 +50,8 @@ impl From<&Row> for Snapshot {
             location: r.location.clone(),
             source: r.source.clone(),
             held: r.held,
+            status: r.status,
+            local: r.local,
         }
     }
 }
@@ -49,6 +60,8 @@ pub(crate) struct Review {
     requests: Vec<Request>,
     snapshots: Vec<Option<Snapshot>>,
     commands: bool,
+    catalog: Option<Weak<Catalog>>,
+    scroll: ListState,
 }
 
 fn needs_review(requests: &[Request]) -> bool {
@@ -105,16 +118,27 @@ impl Pilot {
             {
                 messages.push(format!("{}  ·  {text}", id.name()));
             }
-            if let Some(inv) = self.inventories.get(&id)
-                && inv.ignored > 0
-            {
-                let n = inv.ignored;
-                let name = id.name();
-                messages.push(if self.zh() {
-                    format!("{name}  ·  跳过 {n} 项未识别的记录")
-                } else {
-                    format!("{name}  ·  Skipped {n} unrecognized entries")
-                });
+            for (list, label) in [
+                (self.inventories.get(&id), self.t("安装清单", "Inventory")),
+                (self.online.results.get(&id), self.t("搜索", "Search")),
+            ] {
+                let Some(list) = list else { continue };
+                let prefix = format!("{} · {label}", id.name());
+                if list.ignored > 0 {
+                    let n = list.ignored;
+                    messages.push(if self.zh() {
+                        format!("{prefix}  ·  跳过 {n} 项未识别的记录")
+                    } else {
+                        format!("{prefix}  ·  Skipped {n} unrecognized entries")
+                    });
+                }
+                if list.limited {
+                    let reason = self.t(
+                        "仅显示部分结果，请缩小范围。",
+                        "Partial results. Narrow your search.",
+                    );
+                    messages.push(format!("{prefix}  ·  {reason}"));
+                }
             }
         }
         messages.dedup();
@@ -141,8 +165,46 @@ impl Pilot {
         )
     }
     pub(crate) fn help(&mut self, cx: &mut Context<Self>) {
-        let text=self.t("Ctrl + F     搜索当前页面\nEnter         在所选软件源搜索全部软件包\nCtrl + 1 / 2 / 3     已安装 / 全部软件包 / 可更新\nCtrl + 4 / J     任务 / 下载\nCtrl + 5 / 6     软件源 / 缓存\nCtrl + 7 / 8     设置 / 关于\nCtrl + Tab     切换页面\nF5     刷新软件包\n\n↑ / ↓ / Home / End     选择软件包\n空格     勾选或取消当前项\nShift + 单击     连续选择\nCtrl + A     选择当前列表\nDelete     查看卸载确认\nEsc     关闭弹窗或取消选择\n\n搜索条件可以组合使用\nmanager:winget  ·  ecosystem:npm  ·  source:main\nis:update  ·  is:held  ·  is:starred  ·  arch:x64",
-            "Ctrl + F     Search this page\nEnter     Search all packages in the selected sources\nCtrl + 1 / 2 / 3     Installed / All packages / Updates\nCtrl + 4 / J     Tasks / Downloads\nCtrl + 5 / 6     Sources / Cache\nCtrl + 7 / 8     Settings / About\nCtrl + Tab     Switch page\nF5     Refresh packages\n\n↑ / ↓ / Home / End     Select a package\nSpace     Toggle selection\nShift + click     Select a range\nCtrl + A     Select the current list\nDelete     Review uninstallation\nEsc     Dismiss or clear selection\n\nCombine search operators\nmanager:winget  ·  ecosystem:npm  ·  source:main\nis:update  ·  is:held  ·  is:starred  ·  arch:x64");
+        let text = self.t(
+            concat!(
+                "Ctrl + F     搜索当前页面\n",
+                "Enter     在所选软件源搜索全部软件包\n",
+                "Ctrl + 1 / 2 / 3     已安装 / 全部软件包 / 可更新\n",
+                "Ctrl + 4 / J     任务 / 下载\n",
+                "Ctrl + 5 / 6     软件源 / 缓存\n",
+                "Ctrl + 7 / 8     设置 / 关于\n",
+                "Ctrl + Tab     切换页面\n",
+                "F5     刷新软件包\n\n",
+                "↑ / ↓ / Home / End     选择软件包\n",
+                "空格     勾选或取消当前项\n",
+                "Shift + 单击     连续选择\n",
+                "Ctrl + A     选择当前展开的行\n",
+                "Delete     查看卸载确认\n",
+                "Esc     关闭弹窗或取消选择\n\n",
+                "搜索条件可以组合使用\n",
+                "manager:winget  ·  ecosystem:npm  ·  source:main\n",
+                "is:update  ·  is:held  ·  is:starred  ·  arch:x64",
+            ),
+            concat!(
+                "Ctrl + F     Search this page\n",
+                "Enter     Search all packages in the selected sources\n",
+                "Ctrl + 1 / 2 / 3     Installed / All packages / Updates\n",
+                "Ctrl + 4 / J     Tasks / Downloads\n",
+                "Ctrl + 5 / 6     Sources / Cache\n",
+                "Ctrl + 7 / 8     Settings / About\n",
+                "Ctrl + Tab     Switch page\n",
+                "F5     Refresh packages\n\n",
+                "↑ / ↓ / Home / End     Select a package\n",
+                "Space     Toggle selection\n",
+                "Shift + click     Select a range\n",
+                "Ctrl + A     Select all expanded rows\n",
+                "Delete     Review uninstallation\n",
+                "Esc     Dismiss or clear selection\n\n",
+                "Combine search operators\n",
+                "manager:winget  ·  ecosystem:npm  ·  source:main\n",
+                "is:update  ·  is:held  ·  is:starred  ·  arch:x64",
+            ),
+        );
         let text = if cfg!(target_os = "macos") {
             text.replace("Ctrl", "⌘")
         } else {
@@ -210,9 +272,6 @@ impl Pilot {
         );
     }
 
-    fn target_row(&self, r: &Request) -> Option<&Row> {
-        self.library.index.find(&catalog::request_key(r)?)
-    }
     pub(crate) fn submit(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
         if requests.is_empty() {
             return;
@@ -225,6 +284,9 @@ impl Pilot {
                 ),
                 cx,
             );
+        }
+        if requests.iter().any(|req| !self.request_available(req)) {
+            return self.changed_target(cx);
         }
         let rows = requests
             .iter()
@@ -243,11 +305,19 @@ impl Pilot {
                 .iter()
                 .map(|r| self.target_row(r).map(Snapshot::from))
                 .collect();
-            let commands = requests.len() == 1;
+            let commands = requests.len() == 1 && !catalog::command(&requests[0]).is_empty();
+            let catalog = self
+                .catalog
+                .as_ref()
+                .filter(|_| requests.iter().any(|r| r.manager.uses_catalog()))
+                .map(Arc::downgrade);
+            let scroll = ListState::new(Review::row_count(&requests), ListAlignment::Top, px(128.));
             self.dialog = Some(Dialog::Review(Review {
                 requests,
                 snapshots,
                 commands,
+                catalog,
+                scroll,
             }));
             cx.notify()
         } else {
@@ -255,32 +325,28 @@ impl Pilot {
         }
     }
     fn accept_review(&mut self, review: Review, cx: &mut Context<Self>) {
-        let same = review
-            .requests
-            .iter()
-            .zip(&review.snapshots)
-            .all(|(req, expected)| {
-                let same_source = req.source.is_none()
-                    || self.settings.manager_sources.get(&req.manager) == req.source.as_ref();
-                same_source
-                    && self.target_row(req).map(Snapshot::from) == *expected
-                    && self.ready(req.manager)
-            });
+        let same = validation::unchanged_catalog(&review.catalog, self.catalog.as_ref())
+            && review
+                .requests
+                .iter()
+                .zip(&review.snapshots)
+                .all(|(req, expected)| {
+                    self.request_available(req)
+                        && self.target_row(req).map(Snapshot::from) == *expected
+                });
         if !same {
-            return self.notify(
-                self.t(
-                    "软件包、安装位置或软件源已更改，请刷新后重试。",
-                    "Package, installation or source changed. Refresh and review again.",
-                ),
-                cx,
-            );
+            return self.changed_target(cx);
         }
         self.enqueue(review.requests, cx);
     }
     pub(crate) fn cancel(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.tasks.iter().any(|t| t.id == id && t.phase.active()) {
-            self.dialog = Some(Dialog::Cancel(id));
-            cx.notify();
+        match self.tasks.iter().find(|t| t.id == id).map(|t| t.phase) {
+            Some(Phase::Queued) => self.stop_task(id, cx),
+            Some(Phase::Downloading | Phase::Running) => {
+                self.dialog = Some(Dialog::Cancel(id));
+                cx.notify();
+            }
+            _ => {}
         }
     }
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
@@ -298,250 +364,85 @@ impl Pilot {
         w.focus(&self.focus, cx);
         match self.dialog.take() {
             Some(Dialog::Review(review)) => self.accept_review(review, cx),
-            Some(Dialog::Cancel(id)) => self.stop_task(id, cx),
+            Some(Dialog::Cancel(id))
+                if self.tasks.iter().any(|t| t.id == id && t.phase.active()) =>
+            {
+                self.stop_task(id, cx)
+            }
             Some(Dialog::Clear) => self.purge_finished(cx),
             _ => {}
         }
         cx.notify()
     }
-    fn review_body(&self, review: &Review, p: Palette, cx: &mut Context<Self>) -> Div {
-        let zh = self.zh();
-        let mut counts = BTreeMap::new();
-        let mut warnings = Vec::new();
-        for request in &review.requests {
-            *counts.entry(request.manager).or_insert(0) += 1;
-            if let Some(text) = catalog::notice(request, zh)
-                && !warnings.iter().any(|s| s == text)
-            {
-                warnings.push(text.to_owned());
-            }
-        }
-        let summary = counts
-            .into_iter()
-            .map(|(id, n)| format!("{} × {n}", id.name()))
-            .collect::<Vec<_>>()
-            .join("    ");
-        warnings.extend(catalog::shared_directories(
-            &review.requests,
-            &self.inventories,
-            zh,
-        ));
-        let mut body = col().gap(px(10.)).child(
-            row()
-                .gap(px(8.))
-                .flex_none()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.secondary)
-                        .child(summary),
-                )
-                .child(
-                    button(
-                        "commands",
-                        if review.commands {
-                            self.t("收起执行命令", "Hide commands")
-                        } else {
-                            self.t("查看执行命令", "Show commands")
-                        },
-                        Kind::Quiet,
-                        p,
-                    )
-                    .text_color(p.link)
-                    .h(px(27.))
-                    .control_id("commands")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(Dialog::Review(r)) = &mut this.dialog {
-                            r.commands = !r.commands;
-                            cx.notify()
-                        }
-                    })),
-                ),
-        );
-        for warning in warnings {
-            body = body.child(
-                row()
-                    .flex_none()
-                    .items_start()
-                    .p(px(10.))
-                    .rounded(px(7.))
-                    .bg(p.warning.opacity(0.084))
-                    .text_color(p.warning)
-                    .gap(px(9.))
-                    .child(icon("triangle-alert", 15., p.warning).mt(px(2.)))
-                    .child(div().flex_1().min_w_0().line_height(px(19.)).child(warning)),
-            );
-        }
-        for (n, request) in review.requests.iter().enumerate() {
-            let entry = self.target_row(request);
-            let target = if request.action.package_id().is_some()
-                && !matches!(
-                    request.action,
-                    Action::Reset {
-                        version: Some(_),
-                        ..
-                    }
-                ) {
-                request.action.package_id().unwrap_or_default().to_owned()
-            } else {
-                catalog::target_name(request, zh)
-            };
-            let prior = review.snapshots[n]
-                .as_ref()
-                .and_then(|r| r.installed.as_deref());
-            let dest = match &request.action {
-                Action::Install { .. } | Action::Update { .. } | Action::Download { .. } => {
-                    request.target_version.as_deref().or_else(|| {
-                        review.snapshots[n]
-                            .as_ref()
-                            .and_then(|r| r.latest.as_deref())
-                    })
-                }
-                _ => None,
-            };
-            let mut item = col()
-                .flex_none()
-                .gap(px(6.))
-                .py(px(10.))
-                .px(px(12.))
-                .bg(p.inset)
-                .rounded(px(7.))
-                .child(
-                    row()
-                        .gap(px(9.))
-                        .when_some(entry, |s, r| s.child(package_icon(&r.id, &r.name, 19.)))
-                        .child(caption(request.manager.name(), p).flex_none())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .line_height(px(19.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(target),
-                        )
-                        .child(caption(catalog::request_name(request, zh), p).text_color(
-                            if catalog::destructive(request) {
-                                p.danger
-                            } else {
-                                p.link
-                            },
-                        )),
-                );
-            if prior.is_some() || dest.is_some() {
-                item = item.child(
-                    row()
-                        .gap(px(9.))
-                        .text_size(px(12.5))
-                        .when_some(prior, |s, v| s.child(v.to_owned()))
-                        .when(prior.is_some() && dest.is_some(), |s| {
-                            s.child(icon("arrow-right", 14., p.muted))
-                        })
-                        .when_some(dest, |s, v| {
-                            s.child(div().text_color(p.link).child(v.to_owned()))
-                        }),
-                );
-            }
-            if let Some(inst) = entry.and_then(|r| r.instance.as_ref()) {
-                item = item.child(
-                    div()
-                        .line_height(px(18.))
-                        .text_size(px(12.))
-                        .text_color(p.secondary)
-                        .child(format!(
-                            "{}  ·  {}\n{}  ·  {}",
-                            self.t("全局目录", "Global"),
-                            inst.root.display(),
-                            self.t("命令目录", "Commands"),
-                            inst.bin.display()
-                        )),
-                );
-            }
-            if let Some(source) = &request.source {
-                item = item.child(
-                    div()
-                        .text_color(p.secondary)
-                        .child(format!("{}  ·  {}", source.name, source.url)),
-                );
-            }
-            if let Action::AddBucket { url: Some(url), .. } = &request.action {
-                item = item.child(div().text_color(p.secondary).child(url.clone()));
-            }
-            if let Action::ClearCache { files } = &request.action {
-                for file in files.iter().take(50) {
-                    item = item.child(caption(file.file.clone(), p));
-                }
-                if files.len() > 50 {
-                    item = item.child(caption(format!("+ {}", files.len() - 50), p))
-                }
-            }
-            if review.commands {
-                let cmd = catalog::command(request);
-                item = item.child(
-                    row()
-                        .gap(px(8.))
-                        .p(px(8.))
-                        .rounded(px(6.))
-                        .bg(p.canvas)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(p.secondary)
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
-                                .child(Label::new(cmd.clone()).selectable(true)),
-                        )
-                        .child(
-                            labelled(
-                                tool(("copy-cmd", n), "copy", p),
-                                self.t("复制命令", "Copy command"),
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.copy(cmd.clone(), cx)),
-                            ),
-                        ),
-                );
-            }
-            body = body.child(item);
-        }
-        body
-    }
-
     fn dialog_card(&self, d: &Dialog, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette(cx);
         let zh = self.zh();
-        let (name,body,height,confirm,danger)=match d{
-            Dialog::Import(plan)=>return self.import_review(plan,w,cx),
-            Dialog::Text{heading,text,..}=>{
-                let output=col().child(div().flex_none().p(px(12.)).rounded(px(7.)).bg(p.inset)
-                    .font_family(if cfg!(windows){"Consolas"}else{"Menlo"}).line_height(px(20.))
-                    .child(Label::new(text.clone()).selectable(true)));
-                (heading.clone(),output,(text.lines().count() as f32*22.+175.).clamp(280.,650.),false,false)
+        let (name, body, height, confirm, danger) = match d {
+            Dialog::Import(plan) => return self.import_review(plan, w, cx),
+            Dialog::Text { heading, text, .. } => {
+                let output = col().child(
+                    div()
+                        .flex_none()
+                        .p(px(12.))
+                        .rounded(px(7.))
+                        .bg(p.inset)
+                        .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
+                        .line_height(px(20.))
+                        .child(Label::new(text.clone()).selectable(true)),
+                );
+                let height = (text.lines().count() as f32 * 22. + 175.).clamp(280., 650.);
+                (heading.clone(), output, height, false, false)
             }
-            Dialog::Review(review)=>{
-                let count=review.requests.len();
-                let heading=if count>1{if zh{format!("确认 {count} 项操作")}else{format!("Review {count} operations")}}
-                    else if zh{format!("确认{}",catalog::request_name(&review.requests[0],true))}
-                    else{format!("Confirm {}",catalog::request_name(&review.requests[0],false).to_lowercase())};
-                let warnings = review.requests.iter().any(|r|catalog::notice(r,zh).is_some());
-                let command = if review.commands { 69.0 } else { 0.0 };
-                let paths = review.requests.iter().filter(|r|r.instance.is_some()).count();
-                let height=(177.0+if warnings {69.} else {0.}+(count as f32)*(78.+command)+paths as f32*48.).clamp(310.,680.);
-                (heading,self.review_body(review,p,cx),height,true,review.requests.iter().any(catalog::destructive))
+            Dialog::Review(review) => (
+                review.heading(zh),
+                self.review_body(review, p, cx),
+                review.height(zh),
+                true,
+                review.requests.iter().any(catalog::destructive),
+            ),
+            Dialog::Clear => {
+                let message = self.t(
+                    "将删除已结束的任务、对应日志和下载记录，保留正在运行的任务和缓存文件。",
+                    "Clear finished tasks, logs and transfer history. Active tasks and cached files will be kept.",
+                );
+                (
+                    self.t("清空任务记录", "Clear task history").to_owned(),
+                    col().child(message),
+                    209.,
+                    true,
+                    true,
+                )
             }
-            Dialog::Clear=>(
-                self.t("清空任务记录","Clear task history").to_owned(),
-                col().child(self.t("将删除已结束的任务、对应日志和下载记录，保留正在运行的任务和缓存文件。","Clear finished tasks, logs and transfer history. Active tasks and cached files will be kept.")),
-                209.,true,true),
-            Dialog::Cancel(id)=>{
-                let name=self.tasks.iter().find(|t|t.id==*id).map(|t|t.request.target()).unwrap_or_default();
-                (self.t("取消任务","Cancel task").to_owned(),col().gap(px(10.)).child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(self.t("停止此任务不会撤销已经完成的更改。","Stopping this task leaves completed changes in place.")),226.,true,true)
+            Dialog::Cancel(id) => {
+                let name = self
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == *id)
+                    .map(|t| t.request.target())
+                    .unwrap_or_default();
+                let body = col()
+                    .gap(px(10.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                    .child(self.t(
+                        "停止此任务不会撤销已经完成的更改。",
+                        "Stopping this task leaves completed changes in place.",
+                    ));
+                (
+                    self.t("取消任务", "Cancel task").to_owned(),
+                    body,
+                    226.,
+                    true,
+                    true,
+                )
             }
+        };
+        let body = body.size_full().px(px(20.)).pb(px(16.));
+        let content = if matches!(d, Dialog::Review(_)) {
+            body.into_any_element()
+        } else {
+            body.overflow_y_scrollbar()
+                .id("review-body")
+                .into_any_element()
         };
         let width = if height < 240. { 435. } else { 635. };
         let close = if confirm {
@@ -609,15 +510,7 @@ impl Pilot {
                         s.child(caption(self.t("交互预览", "Preview"), p).text_color(p.link))
                     }),
             )
-            .child(
-                div().flex_1().min_h_0().relative().child(
-                    body.size_full()
-                        .px(px(20.))
-                        .pb(px(16.))
-                        .overflow_y_scrollbar()
-                        .id("review-body"),
-                ),
-            )
+            .child(div().flex_1().min_h_0().relative().child(content))
             .child(footer)
             .into_any_element()
     }

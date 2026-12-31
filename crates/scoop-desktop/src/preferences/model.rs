@@ -1,5 +1,6 @@
 //! Local drafts are intentionally separate from saved settings. Testing a URL,
 //! selecting an index or browsing for an executable never writes a preference.
+use crate::catalog::natural;
 use scoop_engine::{
     Action, Bucket, CacheFile, ManagerId, PackageSource, Settings, valid_name, web_address,
 };
@@ -218,9 +219,9 @@ impl CacheView {
         result.sort_unstable_by(|a, b| {
             let (a, b) = (&files[*a], &files[*b]);
             let comparison = match self.by {
-                By::App => a.app.cmp(&b.app),
-                By::Version => a.version.cmp(&b.version),
-                By::File => a.file.cmp(&b.file),
+                By::App => natural(&a.app, &b.app),
+                By::Version => natural(&a.version, &b.version),
+                By::File => natural(&a.file, &b.file),
                 By::Modified => a.modified.cmp(&b.modified),
                 By::Size => a.size.cmp(&b.size),
             };
@@ -229,7 +230,7 @@ impl CacheView {
             } else {
                 comparison
             };
-            ordered.then_with(|| a.file.cmp(&b.file))
+            ordered.then_with(|| natural(&a.file, &b.file))
         });
         result
     }

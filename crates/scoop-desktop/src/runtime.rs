@@ -5,13 +5,74 @@ use crate::{
     catalog::{self, Index, Inventories, View},
     diagnostics,
 };
-use gpui::Context;
-use scoop_engine::{DownloadState, Engine, ManagerId, Notice, Request, Settings, SpeedPoint};
+use gpui::{Context, Window};
+use scoop_engine::{
+    Action, DownloadState, Engine, EngineSnapshot, ManagerId, Phase, Request, Settings, SpeedPoint,
+    Task,
+};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
+
+mod retry;
+#[cfg(test)]
+mod tests;
+
+/// Reconcile complete snapshots, including tasks that finish between two GPUI
+/// frames or disappear when the history limit is reached.
+#[derive(Default)]
+struct QueueChange {
+    finished: HashSet<ManagerId>,
+    completion: Option<u64>,
+    busy_changed: bool,
+}
+
+fn changes(before: &VecDeque<Task>, after: &VecDeque<Task>) -> QueueChange {
+    let mut active = HashMap::new();
+    let mut terminal = HashSet::new();
+    let mut old_busy = HashSet::new();
+    for job in before {
+        if job.phase.active() {
+            active.insert(job.id, job.request.manager);
+            old_busy.insert(job.request.manager);
+        } else {
+            terminal.insert(job.id);
+        }
+    }
+    let mut busy = HashSet::new();
+    let mut finished = HashSet::new();
+    let mut latest = None;
+    for job in after {
+        active.remove(&job.id);
+        if job.phase.active() {
+            busy.insert(job.request.manager);
+        } else if !terminal.contains(&job.id) {
+            finished.insert(job.request.manager);
+            // If several notices coalesced, a failure takes precedence.
+            let key = (job.phase == Phase::Failed, job.finished, job.id);
+            latest = Some(latest.map_or(key, |old| std::cmp::max(old, key)));
+        }
+    }
+    finished.extend(active.into_values());
+    QueueChange {
+        finished,
+        completion: latest.and_then(|(failed, _, id)| (failed || busy.is_empty()).then_some(id)),
+        busy_changed: busy != old_busy,
+    }
+}
+
+fn same_installation(inventories: &Inventories, a: ManagerId, b: ManagerId) -> bool {
+    let root = |manager| {
+        inventories
+            .get(&manager)?
+            .instance
+            .as_ref()
+            .map(|i| &i.root_key)
+    };
+    a == b || a.ecosystem() == b.ecosystem() && root(a).zip(root(b)).is_some_and(|(x, y)| x == y)
+}
 
 #[derive(Default)]
 pub(super) struct Search {
@@ -67,7 +128,9 @@ impl Pilot {
         self.loading = true;
         self.startup_error = None;
         let settings = self.settings.clone();
-        let (send, changes) = async_channel::unbounded();
+        // A notification is just a wakeup. Every read below takes a fresh
+        // atomic snapshot, so progress cannot flood a busy UI event loop.
+        let (send, changes) = async_channel::bounded(1);
         Self::worker(
             cx,
             move || {
@@ -82,7 +145,7 @@ impl Pilot {
                 match result {
                     Ok(engine) => {
                         this.engine = Some(engine);
-                        this.sync_engine(true, cx);
+                        this.sync_engine(cx);
                         diagnostics("Catalog initialized");
                     }
                     Err(error) => {
@@ -93,15 +156,8 @@ impl Pilot {
             },
         );
         cx.spawn(async move |this, cx| {
-            while let Ok(first) = changes.recv().await {
-                let mut catalog = matches!(first, Notice::Catalog);
-                while let Ok(msg) = changes.try_recv() {
-                    catalog |= matches!(msg, Notice::Catalog);
-                }
-                if this
-                    .update(cx, |this, cx| this.sync_engine(catalog, cx))
-                    .is_err()
-                {
+            while changes.recv().await.is_ok() {
+                if this.update(cx, |this, cx| this.sync_engine(cx)).is_err() {
                     break;
                 }
             }
@@ -115,39 +171,43 @@ impl Pilot {
                 .as_ref()
                 .is_some_and(|c| c.environment.tool(manager).is_some())
     }
+    pub(crate) fn same_installation(&self, a: ManagerId, b: ManagerId) -> bool {
+        same_installation(&self.inventories, a, b)
+    }
     pub(crate) fn ready(&self, manager: ManagerId) -> bool {
         self.active_manager(manager)
             && !self.refreshing
             && !self.pending.contains(&manager)
             && !self.errors.contains_key(&manager)
-            && (manager.uses_catalog() || self.inventories.contains_key(&manager))
+            && (manager.uses_catalog()
+                || self.inventories.contains_key(&manager) && !self.manager_busy(manager))
     }
-    fn sync_engine(&mut self, catalog_changed: bool, cx: &mut Context<Self>) {
-        let Some(engine) = self.engine.clone() else {
+    fn sync_engine(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
             return;
         };
-        let tasks = engine.tasks();
-        let finished = tasks
-            .iter()
-            .filter(|t| {
-                !t.phase.active()
-                    && self
-                        .tasks
-                        .iter()
-                        .any(|old| old.id == t.id && old.phase.active())
-            })
-            .map(|t| t.request.manager)
-            .collect::<HashSet<_>>();
+        let EngineSnapshot {
+            tasks,
+            catalog,
+            refreshing,
+        } = engine.snapshot();
+        let change = changes(&self.tasks, &tasks);
         self.tasks = tasks;
-        // Progress notifications only update the task summary. In particular,
-        // do not rebuild a large package index on every download sample.
-        if catalog_changed || !finished.is_empty() {
-            let catalog = engine.catalog();
-            let rescan = self.catalog.is_none() || self.refreshing && catalog_changed;
+        if let Some(id) = change.completion {
+            self.completed(id);
+        }
+        self.remove_expired_link();
+
+        let rescan = self.catalog.is_none() || self.refreshing && !refreshing;
+        self.refreshing = refreshing;
+        let replaced = self
+            .catalog
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, &catalog));
+        // Progress updates never rebuild the package index. Refresh a shared
+        // installation only once, when the last queued writer has stopped.
+        if replaced || rescan || !change.finished.is_empty() {
             let previous = self.catalog.replace(catalog);
-            if catalog_changed {
-                self.refreshing = false;
-            }
             for id in ManagerId::ALL {
                 if id.uses_catalog() {
                     continue;
@@ -158,13 +218,19 @@ impl Pilot {
                 }
                 let changed = previous.as_ref().and_then(|c| c.environment.tool(id))
                     != self.catalog.as_ref().and_then(|c| c.environment.tool(id));
-                if rescan || changed || finished.contains(&id) {
-                    if changed {
-                        self.forget(id);
-                    }
+                let dirty = change
+                    .finished
+                    .iter()
+                    .any(|other| self.same_installation(id, *other));
+                if changed {
+                    self.forget(id);
+                }
+                if rescan || changed || dirty {
                     self.load_inventory(id, false, cx);
                 }
             }
+            self.reindex(cx);
+        } else if change.busy_changed {
             self.reindex(cx);
         }
         cx.notify()
@@ -180,7 +246,8 @@ impl Pilot {
         self.online.errors.remove(&id);
     }
     fn load_inventory(&mut self, id: ManagerId, check: bool, cx: &mut Context<Self>) {
-        if id.uses_catalog() || !self.active_manager(id) {
+        if id.uses_catalog() || !self.active_manager(id) || self.refreshing || self.manager_busy(id)
+        {
             return;
         }
         if self.demo {
@@ -210,13 +277,13 @@ impl Pilot {
                 match result {
                     Ok(list) => {
                         this.inventories.insert(id, list);
-                        if !this.online.term.is_empty() {
-                            this.search_manager(id, cx);
-                        }
                     }
                     Err(message) => {
                         this.errors.insert(id, message);
                     }
+                }
+                if !this.online.term.is_empty() {
+                    this.search_manager(id, cx);
                 }
                 this.reindex(cx);
             },
@@ -241,7 +308,7 @@ impl Pilot {
     }
     pub(super) fn check_updates(&mut self, cx: &mut Context<Self>) {
         for id in ManagerId::ALL {
-            if catalog::global_tools(id) && self.in_scope(id) && !self.pending.contains(&id) {
+            if self.can_check_manager(id) {
                 self.load_inventory(id, true, cx);
             }
         }
@@ -314,7 +381,10 @@ impl Pilot {
     }
     fn search_manager(&mut self, manager: ManagerId, cx: &mut Context<Self>) {
         if manager.uses_catalog()
-            || !self.ready(manager)
+            || self.refreshing
+            || self.manager_busy(manager)
+            || self.pending.contains(&manager)
+            || manager.requires_instance() && !self.ready(manager)
             || !self.in_scope(manager)
             || self.online.pending.contains(&manager)
         {
@@ -385,6 +455,9 @@ impl Pilot {
             }
         }
         let prev = std::mem::replace(&mut self.settings, next);
+        if prev.refresh_minutes != self.settings.refresh_minutes {
+            self.last_refresh = Instant::now();
+        }
         if prev.reduce_motion != self.settings.reduce_motion {
             cx.set_reduce_motion(self.settings.reduce_motion);
         }
@@ -409,8 +482,10 @@ impl Pilot {
         }
         let rescan = prev.root != self.settings.root
             || prev.cli != self.settings.cli
-            || catalog::enabled(ManagerId::Scoop, &prev)
-                != catalog::enabled(ManagerId::Scoop, &self.settings);
+            || ManagerId::ALL.into_iter().any(|id| {
+                id.uses_catalog()
+                    && catalog::enabled(id, &prev) != catalog::enabled(id, &self.settings)
+            });
         if !self.demo && rescan {
             self.refreshing = true;
         }
@@ -431,17 +506,13 @@ impl Pilot {
             self.tasks.get(count - 1).map(|j| j.id)
         } else if let Some(engine) = &self.engine {
             match engine.enqueue(batch) {
-                Ok(ids) => {
-                    self.tasks = engine.tasks();
-                    ids.first().copied()
-                }
+                Ok(ids) => ids.first().copied(),
                 Err(err) => return self.notify(err, cx),
             }
         } else {
             return;
         };
         self.library.clear_marks();
-        self.relist(false, cx);
         self.toast = Some(Toast {
             message: if self.zh() {
                 format!("已添加 {count} 项任务")
@@ -449,26 +520,87 @@ impl Pilot {
                 format!("{count} queued")
             },
             task: id,
+            failed: false,
             expires: Instant::now() + Duration::from_secs(4),
         });
-        cx.notify();
+        if self.page == Page::Tasks
+            && let Some(id) = id
+        {
+            self.transfers.focus_task(id);
+        }
+        if self.demo {
+            self.reindex(cx);
+        } else {
+            // Even a task that finishes before enqueue returns must cause
+            // the same inventory refresh as a long-running installation.
+            self.sync_engine(cx);
+            self.relist(false, cx);
+        }
+    }
+
+    fn completed(&mut self, id: u64) {
+        let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let failed = task.phase == Phase::Failed;
+        if !failed
+            && (self.tasks.iter().any(|t| t.phase.active())
+                || self
+                    .toast
+                    .as_ref()
+                    .is_some_and(|t| t.failed && t.expires > Instant::now()))
+        {
+            return;
+        }
+        let outcome = match task.phase {
+            Phase::Failed => self.t("失败", "Failed"),
+            Phase::Cancelled => self.t("已取消", "Cancelled"),
+            Phase::Succeeded => self.t("已完成", "Completed"),
+            _ => return,
+        };
+        let req = &task.request;
+        let action = catalog::request_name(req, self.zh());
+        let name = catalog::target_name(req, self.zh());
+        self.toast = Some(Toast {
+            message: format!("{outcome}  ·  {}  ·  {action}  {name}", req.manager.name()),
+            task: Some(id),
+            failed,
+            expires: Instant::now() + Duration::from_secs(if failed { 9 } else { 5 }),
+        });
+    }
+
+    fn remove_expired_link(&mut self) {
+        if let Some(id) = self.toast.as_ref().and_then(|t| t.task)
+            && !self.tasks.iter().any(|task| task.id == id)
+        {
+            self.toast = None;
+        }
     }
     pub(super) fn stop_task(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(engine) = &self.engine {
             if let Err(e) = engine.cancel(id) {
-                self.notify(e, cx)
+                self.notify(e, cx);
             }
-        } else if let Some(job) = self.tasks.iter_mut().find(|t| t.id == id) {
+            self.sync_engine(cx);
+        } else if let Some(job) = self
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == id && t.phase.active())
+        {
             self.preview.cancel(job);
+            self.completed(id);
+            self.reindex(cx);
         }
-        cx.notify()
     }
     pub(super) fn purge_finished(&mut self, cx: &mut Context<Self>) {
         if let Some(engine) = &self.engine {
             engine.clear_history();
+            self.sync_engine(cx);
+        } else {
+            self.tasks.retain(|t| t.phase.active());
+            self.remove_expired_link();
+            cx.notify();
         }
-        self.tasks.retain(|t| t.phase.active());
-        cx.notify()
     }
     pub(crate) fn samples(&self, task: u64, file: u64) -> Vec<SpeedPoint> {
         // The samples in a snapshot are shared (Arc) and remain consistent with
@@ -488,14 +620,17 @@ impl Pilot {
         {
             wait = Duration::from_millis(200);
             if self.preview.advance(job, &self.settings) {
+                let id = job.id;
                 if let Some(catalog) = &mut self.catalog {
                     self.preview
                         .apply(&job.request, Arc::make_mut(catalog), &mut self.inventories);
                 }
+                self.completed(id);
                 self.reindex(cx)
             }
             cx.notify()
-        } else if self.page == Page::Downloads
+        } else if self.visible
+            && self.page == Page::Downloads
             && self.tasks.iter().any(|j| {
                 j.downloads
                     .front()
@@ -513,7 +648,8 @@ impl Pilot {
             cx.notify()
         }
         let minutes = self.settings.refresh_minutes;
-        if minutes > 0
+        if self.visible
+            && minutes > 0
             && self.last_refresh.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
             && !self.tasks.iter().any(|t| t.phase.active())
         {

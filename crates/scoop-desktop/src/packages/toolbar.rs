@@ -1,4 +1,23 @@
 use super::{menu::Popup, *};
+use scoop_engine::Inventory;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolCheck {
+    Unchecked,
+    Checked,
+}
+
+fn tool_check(list: &Inventory) -> Option<ToolCheck> {
+    list.instance.as_ref()?;
+    let mut state = None;
+    for package in list.packages.iter().filter(|r| !r.local && !r.multiple) {
+        if !package.version_checked {
+            return Some(ToolCheck::Unchecked);
+        }
+        state = Some(ToolCheck::Checked);
+    }
+    state
+}
 
 impl View {
     pub(super) fn label(self, zh: bool) -> &'static str {
@@ -57,7 +76,10 @@ impl Pilot {
             .manager
             .map_or(self.t("全部管理器", "All managers"), ManagerId::name);
         let filter_active = f.manager.is_some() || f.extra() || f.starred || !self.query.is_empty();
-        let update_label = if self.refreshing || !self.pending.is_empty() {
+        let update_label = if self.refreshing
+            || self.pending.iter().any(|&id| self.in_scope(id))
+            || self.scope_warning().is_some()
+        {
             self.t("更新就绪项", "Update ready")
         } else if filter_active {
             self.t("更新筛选结果", "Update filtered")
@@ -231,11 +253,14 @@ impl Pilot {
             );
         } else if self.can_check_tools() && scope != View::Catalog {
             bar = bar.child(
-                button(
-                    "check-tools",
-                    self.t("检查更新", "Check updates"),
-                    Kind::Normal,
-                    p,
+                labelled(
+                    button(
+                        "check-tools",
+                        self.t("检查更新", "Check updates"),
+                        Kind::Normal,
+                        p,
+                    ),
+                    self.check_hint(),
                 )
                 .control_id("check-tools")
                 .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
@@ -260,23 +285,105 @@ impl Pilot {
         }
         bar
     }
+    fn tool_status(&self, id: ManagerId) -> Option<ToolCheck> {
+        if !id.requires_instance() || !self.in_scope(id) {
+            return None;
+        }
+        tool_check(self.inventories.get(&id)?)
+    }
+    pub(crate) fn can_check_manager(&self, id: ManagerId) -> bool {
+        self.ready(id) && self.tool_status(id).is_some()
+    }
     pub(super) fn can_check_tools(&self) -> bool {
         ManagerId::ALL
             .into_iter()
-            .any(|id| id.requires_instance() && self.in_scope(id) && !self.pending.contains(&id))
+            .any(|id| self.can_check_manager(id))
+    }
+    fn unchecked_tools(&self) -> bool {
+        ManagerId::ALL
+            .into_iter()
+            .any(|id| self.tool_status(id) == Some(ToolCheck::Unchecked))
+    }
+    pub(super) fn check_hint(&self) -> &'static str {
+        self.t(
+            "检查全局工具更新会将包名发送到对应的软件源。",
+            "Checking global tools sends package names to their registries.",
+        )
+    }
+    fn scope_warning(&self) -> Option<&'static str> {
+        if self.startup_error.is_some()
+            || self
+                .errors
+                .keys()
+                .chain(self.online.errors.keys())
+                .any(|&id| self.in_scope(id))
+        {
+            return Some(self.t(
+                "部分管理器读取失败，结果不完整",
+                "Some managers failed to load. Results are incomplete.",
+            ));
+        }
+        if self
+            .catalog
+            .as_ref()
+            .is_some_and(|c| !c.warnings.is_empty())
+            && ManagerId::ALL
+                .into_iter()
+                .any(|id| id.uses_catalog() && self.in_scope(id))
+        {
+            return Some(self.t(
+                "本地清单扫描有警告",
+                "The local catalog scan reported warnings.",
+            ));
+        }
+        let mut limited = false;
+        let mut skipped = false;
+        for (&manager, list) in self.inventories.iter().chain(&self.online.results) {
+            if !self.in_scope(manager) {
+                continue;
+            }
+            if list.warning.is_some() {
+                return Some(self.t(
+                    "部分软件包信息未能获取",
+                    "Some package information is unavailable.",
+                ));
+            }
+            limited |= list.limited;
+            skipped |= list.ignored > 0;
+        }
+        if limited {
+            Some(self.t(
+                "未显示全部结果，请缩小搜索范围。",
+                "Some results were omitted. Narrow your search.",
+            ))
+        } else if skipped {
+            Some(self.t(
+                "已跳过不完整的软件包记录",
+                "Incomplete package records were skipped.",
+            ))
+        } else {
+            None
+        }
     }
     pub(super) fn feedback(&self, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.palette(cx);
         let f = &self.library.filters;
-        let failures = !self.online.errors.is_empty()
-            || !self.errors.is_empty()
-            || self.startup_error.is_some();
-        let pending = if !self.online.pending.is_empty() {
+        let warning = self.scope_warning();
+        let failures = warning.is_some();
+        let searching = self.online.pending.iter().any(|&id| self.in_scope(id));
+        let pending = if searching {
             &self.online.pending
         } else {
             &self.pending
         };
+        let mut names = pending
+            .iter()
+            .copied()
+            .filter(|&id| self.in_scope(id))
+            .map(ManagerId::name)
+            .collect::<Vec<_>>();
         let tools = f.view == View::Updates && self.can_check_tools();
+        let unchecked = tools && self.unchecked_tools();
         let offers = f.view == View::Catalog && !self.online.term.is_empty();
         let skipped = if f.view == View::Updates {
             self.library
@@ -287,21 +394,17 @@ impl Pilot {
         } else {
             0
         };
-        let message = if failures {
-            self.t(
-                "部分结果不可用，其他管理器仍可使用",
-                "Some results are unavailable. Other managers are ready.",
-            )
-            .to_string()
-        } else if !pending.is_empty() {
-            let mut names = pending.iter().map(|id| id.name()).collect::<Vec<_>>();
+        let separate_hint = unchecked && (failures || !names.is_empty() || skipped > 0);
+        let message = if let Some(warning) = warning {
+            warning.to_owned()
+        } else if !names.is_empty() {
             names.sort();
             format!(
                 "{}  {}",
-                if self.online.pending.is_empty() {
-                    self.t("正在读取", "Reading")
-                } else {
+                if searching {
                     self.t("正在搜索", "Searching")
+                } else {
+                    self.t("正在读取", "Reading")
                 },
                 names.join(", ")
             )
@@ -311,10 +414,12 @@ impl Pilot {
             } else {
                 format!("{skipped} held, unavailable or busy packages skipped")
             }
+        } else if unchecked {
+            self.check_hint().to_owned()
         } else if tools {
             self.t(
-                "全局命令行工具按需检查更新",
-                "Global CLI tools are checked on demand",
+                "已检查全局工具的可用更新",
+                "Global tools have been checked for updates.",
             )
             .to_owned()
         } else if offers {
@@ -333,7 +438,7 @@ impl Pilot {
         let color = if failures { p.warning } else { p.secondary };
         Some(
             row()
-                .h(px(36.))
+                .min_h(px(36.))
                 .px(px(17.))
                 .bg(if failures {
                     p.warning.opacity(0.06)
@@ -355,7 +460,16 @@ impl Pilot {
                     15.,
                     color,
                 ))
-                .child(caption(message, p).text_color(color).flex_1())
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .py(px(6.))
+                        .child(caption(message, p).text_color(color))
+                        .when(separate_hint, |s| {
+                            s.child(caption(self.check_hint(), p).text_color(p.secondary))
+                        }),
+                )
                 .when(failures, |s| {
                     s.child(
                         button("show-errors", self.t("查看详情", "Details"), Kind::Quiet, p)
@@ -366,11 +480,14 @@ impl Pilot {
                 })
                 .when(tools && !self.library.updates.is_empty(), |s| {
                     s.child(
-                        button(
-                            "check-tools",
-                            self.t("检查工具更新", "Check CLI updates"),
-                            Kind::Quiet,
-                            p,
+                        labelled(
+                            button(
+                                "check-tools",
+                                self.t("检查工具更新", "Check CLI updates"),
+                                Kind::Quiet,
+                                p,
+                            ),
+                            self.check_hint(),
                         )
                         .h(px(26.))
                         .text_color(p.link)
@@ -481,8 +598,11 @@ impl Pilot {
             f.starred || f.extra() || f.manager.is_some() || !self.query.trim().is_empty();
         let offline = !ManagerId::ALL.into_iter().any(|id| self.active_manager(id));
         let loading = self.loading
-            || !self.pending.is_empty()
-            || !self.online.pending.is_empty()
+            || self
+                .pending
+                .iter()
+                .chain(&self.online.pending)
+                .any(|&id| self.in_scope(id))
             || self.refreshing;
         let discover = !self.query.is_empty()
             && self.online.term.is_empty()
@@ -491,6 +611,10 @@ impl Pilot {
             self.t("正在读取软件包…", "Loading packages…")
         } else if offline {
             self.t("未检测到可用的包管理器", "No active package manager")
+        } else if self.scope_warning().is_some() {
+            self.t("部分结果不可用", "Some results are unavailable")
+        } else if f.view == View::Updates && self.unchecked_tools() {
+            self.t("尚未检查全局工具", "Global tools have not been checked")
         } else if filtered {
             self.t("没有符合条件的软件包", "No matching packages")
         } else if f.view == View::Updates {
@@ -593,5 +717,37 @@ impl Pilot {
                     .child(text),
             )
             .child(actions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ManagerId, ToolCheck, tool_check};
+    use scoop_engine::Record;
+
+    #[test]
+    fn only_registry_packages_with_an_instance_are_checked() {
+        let (_, mut inventories) = crate::demo::Demo::default().load();
+        let list = inventories.get_mut(&ManagerId::Npm).unwrap();
+        list.packages = vec![
+            Record {
+                local: true,
+                ..Record::default()
+            },
+            Record {
+                multiple: true,
+                ..Record::default()
+            },
+        ];
+        assert_eq!(tool_check(list), None);
+        list.packages.push(Record {
+            version_checked: true,
+            ..Record::default()
+        });
+        assert_eq!(tool_check(list), Some(ToolCheck::Checked));
+        list.packages.push(Record::default());
+        assert_eq!(tool_check(list), Some(ToolCheck::Unchecked));
+        list.instance = None;
+        assert_eq!(tool_check(list), None);
     }
 }

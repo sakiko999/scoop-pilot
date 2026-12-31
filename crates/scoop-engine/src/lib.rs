@@ -11,7 +11,7 @@ mod queue;
 pub use ghproxy::{base as ghproxy_prefix, test_ghproxy};
 pub use mdm::Progress;
 pub use operation::{Action, Request};
-pub use queue::{Engine, Notice, Phase, Task};
+pub use queue::{Engine, EngineSnapshot, Notice, Phase, Task};
 mod catalog;
 mod managers;
 mod paths;

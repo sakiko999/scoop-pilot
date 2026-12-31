@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, Empty, Segment, Tool } from '../components/Base.tsx'
-import { Nav } from '../components/Chrome.tsx'
+import { Toolbar } from '../components/Chrome.tsx'
 import { PackageIcon } from '../components/Icon.tsx'
 import { active, bytes, clock, command, phaseName, requestName, targetName } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
@@ -115,7 +115,7 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
   const commands = job?.logs.join('\n') || ''
   return (
     <>
-      <Nav>
+      <Toolbar>
         <Segment label={t('任务筛选', 'Task filters')}>
           {[
             ['active', t('进行中', 'Active')],
@@ -133,7 +133,7 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
           disabled={!jobs.some((j) => !active(j))}
           onClick={() => void client.clearHistory().catch(fail)}
         />
-      </Nav>
+      </Toolbar>
       <section className="workspace surface tasks-workspace">
         <div className="task-queue">
           <div className="page-head">
@@ -166,8 +166,8 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                     {t('查看全部任务', 'View all tasks')} ({jobs.length})
                   </Button>
                 ) : !jobs.length ? (
-                  <Button icon={PackageOpen} onClick={() => go('discover')}>
-                    {t('发现软件', 'Discover packages')}
+                  <Button icon={PackageOpen} onClick={() => go('packages', { view: 'catalog' })}>
+                    {t('浏览软件包', 'Browse packages')}
                   </Button>
                 ) : undefined
               }
@@ -250,26 +250,27 @@ export function Tasks({ initialTask }: { initialTask?: number }) {
                 <span>{((job.finished - job.started) / 1000).toFixed(1)} s</span>
               )}
             </div>
-            {p && (
+            {!!job.downloads?.length && (
               <div className="download-progress">
                 <div>
                   <Download size={16} />
-                  <span>
-                    {bytes(p.downloaded)} {p.total ? ` / ${bytes(p.total)}` : ''}
-                  </span>
-                  <span className="flex-gap" />
-                  {p.speed > 0 && <span>{bytes(p.speed)}/s</span>}
-                  {!!p.connections && (
+                  {p && (
                     <span>
-                      {p.connections} {t('连接', 'connections')}
+                      {bytes(p.downloaded)} {p.total ? ` / ${bytes(p.total)}` : ''}
                     </span>
                   )}
-                  {!!p.total && <b>{Math.min(100, (p.downloaded / p.total) * 100).toFixed(1)}%</b>}
+                  <span className="flex-gap" />
+                  <Button kind="quiet" onClick={() => go('downloads', { taskId: job.id })}>
+                    {t('查看下载详情', 'Download details')}
+                  </Button>
                 </div>
-                <progress
-                  max={p.total || 1}
-                  value={p.total ? p.downloaded : active(job) ? undefined : 0}
-                />
+                {job.phase === 'downloading' && p && (
+                  <progress
+                    aria-label={t('下载进度', 'Download progress')}
+                    max={p.total || 1}
+                    value={p.total ? p.downloaded : undefined}
+                  />
+                )}
               </div>
             )}
             {job.error && (

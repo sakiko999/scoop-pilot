@@ -81,6 +81,7 @@ fn main() {
             commands::manager_search,
             commands::manager_details,
             commands::tasks,
+            commands::download_samples,
             commands::enqueue,
             commands::cancel,
             commands::clear_history,

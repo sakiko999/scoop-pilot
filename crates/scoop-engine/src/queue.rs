@@ -1,5 +1,5 @@
 use crate::{
-    Catalog, Inventory, ManagerId, Request, Scanner, Settings,
+    Catalog, Download, DownloadState, Inventory, ManagerId, Request, Scanner, Settings, SpeedPoint,
     managers::{self, Index, PackageSource, ReadScope},
     mdm::{Event, Progress},
     now,
@@ -47,6 +47,8 @@ pub struct Task {
     pub started: Option<u64>,
     pub finished: Option<u64>,
     pub progress: Option<Progress>,
+    #[serde(skip_serializing_if = "VecDeque::is_empty")]
+    pub downloads: VecDeque<Download>,
     pub error: Option<String>,
     pub logs: VecDeque<String>,
 }
@@ -61,8 +63,60 @@ impl Task {
             started: None,
             finished: None,
             progress: None,
+            downloads: VecDeque::new(),
             error: None,
             logs: VecDeque::new(),
+        }
+    }
+    fn record(&mut self, event: Event) {
+        match event {
+            Event::Log(text) => self.log(text),
+            Event::Started {
+                file,
+                transport,
+                via_proxy,
+            } => {
+                let id = self.downloads.front().map_or(1, |d| d.id + 1);
+                self.downloads.truncate(19);
+                self.downloads
+                    .push_front(Download::new(id, file, transport, via_proxy));
+                self.phase = Phase::Downloading;
+                self.progress = None;
+            }
+            Event::Transfer(progress) => {
+                self.phase = Phase::Downloading;
+                if let Some(download) = self.downloads.front_mut() {
+                    download.record(progress.clone());
+                }
+                self.progress = Some(progress);
+            }
+            Event::Verifying(size) => {
+                if let Some(download) = self.downloads.front_mut() {
+                    download.verifying(size);
+                    self.progress.clone_from(&download.progress);
+                }
+                self.phase = Phase::Running;
+            }
+            Event::Finished(ok) => {
+                self.end_download(if ok {
+                    DownloadState::Verified
+                } else {
+                    DownloadState::Failed
+                });
+                self.phase = Phase::Running;
+            }
+            Event::Executing => {
+                self.phase = Phase::Running;
+                if let Some(progress) = &mut self.progress {
+                    progress.speed = None;
+                }
+            }
+        }
+    }
+    fn end_download(&mut self, state: DownloadState) {
+        if let Some(download) = self.downloads.front_mut() {
+            download.transition(state);
+            self.progress.clone_from(&download.progress);
         }
     }
     fn log(&mut self, text: String) {
@@ -212,21 +266,13 @@ impl Shared {
         if task.phase == Phase::Cancelling {
             return;
         }
-        match event {
-            Event::Log(text) => task.log(text),
-            Event::Transfer(progress) => {
-                task.phase = Phase::Downloading;
-                task.progress = Some(progress);
-            }
-            Event::Executing => {
-                task.phase = Phase::Running;
-                if let Some(progress) = &mut task.progress {
-                    progress.speed = 0;
-                }
-            }
-        }
+        let boundary = matches!(
+            event,
+            Event::Started { .. } | Event::Verifying(_) | Event::Finished(_)
+        );
+        task.record(event);
         drop(state);
-        if last.elapsed() >= Duration::from_millis(100) {
+        if boundary || last.elapsed() >= Duration::from_millis(100) {
             (self.notify)(Notice::Tasks);
             *last = Instant::now();
         }
@@ -286,7 +332,7 @@ impl Shared {
         if let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) {
             task.finished = Some(now());
             if let Some(progress) = &mut task.progress {
-                progress.speed = 0;
+                progress.speed = None;
             }
             task.phase = match result {
                 Err(_) if cancel.load(Ordering::Acquire) => Phase::Cancelled,
@@ -376,6 +422,17 @@ impl Engine {
     pub fn tasks(&self) -> VecDeque<Task> {
         self.shared.lock().tasks.clone()
     }
+    pub fn download_samples(&self, task_id: u64, download_id: u64) -> Vec<SpeedPoint> {
+        self.shared
+            .lock()
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .and_then(|task| task.downloads.iter().find(|d| d.id == download_id))
+            .map(Download::samples)
+            .unwrap_or_default()
+    }
+
     pub fn settings(&self) -> Settings {
         self.shared.lock().settings.clone()
     }
@@ -655,6 +712,7 @@ impl Engine {
                 state.stops.remove(&id);
             } else {
                 task.phase = Phase::Cancelling;
+                task.end_download(DownloadState::Cancelled);
             }
         }
         drop(state);
@@ -671,6 +729,73 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attempts_survive_fallback_but_not_history_clear() {
+        use crate::Action;
+        let root = tempfile::tempdir().unwrap();
+        let engine = Engine::new(
+            root.path().to_owned(),
+            Settings {
+                disabled_managers: vec!["scoop".into()],
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .unwrap();
+        let mut task = Task::new(
+            12,
+            Action::Download {
+                id: "main/tool".into(),
+            }
+            .on(ManagerId::Scoop),
+        );
+        assert!(
+            serde_json::to_value(&task)
+                .unwrap()
+                .get("downloads")
+                .is_none()
+        );
+        for attempt in 1..=22 {
+            task.record(Event::Started {
+                file: "tool.zip".into(),
+                transport: "MDM CLI",
+                via_proxy: attempt < 22,
+            });
+            assert!(task.progress.is_none());
+            task.record(Event::Transfer(Progress {
+                downloaded: 42,
+                speed: Some(attempt),
+                ..Progress::default()
+            }));
+            if attempt < 22 {
+                task.record(Event::Finished(false));
+            }
+        }
+        assert_eq!(task.downloads.len(), 20);
+        assert_eq!(task.downloads[1].state, DownloadState::Failed);
+        assert!(task.downloads[1].via_proxy);
+        assert!(!task.downloads[0].via_proxy);
+        {
+            let mut state = engine.shared.lock();
+            state.tasks.push_front(task);
+            state.stops.insert(12, Arc::new(AtomicBool::new(false)));
+        }
+        engine.clear_history();
+        assert_eq!(engine.download_samples(12, 22)[0].speed, 22);
+        assert_eq!(engine.download_samples(12, 21)[0].speed, 21);
+        assert!(engine.download_samples(12, 2).is_empty());
+        assert!(engine.download_samples(13, 22).is_empty());
+        engine.cancel(12).unwrap();
+        assert_eq!(
+            engine.tasks()[0].downloads[0].state,
+            DownloadState::Cancelled
+        );
+        assert!(engine.tasks()[0].progress.as_ref().unwrap().speed.is_none());
+        engine.shared.lock().tasks[0].phase = Phase::Cancelled;
+        engine.clear_history();
+        assert!(engine.download_samples(12, 22).is_empty());
+    }
 
     #[cfg(unix)]
     #[test]

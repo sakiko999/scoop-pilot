@@ -2,6 +2,8 @@
 //! and the operation queue stay on the trusted side of the window boundary.
 
 mod cache;
+mod downloads;
+pub use downloads::{Download, DownloadState, SpeedPoint};
 mod ghproxy;
 mod mdm;
 mod operation;

@@ -1,7 +1,7 @@
 import { managers, operation, owner } from './managers/index.ts'
 import type { ManagedPackage, Status } from './managers/model.ts'
 import { identity, sourceLabel } from './managers/model.ts'
-import type { CacheFile, Catalog, Page, Phase, Request, Task, Translate } from './types.ts'
+import type { CacheFile, Catalog, PackageView, Phase, Request, Task, Translate } from './types.ts'
 
 export type { Status } from './managers/model.ts'
 export type Sort = 'name' | 'installed' | 'latest' | 'bucket' | 'status' | 'size' | 'updated'
@@ -100,9 +100,6 @@ export function command(req: Request) {
 export function active(task: Task) {
   return ['queued', 'running', 'downloading', 'cancelling'].includes(task.phase)
 }
-export function isPackages(page: Page) {
-  return page === 'packages' || page === 'updates' || page === 'discover'
-}
 export function packageRows(items: ManagedPackage[]): Row[] {
   return items.map((item) => ({
     item,
@@ -182,7 +179,7 @@ export function matchesSource(manager: string, source: string, query: string, fi
 }
 export function queryRows(
   rows: Row[],
-  page: Page,
+  view: PackageView,
   query: string,
   filters: Filters,
   stars: Set<string>,
@@ -191,9 +188,9 @@ export function queryRows(
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
   return rows.filter((row) => {
     const { item, status } = row
-    if (page === 'packages' && !item.installed) return false
-    if (page === 'updates' && !item.updatable) return false
-    if (page === 'discover' && !item.latest && item.status === 'missing') return false
+    if (view === 'installed' && !item.installed) return false
+    if (view === 'updates' && !item.updatable) return false
+    if (view === 'catalog' && !item.latest && item.status === 'missing') return false
     if (
       (filters.arch && item.arch !== filters.arch) ||
       (filters.manager && item.manager.id !== filters.manager) ||
@@ -223,7 +220,7 @@ export function queryRows(
       }
       // A manager can match tags and aliases absent from its visible columns.
       // Explicit source, scope and status constraints above still apply.
-      return (page === 'discover' && onlineMatches?.has(item.key)) || row.search.includes(token)
+      return (view === 'catalog' && onlineMatches?.has(item.key)) || row.search.includes(token)
     })
   })
 }
@@ -323,18 +320,4 @@ export function outdatedCache(cache: CacheFile[], catalog: Catalog) {
     const known = versions.get(file.app.toLowerCase())
     return known && !known.has(file.version)
   })
-}
-
-export function daySeries(values: { stamp: number; value: number }[], now: number, days = 30) {
-  const samples = Array<number>(days).fill(0)
-  const day = (stamp: number) => {
-    const date = new Date(stamp)
-    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
-  }
-  const today = day(now)
-  for (const { stamp, value } of values) {
-    const index = days - 1 - (today - day(stamp))
-    if (index >= 0 && index < days) samples[index] += value
-  }
-  return samples
 }

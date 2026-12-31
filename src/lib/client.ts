@@ -23,6 +23,7 @@ export async function createClient(): Promise<Client> {
     search: (manager, query, instance) => invoke('manager_search', { manager, query, instance }),
     details: (manager, id, instance) => invoke('manager_details', { manager, id, instance }),
     tasks: () => invoke('tasks'),
+    downloadSamples: (taskId, downloadId) => invoke('download_samples', { taskId, downloadId }),
     refresh: () => invoke('refresh'),
     enqueue: (requests) => invoke('enqueue', { requests }),
     cancel: (id) => invoke('cancel', { id }),

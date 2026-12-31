@@ -27,7 +27,7 @@ try {
   await capture('laptop', 1100, 700, 'dark')
   if (process.argv.includes('--all')) {
     for (const [key, name] of [
-      'discover',
+      'catalog',
       'updates',
       'tasks',
       'buckets',
@@ -43,7 +43,7 @@ try {
     await capture('managed', 1320, 840, 'light')
     await capture('managed-laptop', 1060, 700, 'dark')
     await capture('managed-narrow', 780, 560, 'dark')
-    await page.getByRole('button', { name: '取消多选', exact: true }).click()
+    await page.keyboard.press('Escape')
     await page.locator('.update-all').click()
     await capture('mixed', 1320, 840, 'light')
     await page.keyboard.press('Escape')
@@ -59,6 +59,7 @@ try {
     await page.locator('.target-switch button').filter({ hasText: 'pnpm' }).click()
     await capture('targets', 1260, 820, 'light')
     await capture('targets-narrow', 780, 560, 'dark')
+    await page.locator('#search').clear()
     await page.keyboard.press('Control+3')
     await page.getByRole('button', { name: '检查更新', exact: true }).click()
     await capture('tools-updates', 1160, 750, 'dark')
@@ -68,6 +69,22 @@ try {
     await page.locator('#search').press('Enter')
     await page.getByRole('button', { name: 'GitHub.GitHubDesktop', exact: true }).click()
     await capture('discovery', 1320, 840, 'dark')
+    await page.keyboard.press('Control+j')
+    await capture('downloads-empty', 1140, 720)
+    await page.keyboard.press('Control+2')
+    await page.locator('#search').fill('blender')
+    await page.getByRole('button', { name: 'extras/blender', exact: true }).click()
+    await page.getByRole('button', { name: '安装', exact: true }).click()
+    await page.keyboard.press('Control+j')
+    await page.locator('.speed-line').waitFor()
+    await page.waitForTimeout(450)
+    await capture('live', 1280, 800)
+    await page.locator('.transfer-detail .verified').waitFor()
+    await page.locator('.toast').waitFor({ state: 'hidden' })
+    await capture('downloads', 1280, 800)
+    await capture('downloads-narrow', 780, 560, 'dark')
+    await capture('downloads-mobile', 430, 760)
+
     await page.keyboard.press('Control+7')
     await page.getByRole('combobox', { name: '界面语言' }).selectOption('en-US')
     await page.keyboard.press('Control+3')

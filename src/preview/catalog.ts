@@ -12,7 +12,6 @@ export const baseSettings: Settings = {
   reduceMotion: false,
   inspector: true,
   compact: false,
-  metrics: true,
   minimizeToTray: false,
   refreshMinutes: 0,
   disabledManagers: [],

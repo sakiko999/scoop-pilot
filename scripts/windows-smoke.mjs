@@ -38,18 +38,30 @@ await writeFile(
     show_update_log: false,
   }),
 )
-const payload = 'Scoop Pilot integration test\n'
+const payload = 'Scoop Pilot integration test\n'.repeat(engineOnly ? 1 : 16384)
 const hash = createHash('sha256').update(payload).digest('hex')
 const publicAsset = 'https://github.com/sakiko999/scoop-pilot/releases/download/v0.0.0/pilot.txt'
 let transfers = 0
 let mirrored = 0
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   if (req.method === 'GET') {
     transfers++
     if (req.url === `/gh/${publicAsset}`) mirrored++
   }
   res.writeHead(200, { 'content-length': Buffer.byteLength(payload), 'content-type': 'text/plain' })
-  res.end(payload)
+  // Stream the first fixture slowly enough for several real curl speed readings.
+  // Subsequent MDM transfers exercise quick completion and the cache path.
+  if (!engineOnly && mirrored === 1 && req.method === 'GET' && req.url === `/gh/${publicAsset}`) {
+    const block = payload.length / 32
+    let offset = 0
+    for (const length of [1, 2, 1, 3, 4, 2, 1, 1, 3, 4, 1, 2, 3, 2, 1, 1]) {
+      if (res.destroyed) return
+      res.write(payload.slice(offset, offset + length * block))
+      offset += length * block
+      if (offset < payload.length) await delay(180)
+    }
+    res.end(payload.slice(offset))
+  } else res.end(payload)
 })
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
@@ -295,9 +307,27 @@ try {
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
   const installed = async () => (await state()).packages.find((pkg) => pkg.id === id)?.installed
-  await page.getByRole('navigation').getByText('发现', { exact: true }).click()
-  await page.locator('#search').fill(id)
-  await button(id).click()
+  const selectFixture = async () => {
+    await page.locator('nav [data-page=packages]').click()
+    await button('软件包范围').click()
+    await page.locator('.popup').getByText('全部软件包', { exact: true }).click()
+    await page.locator('#search').fill(id)
+    await button(id).click()
+  }
+  const verifyTransfer = (task, transport) => {
+    assert.equal(task.downloads?.length, 1)
+    const [download] = task.downloads
+    assert.equal(download.state, 'verified')
+    assert.equal(download.transport, transport)
+    assert.equal(download.file, 'pilot.txt')
+    assert.equal(download.viaProxy, true)
+    assert.equal(download.progress.downloaded, Buffer.byteLength(payload))
+    assert.equal(download.progress.total, Buffer.byteLength(payload))
+    assert.equal(download.progress.speed, null)
+    assert.ok(!('samples' in download))
+    return download
+  }
+  await selectFixture()
   // A strict MDM-only download must succeed without invoking Scoop, and
   // Scoop must then use these exact bytes without a second transfer.
   const cli = process.env.PILOT_MDM
@@ -311,9 +341,25 @@ try {
   // canonical cache entry. Delete just this fixture before the MDM test.
   await invoke('configure', { settings: { ...settings, backend: 'scoop' } })
   assert.equal((await invoke('settings')).backend, 'native', 'Legacy downloader preference')
-  const native = await run('download', () =>
-    invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] }),
-  )
+  const native = await run('download', async () => {
+    await invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] })
+    await page.locator('nav [data-page=downloads]').click()
+  })
+  const transfer = verifyTransfer(native, 'curl')
+  const readings = await invoke('download_samples', { taskId: native.id, downloadId: transfer.id })
+  assert.ok(readings.length >= 2 && readings.length <= 241)
+  assert.ok(readings.some(({ speed }) => speed > 0))
+  assert.ok(readings.every((point, index) => index === 0 || readings[index - 1].elapsed < point.elapsed))
+  assert.deepEqual(await invoke('download_samples', { taskId: native.id, downloadId: 0 }), [])
+  await page.locator('.transfer-detail .verified').waitFor()
+  await page.locator('.speed-line').first().waitFor()
+  await page.locator('.sample-picker').press('Home')
+  await page.locator('.sample-info').waitFor()
+  await page.screenshot({ path: join(screenshots, 'downloads.png'), animations: 'disabled' })
+  await button('查看任务日志').click()
+  await page.locator('.terminal').filter({ hasText: 'Downloader · curl' }).waitFor()
+  console.log('Verified per-file download samples and task log in WebView2', readings.length)
+  await selectFixture()
   assert.ok(native.logs.some((line) => line.includes('GHProxy · checksum verified')))
   assert.equal(mirrored, 1)
   const nativeCache = (await state()).cache
@@ -326,9 +372,10 @@ try {
   console.log('Verified GHProxy → system curl → Scoop cache without MDM')
   await invoke('configure', { settings: { ...settings, backend: 'mdm', proxy: 'none', cli } })
   await waitFor(async () => (await state()).environment.mdm === cli, 'MDM discovery')
-  await run('download', () =>
+  const cliTask = await run('download', () =>
     invoke('enqueue', { requests: [{ manager: 'scoop', kind: 'download', id }] }),
   )
+  verifyTransfer(cliTask, 'MDM CLI')
   assert.equal(await installed(), null)
   const downloads = (await state()).cache
   assert.equal(downloads.length, 1)
@@ -336,7 +383,8 @@ try {
   assert.ok(transfers > 1)
   assert.equal(mirrored, transfers, 'MDM CLI must use the GHProxy prefix')
   const count = transfers
-  await run('install', () => button('安装').click())
+  const reuse = await run('install', () => button('安装').click())
+  assert.ok(!reuse.downloads?.length, 'No transfer should be recorded for a cache hit')
   assert.equal(transfers, count, 'Scoop did not reuse the MDM download')
   console.log('Verified MDM → Scoop cache reuse', downloads[0].file)
   assert.equal((await installed()).version, '1.0.0')
@@ -356,7 +404,8 @@ try {
     })
     await invoke('refresh')
     await waitFor(async () => (await state()).environment.ipc, 'portable MDM discovery')
-    await run('update', () => button('更新至 2.0.0').click())
+    const ipcTask = await run('update', () => button('更新至 2.0.0').click())
+    verifyTransfer(ipcTask, 'MDM IPC')
     assert.ok(transfers > before, 'Missing MDM IPC download')
     assert.equal(mirrored, transfers, 'MDM IPC must use the GHProxy prefix')
     assert.equal(await readFile(join(root, 'apps', app, 'current', 'pilot.txt'), 'utf8'), payload)

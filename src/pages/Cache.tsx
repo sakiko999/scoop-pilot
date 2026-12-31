@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, FolderOpen, HardDrive, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button, CheckBox, Empty, Segment, Tool } from '../components/Base.tsx'
-import { Nav } from '../components/Chrome.tsx'
+import { Toolbar } from '../components/Chrome.tsx'
 import { PackageIcon } from '../components/Icon.tsx'
 import { VirtualList } from '../components/VirtualList.tsx'
 import { bytes, collator, outdatedCache, shortDate } from '../lib/catalog.ts'
@@ -56,7 +56,7 @@ export function Cache() {
   if (!cacheProvider)
     return (
       <>
-        <Nav />
+        <Toolbar />
         <section className="surface workspace">
           <Empty
             icon={HardDrive}
@@ -72,7 +72,7 @@ export function Cache() {
     )
   return (
     <>
-      <Nav>
+      <Toolbar>
         <Segment label={t('缓存筛选', 'Cache filters')}>
           <Button selected={!oldOnly} onClick={() => filter(false)}>
             {t('全部', 'All')}
@@ -88,7 +88,7 @@ export function Cache() {
             onClick={() => open({ kind: 'cache' })}
           />
         )}
-      </Nav>
+      </Toolbar>
       <section className="surface workspace cache-workspace">
         <div className="page-head">
           <HardDrive size={20} />

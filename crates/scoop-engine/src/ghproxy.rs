@@ -211,7 +211,7 @@ pub(crate) fn download(
             emit(Event::Transfer(Progress {
                 downloaded: size,
                 total: None,
-                speed: (size.saturating_sub(count) as f64 / elapsed.as_secs_f64()) as u64,
+                speed: Some((size.saturating_sub(count) as f64 / elapsed.as_secs_f64()) as u64),
                 connections: None,
             }));
             count = size;

@@ -710,7 +710,18 @@ fn stage(
         ghproxy::origin(url),
         entry.version
     )));
-    mdm::fetch_verified(env, settings, url, &file, &checksum, stop, emit)?;
+    mdm::fetch_verified(
+        env,
+        settings,
+        mdm::Source {
+            url: entry.url,
+            mirror: mirror.as_deref(),
+        },
+        &file,
+        &checksum,
+        stop,
+        emit,
+    )?;
     process::checked(stop)?;
     emit(Event::Log(format!(
         "{route} · SHA-256 verified · staged for WinGet"

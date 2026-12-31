@@ -116,7 +116,7 @@ pub(crate) fn ipc_available(env: &Environment) -> bool {
 pub struct Progress {
     pub downloaded: u64,
     pub total: Option<u64>,
-    pub speed: u64,
+    pub speed: Option<u64>,
     pub connections: Option<u64>,
 }
 
@@ -125,7 +125,10 @@ impl Progress {
         Self {
             downloaded: value["downloaded"].as_u64().unwrap_or_default(),
             total: value["size"].as_u64(),
-            speed: value["speed"].as_f64().unwrap_or_default() as u64,
+            speed: value["speed"]
+                .as_f64()
+                .filter(|speed| *speed >= 0.0)
+                .map(|speed| speed as u64),
             connections: value["connections"].as_u64(),
         }
     }
@@ -133,7 +136,14 @@ impl Progress {
 
 pub(crate) enum Event {
     Log(String),
+    Started {
+        file: String,
+        transport: &'static str,
+        via_proxy: bool,
+    },
     Transfer(Progress),
+    Verifying(Option<u64>),
+    Finished(bool),
     Executing,
 }
 
@@ -344,10 +354,38 @@ pub(crate) fn enabled(env: &Environment, settings: &Settings) -> bool {
 
 /// An attempt owns its staging directory. Retrying a rejected mirror must
 /// never resume the previous bytes, even for the same nominal filename.
+pub(crate) struct Source<'a> {
+    pub url: &'a str,
+    pub mirror: Option<&'a str>,
+}
+
+impl Source<'_> {
+    // Never put the URL, query parameters or a local directory in the chart.
+    fn filename(&self, target: &Path) -> String {
+        web_address(self.url)
+            .and_then(|url| {
+                url.path_segments()?
+                    .next_back()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| {
+                target
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .chars()
+            .take(255)
+            .collect()
+    }
+}
+
 pub(crate) fn fetch_verified(
     env: &Environment,
     settings: &Settings,
-    url: &str,
+    source: Source<'_>,
     target: &Path,
     checksum: &str,
     stop: &AtomicBool,
@@ -362,6 +400,7 @@ pub(crate) fn fetch_verified(
     let file = temp
         .path()
         .join(target.file_name().ok_or("Missing cache name")?);
+    let url = source.mirror.unwrap_or(source.url);
     let transfer = Transfer {
         url,
         file: &file,
@@ -375,28 +414,38 @@ pub(crate) fn fetch_verified(
         (true, Mode::Ipc) => "MDM IPC",
     };
     emit(Event::Log(format!("Downloader · {transport}")));
-    if !mdm {
-        crate::ghproxy::download(url, &file, stop, emit)?;
-    } else {
-        match settings.mode {
-            Mode::Cli => transfer.cli(
-                env.mdm.as_deref().ok_or("MDM CLI unavailable")?,
-                settings,
-                emit,
-            )?,
-            Mode::Ipc => {
-                transfer.ipc(&Endpoint::discover(env).ok_or("MDM IPC unavailable")?, emit)?
+    emit(Event::Started {
+        file: source.filename(target),
+        transport,
+        via_proxy: source.mirror.is_some(),
+    });
+    let result = (|| {
+        if !mdm {
+            crate::ghproxy::download(url, &file, stop, emit)?;
+        } else {
+            match settings.mode {
+                Mode::Cli => transfer.cli(
+                    env.mdm.as_deref().ok_or("MDM CLI unavailable")?,
+                    settings,
+                    emit,
+                )?,
+                Mode::Ipc => {
+                    transfer.ipc(&Endpoint::discover(env).ok_or("MDM IPC unavailable")?, emit)?
+                }
             }
         }
-    }
-    verify(&file, checksum, stop)?;
-    process::checked(stop)?;
-    if target.exists() {
-        verify(target, checksum, stop)?;
-    } else {
-        fs::rename(&file, target).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+        emit(Event::Verifying(fs::metadata(&file).ok().map(|m| m.len())));
+        verify(&file, checksum, stop)?;
+        process::checked(stop)?;
+        if target.exists() {
+            verify(target, checksum, stop)?;
+        } else {
+            fs::rename(&file, target).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    emit(Event::Finished(result.is_ok()));
+    result
 }
 
 pub(crate) fn prefetch(
@@ -449,7 +498,18 @@ pub(crate) fn prefetch(
                 "GHProxy · {} · {label}",
                 ghproxy::origin(&proxy)
             )));
-            match fetch_verified(env, settings, &proxy, &target, &checksum, stop, emit) {
+            match fetch_verified(
+                env,
+                settings,
+                Source {
+                    url,
+                    mirror: Some(&proxy),
+                },
+                &target,
+                &checksum,
+                stop,
+                emit,
+            ) {
                 Ok(()) => {
                     emit(Event::Log("GHProxy · checksum verified".into()));
                     continue;
@@ -465,7 +525,15 @@ pub(crate) fn prefetch(
         }
         if mdm {
             emit(Event::Log(format!("MDM · {label}")));
-            fetch_verified(env, settings, url, &target, &checksum, stop, emit)?;
+            fetch_verified(
+                env,
+                settings,
+                Source { url, mirror: None },
+                &target,
+                &checksum,
+                stop,
+                emit,
+            )?;
         } else {
             native_needed = true;
         }
@@ -547,12 +615,30 @@ printf '%s\n' '{"event":"done","size":4}'
             let catalog = crate::Scanner::default().scan(env.clone());
             let pkg = catalog.package("main/tool").unwrap();
             let mut speeds = vec![];
-            let result = prefetch(&env, &settings, pkg, &stop, &mut |event| {
-                if let Event::Transfer(p) = event {
-                    speeds.push(p.speed);
+            let mut lifecycle = Vec::new();
+            let result = prefetch(&env, &settings, pkg, &stop, &mut |event| match event {
+                Event::Started {
+                    transport,
+                    via_proxy,
+                    ..
+                } => {
+                    assert!(!via_proxy);
+                    lifecycle.push(transport);
                 }
+                Event::Transfer(p) => speeds.push(p.speed),
+                Event::Verifying(Some(4)) => lifecycle.push("verifying"),
+                Event::Finished(ok) => lifecycle.push(if ok { "verified" } else { "failed" }),
+                _ => {}
             });
-            assert_eq!(speeds, [64, 0]);
+            assert_eq!(speeds, [Some(64), None]);
+            assert_eq!(
+                lifecycle,
+                [
+                    "MDM CLI",
+                    "verifying",
+                    if hash == &wrong { "failed" } else { "verified" }
+                ]
+            );
             if hash == &wrong {
                 assert!(result.unwrap_err().contains("Checksum mismatch"));
                 assert_eq!(fs::read_dir(&env.cache).unwrap().count(), 0);
@@ -560,7 +646,10 @@ printf '%s\n' '{"event":"done","size":4}'
                 result.unwrap();
                 assert_eq!(fs::read(&target).unwrap(), b"test");
                 fs::remove_file(&cli).unwrap();
-                prefetch(&env, &settings, pkg, &stop, &mut |_| {}).unwrap();
+                prefetch(&env, &settings, pkg, &stop, &mut |event| {
+                    assert!(matches!(event, Event::Log(_)))
+                })
+                .unwrap();
                 stop.store(true, std::sync::atomic::Ordering::Release);
                 assert_eq!(
                     prefetch(&env, &settings, pkg, &stop, &mut |_| {}).unwrap_err(),
@@ -569,6 +658,17 @@ printf '%s\n' '{"event":"done","size":4}'
                 assert_eq!(fs::read(&target).unwrap(), b"test");
             }
         }
+    }
+
+    #[test]
+    fn chart_names_exclude_mirrors_and_url_parameters() {
+        let source = Source {
+            url: "https://example.org/a/tool.zip?secret=test#hash",
+            mirror: Some("https://proxy.example.org/"),
+        };
+        assert_eq!(source.filename(Path::new("/cache/opaque")), "tool.zip");
+        assert_eq!(Progress::parse(&json!({"downloaded":3})).speed, None);
+        assert_eq!(Progress::parse(&json!({"speed":0})).speed, Some(0));
     }
 
     #[test]

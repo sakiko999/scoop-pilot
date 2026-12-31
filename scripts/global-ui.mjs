@@ -81,7 +81,7 @@ export async function verifyGlobals({ invoke, run, page, waitFor, screenshots })
     assert.equal(task.request.targetVersion, '1.0.0')
     await button('卸载').waitFor({ timeout: 45000 })
   }
-  await go('discover')
+  await go('packages')
   await locate(`ecosystem:npm ${js}`, js)
   const targets = page.locator('.target-switch button')
   await targets.nth(2).waitFor({ timeout: 45000 })
@@ -105,7 +105,7 @@ export async function verifyGlobals({ invoke, run, page, waitFor, screenshots })
   )
 
   writeFileSync(join(home, 'upgrade'), '2')
-  await go('updates')
+  await button('可更新').click()
   await search.fill('pilot-test')
   await button('检查更新').click({ timeout: 45000 })
   for (const manager of managers) {

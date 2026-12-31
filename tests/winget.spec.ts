@@ -173,6 +173,7 @@ test('GHProxy defaults to off and persists a validated custom prefix independent
 test('manager and source filters scope discovery and sync', async ({ page }) => {
   await open(page)
   await page.locator('#search').fill('git')
+  await button(page, '分组方式').click()
   await button(page, '按包管理器分组').click()
   await expect(page.locator('.group-row')).toHaveCount(2)
   const filter = page.getByRole('combobox', { name: '包管理器' })

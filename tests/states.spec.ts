@@ -176,19 +176,19 @@ test('slow preference writes preserve rapid edits and survive a reload', async (
   )
   await page.keyboard.press('Control+7')
   await page.getByRole('button', { name: '深色', exact: true }).click()
-  const overview = page.getByRole('switch', { name: '显示概览' })
+  const compact = page.getByRole('switch', { name: '紧凑行高' })
   const panel = page.getByRole('switch', { name: '显示详情栏' })
-  await overview.click()
+  await compact.click()
   await panel.click()
   await expect(panel).toHaveAttribute('aria-checked', 'false')
-  await expect(overview).toHaveAttribute('aria-checked', 'false')
+  await expect(compact).toHaveAttribute('aria-checked', 'true')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.reload()
   await expect(page.locator('.app')).toBeVisible()
   await page.keyboard.press('Control+7')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(panel).toHaveAttribute('aria-checked', 'false')
-  await expect(overview).toHaveAttribute('aria-checked', 'false')
+  await expect(compact).toHaveAttribute('aria-checked', 'true')
 })
 test('a 12,000 item catalog retains bounded DOM size, search, and keyboard navigation', async ({
   page,
@@ -272,9 +272,10 @@ test('aliases of one global root warn before a change and reject a duplicate bat
   await expect(warnings.first()).toContainText('npm / Bun 共用全局目录')
   await expect(warnings.last()).toContainText('共用命令目录')
   await page.getByRole('button', { name: '取消', exact: true }).click()
-  await rows.last().locator('.row-hit').click()
+  await rows.first().getByRole('checkbox').check()
+  await rows.last().getByRole('checkbox').check()
   await page.getByRole('button', { name: '批量卸载', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('typescript 的安装位置重复')
+  await expect(page.locator('.toast')).toContainText('typescript 的安装位置重复')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.keyboard.press('Control+4')
   await expect(page.locator('.task-tile')).toHaveCount(0)
@@ -296,7 +297,7 @@ test('WinGet drops late results and refreshes only a submitted online query', as
   )
   await page.keyboard.press('Control+2')
   const q = page.locator('#search')
-  await expect(page.locator('.list-title')).toContainText('72 个软件包')
+  await expect(page.locator('.list-title h2')).toContainText('全部软件包72')
   await q.fill('older')
   await q.press('Enter')
   await expect(page.getByText('正在查询在线软件源…')).toBeVisible()
@@ -543,4 +544,135 @@ test('a stalled index cannot block source selection or replace the new inventory
   await tool.click()
   await page.getByRole('button', { name: '更新至 0.99.0' }).click()
   await expect(page.locator('dialog code')).toContainText(' --source demo-mirror ')
+})
+
+test('typing at home stays local, only Enter searches the selected managers, and scope changes discard stale replies', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    window.calls = []
+    const search = client.search
+    client.search=async(manager,query,instance)=>{
+      window.calls.push([manager,query])
+      const result=await search(manager,query,instance)
+      await new Promise(resolve=>{window.respond=resolve})
+      return result
+    }
+  `,
+  )
+  const q = page.locator('#search')
+  const manager = page.getByRole('combobox', { name: '包管理器' })
+  await manager.selectOption('winget')
+  await q.fill('GitHub')
+  await expect(page.locator('.library-notice')).toContainText('按 Enter')
+  await page.keyboard.press('F5')
+  await expect(page.getByRole('button', { name: 'GitHub.cli', exact: true })).toBeVisible()
+  expect(await page.evaluate('window.calls')).toEqual([])
+  await q.press('Enter')
+  await page.waitForFunction('!!window.respond')
+  await expect(page.locator('.package-scope')).toContainText('全部软件包')
+  await page.keyboard.press('Control+3')
+  await page.evaluate('window.respond()')
+  await expect(page.locator('.package-scope')).toContainText('可更新')
+  await expect(page.getByRole('button', { name: 'GitHub.GitHubDesktop', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Control+1')
+  await expect(manager).toHaveValue('winget')
+  await expect(q).toHaveValue('GitHub')
+  expect(await page.evaluate('window.calls')).toEqual([['winget', 'GitHub']])
+})
+
+test('download attempts stay isolated when readings arrive late, with no graph for missing speed', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    const when=Date.now()-10000
+    const base={transport:'MDM CLI',elapsed:2500, file:'shared.zip',viaProxy:false,
+      progress:{downloaded:2048,total:2048,speed:null,connections:null}}
+    const task={id:72,request:{manager:'scoop',kind:'download',id:'main/git'},phase:'succeeded',
+      created:when, started:when, finished:when+9000,logs:['download succeeded'], error:null, progress:base.progress,
+      downloads:[
+        {...base,id:3,started:when+6000,state:'verified',peak:512},
+        {...base,id:2,started:when+3000,state:'failed',viaProxy:true,peak:8192},
+        {...base,id:1,started:when,state:'cancelled',file:'offline.zip',peak:null,progress:null}
+      ]}
+    client.tasks=async()=>[task]
+    window.reads=[]
+    client.downloadSamples=async(taskId,id)=>{
+      window.reads.push([taskId,id])
+      if(id===3)await new Promise(resolve=>{window.release=resolve})
+      const speed=id===3?512:8192
+      return [{elapsed:250,speed,downloaded:512,connections:2},{elapsed:500,speed,downloaded:1024,connections:3}]
+    }
+  `,
+  )
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  expect(await page.evaluate('window.reads')).toEqual([])
+  await btn('下载').click()
+  await expect(page.locator('.transfer-item')).toHaveCount(3)
+  await page.waitForFunction('!!window.release')
+  await page.locator('.transfer-item').filter({ hasText: 'GHProxy' }).click()
+  const stats = page.locator('.transfer-stats')
+  await expect(stats).toContainText('8 KB/s')
+  await page.evaluate('window.release()')
+  const slider = page.getByRole('slider')
+  await slider.focus()
+  await expect(slider).toHaveAttribute('aria-valuetext', /8 KB\/s/)
+  await expect(page.locator('.sample-info')).toContainText('3 个连接')
+  await expect(page.locator('.transfer-detail .failed')).toBeVisible()
+  await expect(btn('取消任务')).toHaveCount(0)
+  await page.locator('.transfer-item').filter({ hasText: 'offline.zip' }).click()
+  await expect(page.locator('.transfer-detail .cancelled')).toBeVisible()
+  await expect(page.locator('.chart-empty')).toContainText('没有速度样本')
+  await expect(page.locator('progress,.speed-chart')).toHaveCount(0)
+  expect(await page.evaluate('window.reads')).toEqual([
+    [72, 3],
+    [72, 2],
+  ])
+  await btn('查看任务日志').click()
+  await expect(page.locator('.terminal')).toContainText('download succeeded')
+})
+
+test('unknown totals and zero readings remain distinct, active cancellation is scoped to the task', async ({
+  page,
+}) => {
+  await fixture(
+    page,
+    `
+    const started=Date.now()
+    const progress={downloaded:2048,total:null,speed:0,connections:null}
+    const task={id:51,request:{manager:'scoop',kind:'download',id:'main/git'},phase:'downloading',
+      created:started, started, finished:null,logs:[], error:null, progress,downloads:[
+       {id:1,started,elapsed:2000,file:'example.exe',transport:'curl',viaProxy:true,progress,state:'downloading',peak:0}
+      ]}
+    client.tasks=async()=>structuredClone([task])
+    client.downloadSamples=async()=>[{...progress,elapsed:2000}]
+    const subscribe=client.subscribe
+    client.subscribe=async (notify)=>{
+      const off=await subscribe(notify)
+      client.cancel=async(id)=>{
+        window.cancelled=id
+        task.phase=task.downloads[0].state='cancelled'
+        task.finished=Date.now()
+        notify('tasks')
+      }
+      return off
+    }
+  `,
+  )
+  await page.keyboard.press('Control+j')
+  await expect(page.locator('.speed-heading b')).toHaveText('0 B/s')
+  await expect(page.locator('.transfer-position')).toContainText('大小未知')
+  await expect(page.locator('.transfer-position')).not.toContainText('%')
+  await expect(page.locator('.transfer-position progress')).not.toHaveAttribute('value')
+  await expect(page.locator('.transfer-stats dd').last()).toHaveText('—')
+  await page.getByRole('button', { name: '取消任务' }).click()
+  await expect(page.locator('dialog')).toContainText('main/git')
+  await page.locator('dialog .danger').click()
+  await expect(page.locator('.transfer-detail .cancelled')).toBeVisible()
+  await expect(page.locator('.transfer-detail progress')).toHaveCount(0)
+  expect(await page.evaluate('window.cancelled')).toBe(51)
 })

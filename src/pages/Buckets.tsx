@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button, Empty, Modal, Tool } from '../components/Base.tsx'
-import { Nav } from '../components/Chrome.tsx'
+import { Toolbar } from '../components/Chrome.tsx'
 import { shortDate } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
 import type { Source } from '../lib/managers/model.ts'
@@ -89,14 +89,14 @@ export function Buckets() {
   }
   return (
     <>
-      <Nav>
+      <Toolbar>
         <Button icon={CloudSync} disabled={!library.sync.length} onClick={() => submit(library.sync)}>
           {t('同步软件源', 'Sync sources')}
         </Button>
         <Button icon={Plus} kind="primary" disabled={!canAdd} onClick={showAdd}>
           {t('添加软件源', 'Add bucket')}
         </Button>
-      </Nav>
+      </Toolbar>
       <section className="surface workspace bucket-workspace">
         <div className="bucket-list">
           <div className="page-head">
@@ -143,7 +143,9 @@ export function Buckets() {
                             type="button"
                             className={`bucket-grid bucket-entry${item === b ? ' selected' : ''}`}
                             onClick={() => select(sourceKey(b))}
-                            onDoubleClick={() => go('discover', { bucket: sourceKey(b) })}
+                            onDoubleClick={() =>
+                              go('packages', { view: 'catalog', bucket: sourceKey(b) })
+                            }
                           >
                             <span>
                               <span
@@ -206,7 +208,7 @@ export function Buckets() {
               <Button
                 icon={PackageSearch}
                 kind="primary"
-                onClick={() => go('discover', { bucket: sourceKey(item) })}
+                onClick={() => go('packages', { view: 'catalog', bucket: sourceKey(item) })}
               >
                 {t('浏览软件包', 'Browse packages')}
               </Button>

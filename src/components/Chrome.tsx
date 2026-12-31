@@ -1,25 +1,23 @@
 import {
   ArrowRight,
-  ArrowUpCircle,
-  Check,
+  Boxes,
   CircleAlert,
   CircleCheck,
-  CloudSync,
   Copy,
+  Database,
   Download,
-  Ellipsis,
-  FileDown,
-  FileUp,
-  HelpCircle,
+  Inbox,
+  Info,
+  ListTodo,
   LoaderCircle,
   Maximize,
   Minus,
   Moon,
-  PanelTop,
   Pin,
   PinOff,
   RefreshCw,
   Search,
+  Settings2,
   ShieldCheck,
   Square,
   Sun,
@@ -28,12 +26,12 @@ import {
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import logo from '../../resources/pilot.svg'
-import { active, clock, isPackages, searchText } from '../lib/catalog.ts'
+import { active, clock, searchText } from '../lib/catalog.ts'
 import { desktop, native } from '../lib/client.ts'
 import { usePilot } from '../lib/context.ts'
 import type { Page } from '../lib/types.ts'
 import { pages, shortcuts } from '../lib/types.ts'
-import { Menu, MenuItem, Tool } from './Base.tsx'
+import { Tool } from './Base.tsx'
 
 export function Titlebar({ dark }: { dark: boolean }) {
   const {
@@ -47,6 +45,7 @@ export function Titlebar({ dark }: { dark: boolean }) {
     setQuery,
     searchOnline,
     online: onlineManagers,
+    view,
   } = usePilot()
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
@@ -59,16 +58,23 @@ export function Titlebar({ dark }: { dark: boolean }) {
     }
   }, [])
   const online = onlineManagers.length > 0
-  const local = isPackages(page) || ['cache', 'tasks', 'buckets'].includes(page)
-  const hint = online
-    ? t('搜索软件包，按 Enter 在线搜索', 'Filter packages, Enter to search online')
-    : page === 'cache'
-      ? t('搜索缓存文件或软件包', 'Search files or packages')
-      : page === 'tasks'
-        ? t('搜索任务、软件包或命令', 'Search tasks, packages or commands')
-        : page === 'buckets'
-          ? t('搜索软件源或仓库地址', 'Search buckets or repositories')
-          : t('搜索软件包、版本或来源', 'Search packages, versions or sources')
+  const canSubmit = page === 'packages' && (view === 'installed' || online)
+  const local = page !== 'settings' && page !== 'about'
+  const hint = canSubmit
+    ? online
+      ? t('搜索软件包，按 Enter 在线搜索', 'Filter packages, Enter to search online')
+      : t('搜索软件包，按 Enter 搜索全部软件包', 'Filter packages, Enter to search all packages')
+    : page === 'downloads'
+      ? t('搜索下载文件、软件包或下载器', 'Search files, packages or downloaders')
+      : page === 'packages' && view === 'updates'
+        ? t('筛选可更新的软件包', 'Filter updates')
+        : page === 'cache'
+          ? t('搜索缓存文件或软件包', 'Search files or packages')
+          : page === 'tasks'
+            ? t('搜索任务、软件包或命令', 'Search tasks, packages or commands')
+            : page === 'buckets'
+              ? t('搜索软件源或仓库地址', 'Search buckets or repositories')
+              : t('搜索软件包、版本或来源', 'Search packages, versions or sources')
   return (
     <header className="titlebar" data-tauri-drag-region="">
       <div className="wordmark" data-tauri-drag-region="">
@@ -84,7 +90,7 @@ export function Titlebar({ dark }: { dark: boolean }) {
           value={query}
           spellCheck={false}
           onChange={(e) =>
-            local ? setQuery(e.target.value) : go('discover', { query: e.target.value })
+            local ? setQuery(e.target.value) : go('packages', { query: e.target.value })
           }
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -93,8 +99,12 @@ export function Titlebar({ dark }: { dark: boolean }) {
               e.currentTarget.blur()
               e.stopPropagation()
             } else if (e.key === 'Enter') {
-              if (online && searchText(query)) {
+              if (canSubmit && searchText(query)) {
                 searchOnline()
+                if (!online)
+                  requestAnimationFrame(() =>
+                    document.querySelector<HTMLElement>('.virtual-list')?.focus(),
+                  )
                 return
               }
               e.currentTarget.blur()
@@ -102,9 +112,9 @@ export function Titlebar({ dark }: { dark: boolean }) {
             }
           }}
         />
-        {online && searchText(query) && (
+        {canSubmit && searchText(query) && (
           <Tool
-            label={t('在线搜索', 'Search online')}
+            label={online ? t('在线搜索', 'Search online') : t('搜索全部软件包', 'Search all packages')}
             icon={ArrowRight}
             kind="quiet"
             onClick={searchOnline}
@@ -177,44 +187,45 @@ export function Titlebar({ dark }: { dark: boolean }) {
   )
 }
 
-export function Nav({ children }: { children?: ReactNode }) {
-  const {
-    page,
-    go,
-    t,
-    catalog,
-    library,
-    prefs,
-    configure,
-    jobs,
-    submit,
-    help,
-    importList,
-    exportList,
-    refresh,
-    refreshing,
-  } = usePilot()
+const icons = {
+  packages: Boxes,
+  tasks: ListTodo,
+  downloads: Download,
+  buckets: Inbox,
+  cache: Database,
+  settings: Settings2,
+  about: Info,
+}
+
+function usePageNames() {
+  const { t } = usePilot()
   const labels: Record<Page, string> = {
     packages: t('软件包', 'Packages'),
-    discover: t('发现', 'Discover'),
-    updates: t('更新', 'Updates'),
+    downloads: t('下载', 'Downloads'),
     tasks: t('任务', 'Tasks'),
     buckets: t('软件源', 'Sources'),
     cache: t('缓存', 'Cache'),
     settings: t('设置', 'Settings'),
     about: t('关于', 'About'),
   }
+  return labels
+}
+
+export function Navigation() {
+  const { t, page, go, jobs } = usePilot()
+  const labels = usePageNames()
   useEffect(() => {
     document
       .querySelector(`nav [data-page="${page}"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [page])
   const running = jobs.filter(active).length
-  const updates = library.updates.length
+  const downloading = jobs.some((task) => task.phase === 'downloading')
   return (
-    <div className="nav-bar">
-      <nav aria-label={t('主导航', 'Navigation')}>
-        {pages.map((key) => (
+    <nav aria-label={t('主导航', 'Navigation')}>
+      {pages.map((key) => {
+        const Icon = icons[key]
+        return (
           <button
             type="button"
             key={key}
@@ -222,100 +233,49 @@ export function Nav({ children }: { children?: ReactNode }) {
             className={`tab${key === page ? ' current' : ''}`}
             aria-current={key === page ? 'page' : undefined}
             onClick={() => go(key)}
-            title={`${labels[key]}  Ctrl+${shortcuts.indexOf(key) + 1}`}
+            title={`${labels[key]}  ${shortcuts[key]}`}
+            aria-label={labels[key]}
           >
-            {labels[key]}
-            {((key === 'updates' && updates > 0) || (key === 'tasks' && running > 0)) && (
-              <span className="nav-number">{key === 'tasks' ? running : updates}</span>
+            <Icon size={20} strokeWidth={1.75} />
+            <span>{labels[key]}</span>
+            {key === 'tasks' && running > 0 && (
+              <span className="nav-number" aria-hidden="true">
+                {running}
+              </span>
             )}
+            {key === 'downloads' && downloading && <i className="nav-live" aria-hidden="true" />}
           </button>
-        ))}
-      </nav>
+        )
+      })}
+    </nav>
+  )
+}
+
+export function Toolbar({
+  children,
+  start,
+  action,
+}: {
+  children?: ReactNode
+  start?: ReactNode
+  action?: ReactNode
+}) {
+  const { page, t, library, refresh, refreshing } = usePilot()
+  const labels = usePageNames()
+  return (
+    <div className="page-bar">
+      {start ?? <h1>{labels[page]}</h1>}
       <div className="toolbar">
         {children}
-        {page !== 'about' && page !== 'settings' && (
-          <>
-            {children && <span className="tool-divider" />}
-            <Tool
-              icon={RefreshCw}
-              busy={refreshing || library.loading}
-              label={t('刷新软件包列表 (F5)', 'Refresh package lists (F5)')}
-              onClick={refresh}
-            />
-          </>
+        {['packages', 'buckets', 'cache'].includes(page) && (
+          <Tool
+            icon={RefreshCw}
+            busy={refreshing || library.loading}
+            label={t('刷新软件包列表 (F5)', 'Refresh package lists (F5)')}
+            onClick={refresh}
+          />
         )}
-        <Menu label={t('更多选项', 'More options')} icon={Ellipsis}>
-          {(close) => (
-            <>
-              {isPackages(page) && (
-                <>
-                  <MenuItem
-                    icon={PanelTop}
-                    checked={prefs.metrics}
-                    onClick={() => {
-                      close()
-                      void configure({ metrics: !prefs.metrics })
-                    }}
-                  >
-                    {t('显示概览', 'Show overview')}
-                  </MenuItem>
-                  <MenuItem
-                    icon={Check}
-                    checked={prefs.compact}
-                    onClick={() => {
-                      close()
-                      void configure({ compact: !prefs.compact })
-                    }}
-                  >
-                    {t('紧凑行高', 'Compact rows')}
-                  </MenuItem>
-                  <hr />
-                </>
-              )}
-              <MenuItem
-                icon={CloudSync}
-                disabled={!library.sync.length}
-                onClick={() => {
-                  close()
-                  submit(library.sync)
-                }}
-              >
-                {t('同步软件源', 'Sync sources')}
-              </MenuItem>
-              <MenuItem
-                icon={FileUp}
-                disabled={!library.provider('scoopfile')?.ready}
-                onClick={() => {
-                  close()
-                  importList()
-                }}
-              >
-                {t('导入 Scoopfile', 'Import Scoopfile')}
-              </MenuItem>
-              <MenuItem
-                icon={FileDown}
-                disabled={!library.provider('scoopfile') || !catalog.packages.some((p) => p.installed)}
-                onClick={() => {
-                  close()
-                  exportList()
-                }}
-              >
-                {t('导出 Scoopfile', 'Export Scoopfile')}
-              </MenuItem>
-              <hr />
-              <MenuItem
-                icon={HelpCircle}
-                hotkey="F1"
-                onClick={() => {
-                  close()
-                  help()
-                }}
-              >
-                {t('键盘快捷键', 'Keyboard shortcuts')}
-              </MenuItem>
-            </>
-          )}
-        </Menu>
+        {action}
       </div>
     </div>
   )
@@ -336,13 +296,6 @@ export function Footer({ showWarnings, warnings }: { showWarnings: () => void; w
         v{client.mode.version}
       </button>
       {client.mode.demo && <span className="preview-flag">{t('交互预览', 'Preview')}</span>}
-      <span className="footer-count">
-        {t('已安装', 'Installed')} {library.installed.length}
-      </span>
-      <button type="button" onClick={() => go('updates')} className="footer-count">
-        <ArrowUpCircle size={13} />
-        {t('可更新', 'Updates')} {library.updates.length}
-      </button>
       <button
         type="button"
         className="footer-extra"
@@ -358,7 +311,7 @@ export function Footer({ showWarnings, warnings }: { showWarnings: () => void; w
       )}
       {pending.length > 0 && (
         <button type="button" className="accent" onClick={() => go('tasks', { taskId: running?.id })}>
-          <Download size={13} />
+          <ListTodo size={13} />
           {pending.length} {t('项任务', 'tasks')}
         </button>
       )}

@@ -18,7 +18,10 @@ test('same name, three roots, independent favorites and uninstall', async ({ pag
   const packages = page.locator('.package-row')
   await expect(packages).toHaveCount(3)
   await row(page, 'typescript', 'pnpm').locator('.row-hit').click()
-  await expect(row(page, 'typescript', 'pnpm').getByRole('checkbox')).toBeChecked()
+  const pnpmCheck = row(page, 'typescript', 'pnpm').getByRole('checkbox')
+  await expect(pnpmCheck).not.toBeChecked()
+  await pnpmCheck.check()
+  await expect(pnpmCheck).toBeChecked()
   await expect(inspector(page)).toContainText('pnpm\\global\\v11\\e81e-0001-0\\node_modules\\typescript')
   await button(page, '收藏').click()
   await button(page, '仅收藏').click()
@@ -74,7 +77,7 @@ test('manual registry checks and an exact three-manager batch', async ({ page })
     ['typescript', 'bun'],
     ['cargo-edit', 'cargo'],
   ]) {
-    await row(page, id, manager).locator('.row-hit').click()
+    await row(page, id, manager).getByRole('checkbox').check()
   }
   await button(page, '更新 3').click()
   await expect(page.locator('dialog .review-path')).toHaveCount(3)

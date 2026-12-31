@@ -1,19 +1,18 @@
 export type Language = 'zh-CN' | 'en-US'
 export type Translate = (zh: string, en: string) => string
-export type Page =
-  'packages' | 'discover' | 'updates' | 'tasks' | 'buckets' | 'cache' | 'settings' | 'about'
-// Keep the original Ctrl+1 … Ctrl+8 shortcuts stable.
-export const shortcuts: Page[] = [
-  'packages',
-  'discover',
-  'updates',
-  'tasks',
-  'buckets',
-  'cache',
-  'settings',
-  'about',
-]
-export const pages: Page[] = shortcuts
+export const pages = ['packages', 'tasks', 'downloads', 'buckets', 'cache', 'settings', 'about'] as const
+export type Page = (typeof pages)[number]
+export type PackageView = 'installed' | 'catalog' | 'updates'
+// Package shortcuts change the scope of a single workspace.
+export const shortcuts: Record<Page, string> = {
+  packages: 'Ctrl+1',
+  tasks: 'Ctrl+4',
+  downloads: 'Ctrl+J',
+  buckets: 'Ctrl+5',
+  cache: 'Ctrl+6',
+  settings: 'Ctrl+7',
+  about: 'Ctrl+8',
+}
 export type Mode = { demo: boolean; version: string; mica: boolean }
 
 export type PackageSource = { name: string; url: string }
@@ -26,7 +25,6 @@ export type Settings = {
   reduceMotion: boolean
   inspector: boolean
   compact: boolean
-  metrics: boolean
   minimizeToTray: boolean
   refreshMinutes: number
   disabledManagers: string[]
@@ -159,8 +157,25 @@ export type Phase =
 export type Progress = {
   downloaded: number
   total: number | null
-  speed: number
+  speed: number | null
   connections: number | null
+}
+export type SpeedPoint = {
+  elapsed: number
+  speed: number
+  downloaded: number
+  connections: number | null
+}
+export type Transfer = {
+  id: number
+  file: string
+  transport: string
+  viaProxy: boolean
+  state: 'downloading' | 'verifying' | 'verified' | 'failed' | 'cancelled'
+  started: number
+  elapsed: number
+  progress: Progress | null
+  peak: number | null
 }
 export type Task = {
   id: number
@@ -169,6 +184,7 @@ export type Task = {
   created: number
   started: number | null
   finished: number | null
+  downloads?: Transfer[]
   progress: Progress | null
   error: string | null
   logs: string[]
@@ -196,6 +212,7 @@ export interface Client {
   search: (manager: string, query: string, instance?: string) => Promise<ManagerMatches>
   details: (manager: string, id: string, instance?: string) => Promise<string>
   tasks: () => Promise<Task[]>
+  downloadSamples: (taskId: number, downloadId: number) => Promise<SpeedPoint[]>
   refresh: () => Promise<void>
   enqueue: (requests: Request[]) => Promise<number[]>
   cancel: (id: number) => Promise<void>

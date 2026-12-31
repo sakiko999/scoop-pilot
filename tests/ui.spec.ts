@@ -87,6 +87,7 @@ test('keyboard filters keep native select behavior and return focus on Escape', 
 
 test('group, sort, select range, cancel confirmations and open context actions', async ({ page }) => {
   await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
+  await button(page, '分组方式').click()
   await button(page, '平铺列表').click()
   await expect(page.locator('.group-row')).toHaveCount(0)
   await button(page, '名称').click()
@@ -94,7 +95,7 @@ test('group, sort, select range, cancel confirmations and open context actions',
   await button(page, '名称').click()
   await button(page, 'main/7zip').click()
   await button(page, 'main/bun').click({ modifiers: ['Shift'] })
-  await expect(page.locator('.list-title')).toContainText('已选 3 项')
+  await expect(page.locator('.batch-actions')).toContainText('已选 3 项')
   await button(page, '批量卸载').click()
   await expect(page.locator('dialog code')).toHaveCount(3)
   await button(page, '取消').click()
@@ -109,7 +110,7 @@ test('group, sort, select range, cancel confirmations and open context actions',
 test('updating all excludes held versions, cancellation and retry are scoped to one job', async ({
   page,
 }) => {
-  await nav(page, '更新').click()
+  await button(page, '可更新').click()
   await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
   await button(page, '更新筛选结果 (4)').click()
   await expect(page.locator('dialog code')).toHaveCount(4)
@@ -129,7 +130,8 @@ test('updating all excludes held versions, cancellation and retry are scoped to 
   await expect(page.locator('.task-detail .phase')).toHaveText('已完成')
   await button(page, '清空已结束的任务记录').click()
   await expect(page.locator('.task-tile')).toHaveCount(0)
-  await nav(page, '更新').click()
+  await nav(page, '软件包').click()
+  await button(page, '可更新').click()
   await page.getByRole('combobox', { name: '包管理器' }).selectOption('scoop')
   await expect(page.locator('.package-row')).toHaveCount(2)
   await expect(page.locator('.update-all')).toHaveCount(0)
@@ -256,4 +258,105 @@ test('import previews version changes and installs only selected local IDs', asy
   await nav(page, '软件包').click()
   await search(page).fill('bat')
   await expect(button(page, 'main/bat')).toBeVisible()
+})
+
+test('one package workspace keeps the current query, manager and sorting across scopes', async ({
+  page,
+}) => {
+  const rail = page.getByRole('navigation')
+  await expect(rail.getByRole('button')).toHaveCount(7)
+  await expect(rail.locator('[data-page=discover],[data-page=updates]')).toHaveCount(0)
+  await expect(page.locator('.metrics, .metric, .speed-chart, .inspector, .col-size')).toHaveCount(0)
+  await expect(page.locator('.header-grid button')).toHaveCount(5)
+  await button(page, '更多选项').click()
+  await expect(page.getByText('显示概览')).toHaveCount(0)
+  await page.getByText('显示缓存和日期列').click()
+  await expect(page.locator('.header-grid .col-size')).toBeVisible()
+  const manager = page.getByRole('combobox', { name: '包管理器' })
+  await manager.selectOption('winget')
+  const q = search(page)
+  await q.fill('GitHub')
+  await expect(button(page, 'GitHub.cli')).toBeVisible()
+  await expect(button(page, 'GitHub.GitHubDesktop')).toHaveCount(0)
+  await page.locator('.package-row').first().getByRole('checkbox').check()
+  await expect(page.locator('.batch-actions')).toBeVisible()
+  await q.press('Enter')
+  await expect(button(page, 'GitHub.GitHubDesktop')).toBeVisible()
+  await expect(button(page, 'main/gh')).toHaveCount(0)
+  await expect(page.locator('.batch-actions')).toHaveCount(0)
+  await expect(rail.locator('[aria-current="page"]')).toHaveText('软件包')
+  await expect(page.locator('.package-scope')).toContainText('全部软件包')
+  await button(page, '最新版本').click()
+  await button(page, '可更新').click()
+  await expect(page.locator('.package-scope')).toContainText('可更新')
+  await expect(q).toHaveValue('GitHub')
+  await expect(manager).toHaveValue('winget')
+  await button(page, '返回已安装').click()
+  await expect(page.locator('.col-latest.sorting')).toBeVisible()
+  await expect(button(page, 'GitHub.cli')).toBeVisible()
+  await button(page, '软件包范围').click()
+  await page.locator('.popup').getByText('全部软件包', { exact: true }).click()
+  await expect(manager).toHaveValue('winget')
+  await expect(q).toHaveValue('GitHub')
+  await expect(button(page, 'GitHub.GitHubDesktop')).toHaveCount(0)
+  await page.keyboard.press('Control+1')
+  await expect(page.locator('.package-scope')).toContainText('已安装')
+  await expect(page.locator('.header-grid .col-size')).toBeVisible()
+})
+
+test('only the downloads panel shows a live graph, saved samples and the matching task log', async ({
+  page,
+}) => {
+  await page.keyboard.press('Control+j')
+  await expect(page.locator('.download-empty')).toContainText('暂无下载')
+  await expect(page.locator('.speed-chart')).toHaveCount(0)
+  await nav(page, '软件包').click()
+  await search(page).fill('blender')
+  await search(page).press('Enter')
+  await button(page, 'extras/blender').click()
+  await button(page, '安装').click()
+  await button(page, '查看任务').first().click()
+  await expect(page.locator('.speed-chart')).toHaveCount(0)
+  await button(page, '查看下载详情').click()
+  await expect(page.locator('.transfer-detail .downloading')).toBeVisible()
+  await expect(page.locator('.transfer-heading h2')).toHaveText('blender-x64.zip')
+  await expect(page.locator('.speed-line')).toHaveCount(1)
+  await expect(page.locator('.transfer-stats')).toContainText('预计剩余')
+  await expect(page.locator('.transfer-detail .verified')).toBeVisible()
+  await expect(page.locator('.transfer-position')).toContainText('48 MB / 48 MB')
+  await expect(page.locator('.transfer-position')).toContainText('100%')
+  await expect(page.locator('.transfer-stats')).not.toContainText('预计剩余')
+  await expect(page.locator('.transfer-stats')).toContainText('峰值速度')
+  const slider = page.getByRole('slider', { name: '查看速度采样' })
+  await slider.focus()
+  await slider.press('Home')
+  await expect(slider).toHaveAttribute('aria-valuetext', / · 1 MB$/)
+  await slider.press('End')
+  await expect(page.locator('.sample-info')).toContainText('48 MB')
+  await slider.blur()
+  for (const [width, height] of [
+    [1280, 800],
+    [780, 560],
+    [430, 760],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const panel = page.locator('.transfer-detail')
+    expect(
+      await panel.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+      ),
+    ).toBe(true)
+    await expect(page.locator('.speed-plot')).toBeInViewport()
+  }
+  await search(page).fill('no such transfer')
+  await expect(page.locator('.transfer-detail')).toHaveCount(0)
+  await search(page).fill('mdm')
+  await expect(page.locator('.speed-line')).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await button(page, '查看任务日志').click()
+  await expect(page.locator('.terminal')).toContainText('scoop install extras/blender')
+  await button(page, '清空已结束的任务记录').click()
+  await nav(page, '下载').click()
+  await expect(page.locator('.download-empty')).toBeVisible()
+  await expect(page.locator('.speed-chart')).toHaveCount(0)
 })

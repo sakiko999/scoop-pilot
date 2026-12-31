@@ -8,14 +8,12 @@ import {
   CloudDownload,
   CodeXml,
   Copy,
-  Database,
   Download,
   Ellipsis,
   ExternalLink,
   FileJson,
   FolderOpen,
   Globe,
-  HardDrive,
   History,
   Info,
   Layers,
@@ -23,16 +21,12 @@ import {
   Link2,
   LockKeyhole,
   LockKeyholeOpen,
-  Monitor,
-  PackageCheck,
-  Settings2,
   Star,
   Trash2,
   X,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
-import { archLabel, command, shortDate, statusName } from '../lib/catalog.ts'
+import { archLabel, bytes, command, shortDate, statusName } from '../lib/catalog.ts'
 import { usePilot } from '../lib/context.ts'
 import {
   type Action,
@@ -75,141 +69,6 @@ export function InfoLine({
     </button>
   ) : (
     <div className="info-line">{content}</div>
-  )
-}
-
-export function LocalInfo() {
-  const { t, catalog, copy, go, prefs, library } = usePilot()
-  const [hint, setHint] = useState(() => {
-    try {
-      return localStorage.getItem('pilot-hints') !== 'hidden'
-    } catch {
-      return true
-    }
-  })
-  const env = catalog.environment
-  const overview = library.connections.map(
-    ({ manager, path, inventory, enabled, error, pending, ready }) => ({
-      manager,
-      state: !enabled
-        ? t('已关闭', 'Off')
-        : !path
-          ? t('未检测到', 'Not found')
-          : !ready
-            ? t('环境不完整', 'Setup required')
-            : pending
-              ? t('正在读取…', 'Scanning…')
-              : error
-                ? t('读取失败', 'Read failed')
-                : [
-                    inventory?.version,
-                    `${inventory?.packages.filter((p) => p.installed).length ?? 0} ${t('个已安装', 'installed')}`,
-                  ]
-                    .filter(Boolean)
-                    .join(' · '),
-      detail: error || path || manager.describe(t),
-    }),
-  )
-  return (
-    <aside className="inspector local-info">
-      <div className="inspector-head">
-        <Monitor size={30} />
-        <h2>{t('本机配置', 'Local environment')}</h2>
-        <span className="flex-gap" />
-        <Tool
-          kind="quiet"
-          icon={Copy}
-          label={t('复制环境信息', 'Copy environment info')}
-          onClick={() =>
-            copy(
-              overview
-                .map(({ manager, state, detail }) => `${manager.name} · ${state}\n${detail}`)
-                .join('\n'),
-            )
-          }
-        />
-        <Tool
-          icon={Settings2}
-          label={t('管理包管理器', 'Manage package managers')}
-          kind="quiet"
-          onClick={() => go('settings', { section: 'package-managers' })}
-        />
-      </div>
-      {hint && (
-        <div className="tip-box">
-          <div>
-            <Lightbulb size={15} />
-            {t('操作提示', 'Quick tips')}
-            <span className="flex-gap" />
-            <Tool
-              label={t('关闭提示', 'Dismiss')}
-              kind="quiet"
-              icon={X}
-              onClick={() => {
-                setHint(false)
-                try {
-                  localStorage.setItem('pilot-hints', 'hidden')
-                } catch {}
-              }}
-            />
-          </div>
-          <p>
-            {t(
-              '单击行勾选并查看详情，再次单击取消勾选。',
-              'Click a row to select it and see details. Click again to clear it.',
-            )}
-          </p>
-          <p>
-            {t(
-              '单击多行可批量操作。按住 Shift 选择范围，右键查看更多操作。',
-              'Click more rows to build a selection. Shift selects a range. Right-click for more actions.',
-            )}
-          </p>
-        </div>
-      )}
-      {overview.map(({ manager, state, detail }, index) => (
-        <InfoLine
-          key={manager.id}
-          icon={PackageCheck}
-          color={index % 2 ? 'purple' : 'cyan'}
-          label={manager.name}
-          onClick={() => go('settings', { section: 'package-managers' })}
-        >
-          {state}
-          <small title={detail}>{detail}</small>
-        </InfoLine>
-      ))}
-      <InfoLine
-        icon={Database}
-        color="amber"
-        label={t('软件源', 'Sources')}
-        onClick={() => go('buckets')}
-      >
-        {library.sources.map((b) => b.name).join(' · ') || '—'}
-        <small>
-          {library.items.filter((p) => p.latest && !p.manager.search).length.toLocaleString()}{' '}
-          {t('个本地清单', 'local manifests')}
-        </small>
-      </InfoLine>
-      <InfoLine
-        icon={CloudDownload}
-        color="green"
-        label={t('GitHub 下载加速', 'GitHub downloads')}
-        onClick={() => go('settings', { section: 'github-acceleration' })}
-      >
-        GHProxy · {prefs.ghproxyEnabled ? t('已开启', 'On') : t('已关闭', 'Off')}
-        <small>
-          {prefs.ghproxyEnabled ? prefs.ghproxyUrl : t('使用原始下载地址', 'Using original URLs')}
-        </small>
-      </InfoLine>
-      <InfoLine icon={HardDrive} color="pink" label={t('系统环境', 'System')}>
-        {archLabel(env.arch)} ·{' '}
-        {env.admin ? t('管理员', 'Administrator') : t('标准权限', 'Standard user')}
-        <small title={env.powershell ?? undefined}>
-          {env.powershell ?? t('未找到 PowerShell', 'PowerShell not found')}
-        </small>
-      </InfoLine>
-    </aside>
   )
 }
 
@@ -346,7 +205,9 @@ export function Inspector({
           ? t('全局', 'Global')
           : t('当前用户', 'Current user'),
     ])
-  if (i?.updated) details.push([t('上次变更', 'Modified'), shortDate(i.updated)])
+  if (item.size) details.push([t('缓存大小', 'Cache size'), bytes(item.size)])
+  const modified = i?.updated ?? item.modified
+  if (modified) details.push([t('上次变更', 'Modified'), shortDate(modified)])
   if (i?.pin) details.push([t('锁定规则', 'Pin'), i.pin])
   const version = i?.version ?? item.latest
   return (
@@ -477,7 +338,10 @@ export function Inspector({
           </div>
           <div className="dependencies">
             {item.depends.map((d) => (
-              <Button key={d} onClick={() => go('discover', { query: d.split('/').pop() })}>
+              <Button
+                key={d}
+                onClick={() => go('packages', { view: 'catalog', query: d.split('/').pop() })}
+              >
                 {d}
               </Button>
             ))}

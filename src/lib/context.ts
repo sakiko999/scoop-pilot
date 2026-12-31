@@ -3,7 +3,17 @@ import type { Filters } from './catalog.ts'
 import type { ManagedPackage } from './managers/model.ts'
 
 import type { Connection, Library } from './managers/useLibrary.ts'
-import type { Catalog, Client, Page, Request, Settings, Target, Task, Translate } from './types.ts'
+import type {
+  Catalog,
+  Client,
+  PackageView,
+  Page,
+  Request,
+  Settings,
+  Target,
+  Task,
+  Translate,
+} from './types.ts'
 export type Pilot = {
   library: Library
   searchOnline: () => void
@@ -17,13 +27,15 @@ export type Pilot = {
   setQuery: (query: string) => void
   catalog: Catalog
   jobs: Task[]
-  speeds: number[]
+  view: PackageView
+  setView: (view: PackageView) => void
   client: Client
   prefs: Settings
   refreshing: boolean
   go: (
     page: Page,
     options?: {
+      view?: PackageView
       query?: string
       bucket?: string
       packageId?: string

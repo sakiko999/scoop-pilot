@@ -3,6 +3,7 @@ import {
   Check,
   CloudDownload,
   CodeXml,
+  Copy,
   Download,
   ExternalLink,
   FileDown,
@@ -21,7 +22,7 @@ import type { ReactNode } from 'react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import logo from '../../resources/pilot.svg'
 import { Button, Segment, Select, Switch, Tool } from '../components/Base.tsx'
-import { Nav } from '../components/Chrome.tsx'
+import { Toolbar } from '../components/Chrome.tsx'
 import { InstallationPaths } from '../components/InstallationPaths.tsx'
 import { SourcePicker } from '../components/SourcePicker.tsx'
 import { usePilot } from '../lib/context.ts'
@@ -314,6 +315,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
     help,
     open,
     library,
+    copy,
     refresh,
     refreshing,
   } = usePilot()
@@ -327,12 +329,11 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
   const toggles: [
     keyof Pick<
       Settings,
-      'metrics' | 'compact' | 'inspector' | 'opaque' | 'reduceMotion' | 'minimizeToTray' | 'pinned'
+      'compact' | 'inspector' | 'opaque' | 'reduceMotion' | 'minimizeToTray' | 'pinned'
     >,
     string,
     string?,
   ][] = [
-    ['metrics', t('显示概览', 'Show overview')],
     ['inspector', t('显示详情栏', 'Show details panel')],
     ['compact', t('紧凑行高', 'Compact rows')],
     ['reduceMotion', t('减少动画', 'Reduce motion')],
@@ -350,10 +351,10 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
   ]
   return (
     <>
-      <Nav>
+      <Toolbar>
         <Tool label={t('快捷键', 'Shortcuts')} icon={Keyboard} onClick={help} />
-      </Nav>
-      <main className="workspace scroller preferences">
+      </Toolbar>
+      <section className="workspace scroller preferences">
         <div className="settings-content">
           <h2 className="section-heading">
             <Palette size={18} />
@@ -486,9 +487,39 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
                 'Press F5 to refresh enabled managers. Some may access the network.',
               )}
             >
-              <Button onClick={refresh} busy={refreshing || library.loading}>
-                {t('立即刷新', 'Refresh now')}
-              </Button>
+              <div className="button-row">
+                <Tool
+                  icon={Copy}
+                  label={t('复制环境信息', 'Copy environment info')}
+                  onClick={() =>
+                    copy(
+                      library.connections
+                        .map(({ manager, path, enabled, ready, error, inventory, pending }) => {
+                          const state = !enabled
+                            ? t('已关闭', 'Off')
+                            : !path
+                              ? t('未检测到', 'Not detected')
+                              : !ready
+                                ? t('需要配置', 'Setup required')
+                                : pending
+                                  ? t('正在扫描', 'Scanning')
+                                  : error ||
+                                    [
+                                      inventory?.version,
+                                      `${inventory?.packages.filter((p) => p.installed).length ?? 0} ${t('个已安装', 'installed')}`,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')
+                          return `${manager.name} · ${state}\n${path || manager.describe(t)}`
+                        })
+                        .join('\n'),
+                    )
+                  }
+                />
+                <Button onClick={refresh} busy={refreshing || library.loading}>
+                  {t('立即刷新', 'Refresh now')}
+                </Button>
+              </div>
             </Setting>
           </div>
           <h2 className="section-heading">
@@ -625,7 +656,7 @@ export function Preferences({ section }: { section?: 'github-acceleration' | 'pa
           <GitHubAcceleration />
           <Paths />
         </div>
-      </main>
+      </section>
     </>
   )
 }
@@ -633,8 +664,8 @@ export function About() {
   const { t, client, open, help } = usePilot()
   return (
     <>
-      <Nav />
-      <main className="workspace scroller about">
+      <Toolbar />
+      <section className="workspace scroller about">
         <div className="about-content">
           <img alt="" src={logo} width={74} />
           <h1>Scoop Pilot</h1>
@@ -689,7 +720,7 @@ export function About() {
             )}
           </small>
         </div>
-      </main>
+      </section>
     </>
   )
 }

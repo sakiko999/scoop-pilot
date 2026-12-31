@@ -14,13 +14,12 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import logo from '../resources/pilot.svg'
 import { Button, Modal, Tool } from './components/Base.tsx'
 import { BatchPreview } from './components/BatchPreview.tsx'
-import { Footer, Titlebar } from './components/Chrome.tsx'
+import { Footer, Navigation, Titlebar } from './components/Chrome.tsx'
 import { ImportList } from './components/ImportList.tsx'
 import {
   active,
   command,
   type Filters,
-  isPackages,
   matchesSource,
   noFilters,
   requestName,
@@ -34,16 +33,28 @@ import { managerSummary, operation, owner, requestKey } from './lib/managers/ind
 import { conflictingDestination, type ManagedPackage, sharedDirectories } from './lib/managers/model.ts'
 import { type Search, useLibrary } from './lib/managers/useLibrary.ts'
 import { readScoopfile, type Scoopfile } from './lib/scoopfile.ts'
-import type { Catalog, Client, Notice, Page, Request, Settings, Task, Translate } from './lib/types.ts'
+import type {
+  Catalog,
+  Client,
+  Notice,
+  PackageView,
+  Page,
+  Request,
+  Settings,
+  Task,
+  Translate,
+} from './lib/types.ts'
 import { pages, shortcuts } from './lib/types.ts'
 import { Buckets } from './pages/Buckets.tsx'
 import { Cache } from './pages/Cache.tsx'
+import { Downloads } from './pages/Downloads.tsx'
 import { Packages } from './pages/Packages.tsx'
 import { About, Preferences } from './pages/Preferences.tsx'
 import { Tasks } from './pages/Tasks.tsx'
 
 type Route = {
   page: Page
+  view?: PackageView
   query: string
   filters?: Filters
   packageId?: string
@@ -85,7 +96,8 @@ export function App({ initial }: { initial: Initial }) {
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && darkSystem)
   const t: Translate = useCallback((zh, en) => (prefs.language === 'zh-CN' ? zh : en), [prefs.language])
   const { page, query, filters = noFilters } = route
-  const discover = page === 'discover'
+  const view = route.search?.term ? 'catalog' : (route.view ?? 'installed')
+  const searchable = page === 'packages' && view !== 'updates'
   const scope = useMemo(
     () =>
       library.connected.filter(
@@ -96,23 +108,11 @@ export function App({ initial }: { initial: Initial }) {
     [library.connected, query, filters],
   )
   const online = useMemo(
-    () => (discover ? scope.filter((c) => c.ready && c.manager.search) : []),
-    [scope, discover],
+    () => (searchable ? scope.filter((c) => c.ready && c.manager.search) : []),
+    [scope, searchable],
   )
 
   const jobsRef = useRef(jobs)
-  const [speeds, setSpeeds] = useState(() => Array<number>(60).fill(0))
-  const live = jobs.some((task) => active(task) && !!task.progress?.speed) || speeds.some(Boolean)
-  useEffect(() => {
-    if (!live) return
-    const timer = setInterval(() => {
-      const speed = jobsRef.current
-        .filter(active)
-        .reduce((total, task) => total + (task.progress?.speed ?? 0), 0)
-      setSpeeds((values) => [...values.slice(1), speed])
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [live])
   const updateRef = useRef({ catalog: 0, tasks: 0 })
   const tell = useCallback((message: string, error = false) => setToast({ message, error }), [])
   const fail = useCallback(
@@ -121,6 +121,7 @@ export function App({ initial }: { initial: Initial }) {
   )
   const go: Pilot['go'] = useCallback((page, options = {}) => {
     show(null)
+    setToast((prev) => (prev?.link && !prev.error ? null : prev))
     navigate((prev) => ({
       page,
       query: '',
@@ -130,6 +131,9 @@ export function App({ initial }: { initial: Initial }) {
         : noFilters,
       serial: prev.serial + 1,
     }))
+  }, [])
+  const setView = useCallback((view: PackageView) => {
+    navigate((r) => ({ ...r, view, packageId: undefined, search: undefined }))
   }, [])
   const setQuery = (query: string) => navigate((r) => ({ ...r, query, search: undefined }))
   const searchOnline = () => {
@@ -265,9 +269,15 @@ export function App({ initial }: { initial: Initial }) {
       } else if (key === 'f1') {
         event.preventDefault()
         show({ kind: 'help' })
-      } else if (ctrl && /^[1-8]$/.test(key)) {
+      } else if (ctrl && /^[123]$/.test(key)) {
         event.preventDefault()
-        go(shortcuts[Number(key) - 1])
+        const target = (['installed', 'catalog', 'updates'] as const)[Number(key) - 1]
+        if (page === 'packages') setView(target)
+        else go('packages', { view: target })
+      } else if (ctrl && /^[4-8j]$/.test(key)) {
+        event.preventDefault()
+        const target = pages.find((p) => shortcuts[p].toLowerCase() === `ctrl+${key}`)
+        if (target) go(target)
       } else if (ctrl && key === 'tab') {
         event.preventDefault()
         go(pages[(pages.indexOf(page) + (event.shiftKey ? -1 : 1) + pages.length) % pages.length])
@@ -275,7 +285,7 @@ export function App({ initial }: { initial: Initial }) {
     }
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
-  }, [page, go, refresh])
+  }, [page, go, refresh, setView])
   const enqueue = async (requests: Request[]) => {
     if (!requests.length || submitting) return
     setSubmitting(true)
@@ -379,16 +389,22 @@ export function App({ initial }: { initial: Initial }) {
     scope,
     online,
     setFilters: (value) =>
-      navigate((r) => ({
-        ...r,
-        filters: value,
-        search:
-          value.manager === filters.manager && value.bucket === filters.bucket ? r.search : undefined,
-      })),
+      navigate((r) => {
+        // A new provider must only receive an explicit submission.
+        const previous = r.filters ?? noFilters
+        const changed = value.manager !== previous.manager || value.bucket !== previous.bucket
+        return {
+          ...r,
+          filters: value,
+          view: changed && r.search?.term ? 'catalog' : r.view,
+          search: changed ? undefined : r.search,
+        }
+      }),
     library,
     catalog,
     jobs,
-    speeds,
+    view,
+    setView,
     client,
     prefs,
     refreshing,
@@ -471,20 +487,27 @@ export function App({ initial }: { initial: Initial }) {
     <PilotContext.Provider value={ctx}>
       <div className={`app${prefs.compact ? ' compact' : ''}`}>
         <Titlebar dark={dark} />
-        {isPackages(page) ? (
-          <Packages key={route.serial} initialItem={route.packageId} search={route.search} />
-        ) : page === 'tasks' ? (
-          <Tasks key={route.serial} initialTask={route.taskId} />
-        ) : page === 'buckets' ? (
-          <Buckets />
-        ) : page === 'cache' ? (
-          <Cache />
-        ) : page === 'settings' ? (
-          <Preferences section={route.section} />
-        ) : (
-          <About />
-        )}
-        <Footer warnings={warnings} showWarnings={() => show({ kind: 'warnings' })} />
+        <div className="desktop">
+          <Navigation />
+          <main className="content">
+            {page === 'packages' ? (
+              <Packages key={route.serial} initialItem={route.packageId} search={route.search} />
+            ) : page === 'tasks' ? (
+              <Tasks key={route.serial} initialTask={route.taskId} />
+            ) : page === 'downloads' ? (
+              <Downloads key={route.serial} initialTask={route.taskId} />
+            ) : page === 'buckets' ? (
+              <Buckets />
+            ) : page === 'cache' ? (
+              <Cache />
+            ) : page === 'settings' ? (
+              <Preferences section={route.section} />
+            ) : (
+              <About />
+            )}
+            <Footer warnings={warnings} showWarnings={() => show({ kind: 'warnings' })} />
+          </main>
+        </div>
       </div>
       <input
         ref={fileInput}
@@ -506,7 +529,7 @@ export function App({ initial }: { initial: Initial }) {
           install={(requests) => void enqueue(requests)}
         />
       )}
-      {toast && (
+      {toast && (page !== 'downloads' || !toast.link || toast.error) && (
         <div className={`toast${toast.error ? ' error' : ''}`} role="status">
           {toast.error ? <CircleAlert size={17} /> : <CheckCircle2 size={17} />}
           <span>{toast.message}</span>
@@ -633,14 +656,23 @@ export function App({ initial }: { initial: Initial }) {
         <Modal title={t('键盘快捷键', 'Keyboard shortcuts')} icon={Keyboard} onClose={close}>
           <div className="shortcuts">
             {[
-              ['Ctrl+1 – 8', t('切换页面', 'Switch pages')],
-              ['Ctrl+F ↵', t('在发现页在线搜索', 'Search online in Discover')],
+              [
+                'Ctrl+1 / 2 / 3',
+                t('已安装 / 全部软件包 / 可更新', 'Installed / All packages / Updates'),
+              ],
+              [
+                'Ctrl+4 – 8',
+                t('任务、软件源、缓存、设置、关于', 'Tasks, sources, cache, settings, about'),
+              ],
+              ['Ctrl+J', t('打开下载面板', 'Open downloads')],
+              ['Ctrl+F ↵', t('输入关键词后搜索所有选定来源', 'Search the selected sources')],
               ['Ctrl+Tab', t('下一个页面', 'Next page')],
               ['Ctrl+F   /', t('聚焦搜索', 'Focus search')],
               ['F5', t('刷新当前列表', 'Refresh current list')],
               ['↑   ↓', t('移动选择', 'Move selection')],
               ['Enter', t('显示详情', 'Show details')],
               ['Space', t('勾选当前行', 'Check row')],
+              ['Ctrl / Shift', t('点击多选或连续选择', 'Click to toggle or select a range')],
               ['Ctrl+A', t('全选可见行', 'Select visible rows')],
               ['Del', t('卸载所选软件', 'Uninstall selected app')],
               ['Esc', t('关闭或取消选择', 'Dismiss or clear selection')],

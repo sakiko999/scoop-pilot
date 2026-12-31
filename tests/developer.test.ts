@@ -47,7 +47,13 @@ test('the npm ecosystem shares related offers without merging installations or f
   )
   assert.deepEqual(discovery.related.get(identity(bun)), installed)
   assert.deepEqual(offers([...rows].reverse(), bun.key, true).related.get(identity(bun)), installed)
-  const favorite = queryRows(rows, 'packages', 'ecosystem:npm is:starred', noFilters, new Set([bun.key]))
+  const favorite = queryRows(
+    rows,
+    'installed',
+    'ecosystem:npm is:starred',
+    noFilters,
+    new Set([bun.key]),
+  )
   assert.deepEqual(
     favorite.map((r) => r.item.manager.id),
     ['bun'],

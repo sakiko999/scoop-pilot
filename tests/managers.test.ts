@@ -55,7 +55,7 @@ test('an additional read-only manager participates in shared discovery, filterin
   const all = registry([...managers, extra])
   assert.equal(all.managers.length, managers.length + 1)
   const packages = all.managers.flatMap((m) => m.local?.(catalog).packages ?? [])
-  const rows = queryRows(packageRows(packages), 'packages', 'main/git', noFilters, new Set())
+  const rows = queryRows(packageRows(packages), 'installed', 'main/git', noFilters, new Set())
   const pair = sortRows(
     rows.filter((r) => r.item.id === 'main/git'),
     'name',
@@ -71,13 +71,13 @@ test('an additional read-only manager participates in shared discovery, filterin
     ['Example · main', 'Scoop · main'],
   )
   const filter = (query: string) =>
-    queryRows(pair, 'packages', query, noFilters, new Set([example.key])).map((r) => r.item.key)
+    queryRows(pair, 'installed', query, noFilters, new Set([example.key])).map((r) => r.item.key)
   assert.deepEqual(filter('manager:example source:main'), [example.key])
   assert.deepEqual(filter('is:starred'), [example.key])
   assert.deepEqual(filter('is:update'), [git.key])
   assert.deepEqual(filter('is:installed arch:x64'), [git.key])
   assert.equal(
-    queryRows(pair, 'packages', '', { ...noFilters, bucket: 'example:main' }, new Set()).length,
+    queryRows(pair, 'installed', '', { ...noFilters, bucket: 'example:main' }, new Set()).length,
     1,
   )
   assert.deepEqual(mergeMatches([git], [{ packages: [example] }]), [git, example])

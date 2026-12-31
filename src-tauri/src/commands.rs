@@ -1,6 +1,7 @@
 use crate::{Session, window};
 use scoop_engine::{
-    Catalog, Engine, Inventory, ManagerId, PackageSource, Request, Settings, Task, web_address,
+    Catalog, Engine, Inventory, ManagerId, PackageSource, Request, Settings, SpeedPoint, Task,
+    web_address,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -159,6 +160,15 @@ pub async fn manager_details(
 #[tauri::command]
 pub fn tasks(session: State<'_, Session>) -> Result<VecDeque<Task>, String> {
     Ok(session.engine()?.tasks())
+}
+
+#[tauri::command]
+pub fn download_samples(
+    session: State<'_, Session>,
+    task_id: u64,
+    download_id: u64,
+) -> Result<Vec<SpeedPoint>, String> {
+    Ok(session.engine()?.download_samples(task_id, download_id))
 }
 
 #[tauri::command]

@@ -74,7 +74,6 @@ pub struct Settings {
     #[serde(alias = "show_detail_pane")]
     pub inspector: bool,
     pub compact: bool,
-    pub metrics: bool,
     pub minimize_to_tray: bool,
     pub refresh_minutes: u16,
     #[serde(alias = "scoop_root_override", deserialize_with = "optional")]
@@ -112,7 +111,6 @@ impl Default for Settings {
             reduce_motion: false,
             inspector: true,
             compact: false,
-            metrics: true,
             minimize_to_tray: false,
             refresh_minutes: 0,
             root: None,
@@ -275,6 +273,22 @@ mod tests {
         let invalid: Settings = serde_json::from_str(r#"{"proxy":"bad-proxy","cli":" "}"#).unwrap();
         assert_eq!(invalid.cli, None);
         assert!(invalid.validate_network().is_err());
+    }
+
+    #[test]
+    fn retired_overview_does_not_affect_existing_preferences() {
+        for metrics in [true, false] {
+            let settings: Settings =
+                serde_json::from_value(serde_json::json!({"metrics":metrics, "compact":true}))
+                    .unwrap();
+            assert!(settings.compact);
+            assert!(
+                serde_json::to_value(settings)
+                    .unwrap()
+                    .get("metrics")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

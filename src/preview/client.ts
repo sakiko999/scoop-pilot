@@ -1,6 +1,15 @@
 import { active, command } from '../lib/catalog.ts'
 import { owner } from '../lib/managers/index.ts'
-import type { Client, Mode, Notice, Request, Settings, Task } from '../lib/types.ts'
+import type {
+  Client,
+  Mode,
+  Notice,
+  Request,
+  Settings,
+  SpeedPoint,
+  Task,
+  Transfer,
+} from '../lib/types.ts'
 import { baseSettings, demoCatalog } from './catalog.ts'
 import { developerDemo } from './developer.ts'
 import { winGetDemo } from './winget.ts'
@@ -28,11 +37,13 @@ export function previewClient(mode: Mode): Client {
   let settings = { ...baseSettings }
   try {
     const saved = JSON.parse(localStorage.getItem('pilot-preview-settings') ?? '{}')
+    delete saved.metrics
     if (saved.backend === 'scoop') saved.backend = 'native'
     settings = { ...settings, ...saved }
   } catch {}
   const t = (zh: string, en: string) => (settings.language === 'zh-CN' ? zh : en)
   let jobs: Task[] = []
+  const readings = new Map<number, SpeedPoint[]>()
   let sequence = 0
   let running = false
   const subscribers = new Set<(notice: Notice) => void>()
@@ -142,13 +153,16 @@ export function previewClient(mode: Mode): Client {
         t('预览模式 · 不会修改本机', 'Preview · No changes to your system'),
         `> ${command(req) || 'cache'}`,
       ]
-      if (
-        settings.ghproxyEnabled &&
-        !owner(req).globalTools &&
+      const eligible =
+        owner(req).features?.includes('prefetch') &&
         'id' in req &&
-        ['install', 'update', 'download'].includes(req.kind) &&
+        ['install', 'update', 'download'].includes(req.kind)
+      const viaProxy = !!(
+        eligible &&
+        settings.ghproxyEnabled &&
         /(?:powertoys|git$|hexyl|githubdesktop|ripgrep)/i.test(req.id)
       )
+      if (viaProxy)
         next.logs.push(
           t('GHProxy · 模拟校验，不发送网络请求', 'GHProxy · Simulated verification, no requests sent'),
         )
@@ -156,21 +170,49 @@ export function previewClient(mode: Mode): Client {
       await pause(260)
       const cancelled = () => !active(next)
       if (cancelled()) continue
-      if (['install', 'update', 'download'].includes(req.kind)) {
+      if (eligible && (settings.backend !== 'native' || viaProxy)) {
         next.phase = 'downloading'
-        for (let step = 0; step <= 12 && !cancelled(); step++) {
-          next.progress = {
-            downloaded: step * 4194304,
-            total: 50331648,
-            speed: (12 + (step % 4)) * 1048576,
-            connections: settings.connections,
-          }
-          notify('tasks')
+        const isCurl = settings.backend === 'native'
+        const download: Transfer = {
+          id: 1,
+          file: `${req.id.split('/').at(-1)}-x64.zip`,
+          transport: isCurl ? 'curl' : settings.mode === 'ipc' ? 'MDM IPC' : 'MDM CLI',
+          viaProxy,
+          started: Date.now(),
+          elapsed: 0,
+          state: 'downloading',
+          peak: null,
+          progress: null,
+        }
+        const samples: SpeedPoint[] = []
+        readings.set(next.id, samples)
+        next.downloads = [download]
+        notify('tasks')
+        const chunks = [1, 3, 4, 5, 4, 2, 3, 5, 6, 4, 5, 6]
+        const total = chunks.reduce((sum, v) => sum + v, 0) * 1048576
+        let downloaded = 0
+        for (const chunk of chunks) {
           await pause(125)
+          if (cancelled()) break
+          const elapsed = Date.now() - download.started
+          const speed = Math.round((chunk * 1048576 * 1000) / Math.max(1, elapsed - download.elapsed))
+          const connections = isCurl ? null : settings.connections
+          downloaded += chunk * 1048576
+          download.progress = { downloaded, total: isCurl ? null : total, speed, connections }
+          download.peak = Math.max(download.peak ?? 0, speed)
+          download.elapsed = elapsed
+          samples.push({ elapsed, speed, downloaded, connections })
+          next.progress = download.progress
+          notify('tasks')
         }
         if (cancelled()) continue
-        if (next.progress) next.progress.speed = 0
+        next.progress = download.progress = { downloaded, total, speed: null, connections: null }
+        download.state = 'verifying'
         next.phase = 'running'
+        notify('tasks')
+        await pause(125)
+        if (cancelled()) continue
+        download.state = 'verified'
         next.logs.push(t('校验完成', 'Verification complete'))
         notify('tasks')
       }
@@ -185,6 +227,12 @@ export function previewClient(mode: Mode): Client {
         next.phase = 'failed'
       }
       next.finished = Date.now()
+      let completed = 0
+      jobs = jobs.filter((job) => {
+        if (active(job) || ++completed <= 100) return true
+        readings.delete(job.id)
+        return false
+      })
       changed()
       notify('tasks')
     }
@@ -215,6 +263,8 @@ export function previewClient(mode: Mode): Client {
     },
     catalog: async () => structuredClone(data),
     tasks: async () => structuredClone(jobs),
+    downloadSamples: async (taskId, downloadId) =>
+      structuredClone((downloadId === 1 && readings.get(taskId)) || []),
     refresh: async () => {
       await pause(300)
       changed()
@@ -252,11 +302,17 @@ export function previewClient(mode: Mode): Client {
       if (job && active(job)) {
         job.phase = 'cancelled'
         job.finished = Date.now()
-        if (job.progress) job.progress.speed = 0
+        if (job.progress) job.progress.speed = null
+        const download = job.downloads?.[0]
+        if (download && ['downloading', 'verifying'].includes(download.state)) {
+          if (download.state === 'downloading') download.elapsed = job.finished - download.started
+          download.state = 'cancelled'
+        }
         notify('tasks')
       }
     },
     clearHistory: async () => {
+      for (const job of jobs) if (!active(job)) readings.delete(job.id)
       jobs = jobs.filter(active)
       notify('tasks')
     },

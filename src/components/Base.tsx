@@ -149,6 +149,7 @@ export function Popup({
 export function Menu({
   label,
   icon,
+  text,
   children,
   kind,
   wide,
@@ -156,23 +157,23 @@ export function Menu({
   className,
 }: {
   label: string
-  icon: LucideIcon
   children: (close: () => void) => ReactNode
   kind?: Btn['kind']
   wide?: boolean
   selected?: boolean
   className?: string
-}) {
+} & ({ icon: LucideIcon; text?: never } | { text: ReactNode; icon?: never })) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const trigger = useRef<HTMLElement | null>(null)
   const close = () => setAnchor(null)
   return (
     <>
-      <Tool
+      <Button
         icon={icon}
         kind={kind}
-        label={label}
-        className={className}
+        aria-label={label}
+        title={label}
+        className={[!text && 'tool', className].filter(Boolean).join(' ')}
         selected={selected || !!anchor}
         aria-expanded={!!anchor}
         aria-haspopup="true"
@@ -180,11 +181,23 @@ export function Menu({
           trigger.current = e.currentTarget
           setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect())
         }}
-      />
+      >
+        {text && (
+          <>
+            {text}
+            <ChevronDown size={16} />
+          </>
+        )}
+      </Button>
       {anchor && (
         <Popup
           trigger={trigger.current ?? undefined}
-          anchor={{ x: anchor.right, y: anchor.bottom + 5, top: anchor.top, right: true }}
+          anchor={{
+            x: text ? anchor.left : anchor.right,
+            y: anchor.bottom + 5,
+            top: anchor.top,
+            right: !text,
+          }}
           onClose={close}
           wide={wide}
         >

@@ -3,7 +3,6 @@ import test from 'node:test'
 import {
   bytes,
   command,
-  daySeries,
   groupRows,
   noFilters,
   outdatedCache,
@@ -18,28 +17,25 @@ const catalog = demoCatalog()
 const rows = packageRows(scoopInventory(catalog).packages)
 
 test('queries intersect tokens and filters and preserve bucket and scope', () => {
-  const held = queryRows(rows, 'packages', 'arch:64bit is:held bucket:versions', noFilters, new Set())
+  const held = queryRows(rows, 'installed', 'arch:64bit is:held bucket:versions', noFilters, new Set())
   assert.deepEqual(
     held.map((r) => r.item.name),
     ['nodejs18', 'python311'],
   )
   assert.equal(
-    queryRows(rows, 'packages', 'is:global', noFilters, new Set())[0].item.installed?.global,
+    queryRows(rows, 'installed', 'is:global', noFilters, new Set())[0].item.installed?.global,
     true,
   )
   const starred = queryRows(
     rows,
-    'packages',
+    'installed',
     'git',
     { ...noFilters, pinned: true },
     new Set(['scoop:main/git']),
   )
   assert.equal(starred.length, 1)
   assert.equal(starred[0].item.id, 'main/git')
-  assert.equal(
-    queryRows(rows, 'discover', 'extension GiT', noFilters, new Set())[0].item.name,
-    'git-lfs',
-  )
+  assert.equal(queryRows(rows, 'catalog', 'extension GiT', noFilters, new Set())[0].item.name, 'git-lfs')
 })
 test('update all excludes held, broken, missing, protected and already current packages', () => {
   const updates = rows.filter((r) => r.item.actions.update)
@@ -62,7 +58,7 @@ test('update all excludes held, broken, missing, protected and already current p
   assert.ok(result.every((p) => !p.actions.update))
 })
 test('grouping and numeric version sorting keep a stable package identity', () => {
-  const installed = queryRows(rows, 'packages', '', noFilters, new Set())
+  const installed = queryRows(rows, 'installed', '', noFilters, new Set())
   const groups = groupRows(sortRows(installed, 'name', false), 'status')
   assert.deepEqual(
     groups.map((g) => g.key),
@@ -85,22 +81,7 @@ test('cache cleanup retains all active versions, candidates and unknown files', 
   assert.ok(old.some((f) => f.app === 'git' && f.version === '2.50.1'))
   assert.ok(!old.some((f) => f.app === 'missing' || f.version === '2.52.0' || f.version === '2.51.0'))
 })
-test('date series use calendar days and ignore future or expired samples', () => {
-  const noon = new Date(2026, 5, 15, 12).getTime()
-  const day = 24 * 3600000
-  assert.deepEqual(
-    daySeries(
-      [
-        { value: 3, stamp: noon },
-        { value: 5, stamp: noon - day },
-        { value: 99, stamp: noon - 4 * day },
-        { value: 99, stamp: noon + day },
-      ],
-      noon,
-      3,
-    ),
-    [0, 5, 3],
-  )
+test('byte labels respect precision and display an actual zero', () => {
   assert.equal(bytes(1024 ** 2 * 1.25, 2), '1.25 MB')
   assert.equal(bytes(0), '0 B')
 })
@@ -119,9 +100,9 @@ test('command display distinguishes local, global and bucket-qualified actions',
   )
 })
 test('names outrank description matches and search accepts display architecture and bucket/name', () => {
-  const results = queryRows(rows, 'discover', 'git arch:x64', noFilters, new Set())
+  const results = queryRows(rows, 'catalog', 'git arch:x64', noFilters, new Set())
   const ranked = sortRows(results, 'name', false, 'git arch:x64')
   assert.equal(ranked[0].item.id, 'main/git')
   assert.equal(ranked[1].item.id, 'main/git-lfs')
-  assert.equal(queryRows(rows, 'discover', 'main/git-lfs', noFilters, new Set()).length, 1)
+  assert.equal(queryRows(rows, 'catalog', 'main/git-lfs', noFilters, new Set()).length, 1)
 })

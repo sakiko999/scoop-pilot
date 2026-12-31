@@ -304,7 +304,9 @@ test('source selection, probing and reset stay scoped to one manager', async ({ 
     winget: { name: 'demo-mirror', url: 'https://mirror.example.org/winget' },
   })
   await page.reload()
-  await page.keyboard.press('Control+5')
+  // The preview client loads after the browser's load event. Navigate
+  // through a mounted control so a slow reload cannot swallow a shortcut.
+  await page.locator('nav [data-page=buckets]').click()
   await expect(page.locator('.source-group[data-manager=winget]')).toContainText('demo-mirror')
   await button(page, '同步软件源').click()
   await expect(page.locator('dialog')).toContainText('winget source update --name demo-mirror')

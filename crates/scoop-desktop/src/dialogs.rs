@@ -72,10 +72,10 @@ fn needs_review(requests: &[Request]) -> bool {
 }
 #[cfg(any(windows, feature = "ui-test"))]
 impl Dialog {
-    pub(crate) fn remeasure(&self) {
+    pub(crate) fn remeasure(&self, scale: crate::TextScale) {
         match self {
-            Self::Review(review) => review.scroll.remeasure(),
-            Self::Import(review) => review.scroll.remeasure(),
+            Self::Review(review) => reflow_rows(&review.scroll, review.row_estimate(scale)),
+            Self::Import(review) => reflow_rows(&review.scroll, ImportReview::row_estimate(scale)),
             _ => {}
         }
     }

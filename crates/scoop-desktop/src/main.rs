@@ -267,7 +267,7 @@ impl Pilot {
             self.text_scale = scale;
             self.library.menu = None;
             if let Some(dialog) = &self.dialog {
-                dialog.remeasure();
+                dialog.remeasure(scale);
             }
             scale.apply(cx);
             cx.notify();

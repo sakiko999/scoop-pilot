@@ -9,6 +9,16 @@ fn visible_command(request: &Request) -> Option<String> {
 }
 
 impl Review {
+    pub(super) fn row_estimate(&self, scale: crate::TextScale) -> Pixels {
+        if self.cache_files().is_some() {
+            scale.control(36.)
+        } else if self.commands {
+            scale.extent(146., 86.)
+        } else {
+            scale.extent(80., 48.)
+        }
+    }
+
     fn cache_files(&self) -> Option<&[CacheFile]> {
         match self.requests.as_slice() {
             [
@@ -81,8 +91,9 @@ impl Review {
 
 impl Pilot {
     pub(super) fn review_body(&self, review: &Review, p: Palette, cx: &mut Context<Self>) -> Div {
-        let rows = list(
-            review.scroll.clone(),
+        virtual_rows(
+            &review.scroll,
+            review.row_estimate(p.scale),
             cx.processor(move |this, n: usize, _, cx| {
                 let Some(Dialog::Review(review)) = &this.dialog else {
                     return div().into_any_element();
@@ -126,11 +137,6 @@ impl Pilot {
                     .into_any_element()
             }),
         )
-        .size_full();
-        div()
-            .relative()
-            .child(rows)
-            .vertical_scrollbar(&review.scroll)
     }
 
     fn review_header(&self, review: &Review, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -190,7 +196,7 @@ impl Pilot {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(Dialog::Review(r)) = &mut this.dialog {
                                 r.commands = !r.commands;
-                                r.scroll.reset(Review::row_count(&r.requests));
+                                reflow_rows(&r.scroll, r.row_estimate(this.text_scale));
                                 cx.notify()
                             }
                         })),

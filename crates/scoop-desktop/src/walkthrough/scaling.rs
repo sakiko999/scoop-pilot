@@ -144,6 +144,8 @@ impl Walkthrough<'_> {
             );
             w.focus(&app.focus, cx);
         })?;
+        // Resizing must not lose the heights of rows below the viewport.
+        self.viewport(900., 620.).await?;
         self.key("end")?;
         let id = self
             .update(|a, _, _| {
@@ -154,6 +156,8 @@ impl Walkthrough<'_> {
                     .map(|r| format!("row-{}-{}", r.manager.id(), r.id))
             })?
             .context("End did not focus a package")?;
+        self.visible(&[&id])?;
+        self.viewport(640., 400.).await?;
         for percent in [225, 125, 175, 200, 225] {
             self.text_size(percent)?;
             self.visible(&[&id, "mark-all", "scope"])?;
@@ -337,10 +341,14 @@ impl Walkthrough<'_> {
         self.capture("text-import").await?;
         self.visible(&["cancel-import", "confirm-import"])?;
         self.scroll_down().await?;
-        // A virtual list may initially know only the height of its introduction.
-        self.scroll_down().await?;
         self.capture("text-import-list").await?;
-        self.visible(&["import-row-4", "cancel-import", "confirm-import"])?;
+        let footer = ["import-row-4", "cancel-import", "confirm-import"];
+        self.visible(&footer)?;
+        // Stay at the last package while the open list changes its row heights.
+        self.text_size(175)?;
+        self.visible(&footer)?;
+        self.text_size(225)?;
+        self.visible(&footer)?;
         self.click("cancel-import")?;
         self.click("settings-general")?;
         self.click("packages")?;

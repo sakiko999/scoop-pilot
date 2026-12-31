@@ -734,17 +734,16 @@ impl Pilot {
                 .resize(height, self.library.focused_line());
         }
         let head = self.table_header(c, notice, cx);
-        let surface = div().relative().flex_1().min_h_0();
         let body = if count == 0 {
-            surface.child(empty_panel("empty-packages", self.package_empty(p, cx)).size_full())
+            empty_panel("empty-packages", self.package_empty(p, cx))
         } else {
-            let state = &self.library.scroll.state;
-            let rows = list(
-                state.clone(),
+            virtual_rows(
+                &self.library.scroll.state,
+                height,
                 cx.processor(move |this, n: usize, _, cx| this.package_line(n, c, cx)),
             )
-            .size_full();
-            surface.child(rows).vertical_scrollbar(state)
+            .flex_1()
+            .min_h_0()
         };
         col().size_full().child(head).child(body)
     }

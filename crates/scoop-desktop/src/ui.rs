@@ -78,6 +78,49 @@ impl Palette {
         }
     }
 }
+
+/// When a dialog changes its font or expands commands, the previous hints
+/// would leave its scrollbar using the old content height until every row
+/// has been visited. Reset the hints without jumping back to the first row.
+pub fn reflow_rows(state: &ListState, estimate: Pixels) {
+    let end = state.is_scrolled_to_end() == Some(true);
+    let anchor = state.logical_scroll_top();
+    state.reset_with_uniform_height(state.item_count(), estimate);
+    if end {
+        state.scroll_to_end();
+    } else {
+        state.scroll_to(anchor);
+    }
+}
+
+/// GPUI 0.3 clears all offscreen heights on first layout and when the list
+/// width changes. Restore estimates after prepaint so End and the scrollbar
+/// can reach rows that haven't been drawn yet. Retain the exact heights of
+/// measured rows, including shorter section headings and wrapped warnings.
+pub fn virtual_rows(
+    state: &ListState,
+    estimate: Pixels,
+    render_item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> Div {
+    let before = state.viewport_bounds().size;
+    let at_end = state.is_scrolled_to_end() == Some(true);
+    let measured = state.clone();
+    div()
+        .relative()
+        .child(list(state.clone(), render_item).size_full())
+        .on_children_prepainted(move |_, window, _| {
+            let after = measured.viewport_bounds().size;
+            if before.width != after.width {
+                measured.clone().with_uniform_item_height(estimate);
+            }
+            if before != after && at_end {
+                measured.scroll_to_end();
+                window.request_animation_frame();
+            }
+        })
+        .vertical_scrollbar(state)
+}
+
 /// Center empty states when there is room. In short windows let users scroll
 /// all the way to their actions without cutting off the first line.
 pub fn empty_panel(id: &'static str, content: Div) -> Div {

@@ -8,9 +8,9 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, ListAlignment, ListState, PathPromptOptions, Window, div,
-    list, prelude::*, px,
+    prelude::*, px,
 };
-use gpui_component::{Disableable as _, checkbox::Checkbox, scroll::ScrollableElement as _};
+use gpui_component::{Disableable as _, checkbox::Checkbox};
 use scoop_engine::{Catalog, ManagerId, Request, valid_name, web_address};
 use serde_json::{Value, json};
 use std::{
@@ -175,6 +175,10 @@ fn field<'a>(obj: &'a Value, key: &str) -> &'a str {
 }
 
 impl ImportReview {
+    pub(super) fn row_estimate(scale: crate::TextScale) -> gpui::Pixels {
+        scale.control(37.)
+    }
+
     fn plan(
         name: String,
         data: &Value,
@@ -511,8 +515,9 @@ impl Pilot {
             .as_ref()
             .is_some_and(|c| review.snapshot.ptr_eq(&Arc::downgrade(c)));
         let can_install = selected > 0 && !stale && self.ready(MANAGER);
-        let list = list(
-            review.scroll.clone(),
+        let list = virtual_rows(
+            &review.scroll,
+            ImportReview::row_estimate(p.scale),
             cx.processor(move |this, n: usize, _, cx| {
                 let Some(Dialog::Import(review)) = &this.dialog else {
                     return div().into_any_element();
@@ -525,8 +530,7 @@ impl Pilot {
                 this.import_item(n - 1, &review.items[n - 1], cx)
                     .into_any_element()
             }),
-        )
-        .size_full();
+        );
         let footer = row()
             .gap(px(8.))
             .flex_none()
@@ -568,16 +572,12 @@ impl Pilot {
             .p(px(if short { 12. } else { 20. }))
             .child(title(self.t("导入 Scoopfile", "Import Scoopfile")).flex_none())
             .child(
-                div()
-                    .relative()
-                    .flex_1()
+                list.flex_1()
                     .min_h_0()
                     .overflow_hidden()
                     .rounded(px(7.))
                     .border_1()
-                    .border_color(p.border)
-                    .child(list)
-                    .vertical_scrollbar(&review.scroll),
+                    .border_color(p.border),
             )
             .child(footer)
             .into_any_element()
@@ -679,7 +679,7 @@ impl Pilot {
         let content = row()
             .id(("import-row", index))
             .control_id(format!("import-row-{index}"))
-            .min_h(p.scale.control(37.))
+            .min_h(ImportReview::row_estimate(p.scale))
             .flex_wrap()
             .flex_1()
             .min_w_0()
@@ -707,7 +707,7 @@ impl Pilot {
             });
         row()
             .w_full()
-            .min_h(p.scale.control(37.))
+            .min_h(ImportReview::row_estimate(p.scale))
             .px(px(12.))
             .gap(px(10.))
             .border_b_1()

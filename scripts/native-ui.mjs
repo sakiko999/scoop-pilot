@@ -58,6 +58,9 @@ const expected = live ? ['scoop-installed', 'scoop-log'] : [
   'text-menu',
   'text-inspector',
   'text-small',
+  'text-typing',
+  'text-actions',
+  'text-short-sources',
   'text-batch',
   'text-updates',
   'text-update-batch',
@@ -67,7 +70,7 @@ const expected = live ? ['scoop-installed', 'scoop-log'] : [
   'text-source-details',
   'text-cache',
   'text-about',
-  ...(process.platform === 'win32' ? ['dpi-120', 'dpi-144', 'dpi-192'] : []),
+  ...(process.platform === 'win32' ? ['dpi-120', 'dpi-144', 'dpi-168', 'dpi-192', 'dpi-192-large'] : []),
 ]
 await mkdir(output, { recursive: true })
 const diagnostics = join(output, live ? 'gpui-scoop.log' : 'gpui.log')

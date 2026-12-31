@@ -78,6 +78,10 @@ impl Walkthrough<'_> {
         self.capture("text-tasks").await?;
         self.scroll_down().await?;
         self.visible(&["task-log", "copy-log"])?;
+        ensure!(
+            self.control("notification").is_err(),
+            "A success notice obscures its own log"
+        );
         self.capture("text-log").await?;
         self.click("transfer-list")?;
         self.capture("text-queue").await?;
@@ -166,6 +170,41 @@ impl Walkthrough<'_> {
             );
             app.go(Page::Packages, w, cx);
         })?;
+        self.text_size(100)?;
+        self.key("ctrl-f")?;
+        self.key("g")?;
+        self.text_size(125)?;
+        self.key("i")?;
+        self.text_size(225)?;
+        self.key("t")?;
+        ensure!(
+            self.update(|a, _, _| a.query == "git" && a.online.term.is_empty())?,
+            "Text reflow interrupted typing"
+        );
+        self.capture("text-typing").await?;
+        self.click("row-scoop-main/git")?;
+        self.visible(&[
+            "op-Download",
+            "op-Update",
+            "op-Uninstall",
+            "close-inspector",
+        ])?;
+        self.capture("text-actions").await?;
+        self.click("close-inspector")?;
+        self.update(|a, _, cx| {
+            a.notify(
+                "The package list has been refreshed. Check your installed packages for updates.",
+                cx,
+            )
+        })?;
+        self.visible(&["notification"])?;
+        ensure!(
+            self.control("notification")?.left() > self.control("sources")?.right(),
+            "Notice covers navigation"
+        );
+        self.click("sources")?;
+        self.visible(&["sync-sources", "add-bucket", "source-scoop-main"])?;
+        self.capture("text-short-sources").await?;
         Ok(())
     }
 

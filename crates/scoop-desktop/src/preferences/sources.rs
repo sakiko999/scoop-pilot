@@ -119,11 +119,16 @@ impl Pilot {
             .child(
                 optional_button(
                     "sync-sources",
-                    self.t("同步软件源", "Sync sources"),
+                    if capacity < 330. {
+                        self.t("同步", "Sync")
+                    } else {
+                        self.t("同步软件源", "Sync sources")
+                    },
                     Kind::Normal,
                     !sync.is_empty(),
                     p,
                 )
+                .aria_label(self.t("同步软件源", "Sync sources"))
                 .control_id("sync-sources")
                 .when(!sync.is_empty(), |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.submit(sync.clone(), cx)))

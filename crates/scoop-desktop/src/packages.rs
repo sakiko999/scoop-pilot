@@ -389,6 +389,14 @@ impl Pilot {
             .library
             .focused_index()
             .filter(|_| self.settings.inspector);
+        // Give details the full content area when a floating pane would
+        // cover the table but leave very little room for its own actions.
+        if let Some(ix) = inspector
+            && layout.short()
+            && layout.capacity() < 460.
+        {
+            return self.inspector(ix, width, true, cx).into_any_element();
+        }
         let overlay = layout.capacity() < 965.;
         let side = (width * 0.296)
             .clamp(layout.scale.scaled(328.), layout.scale.scaled(420.))
@@ -414,7 +422,7 @@ impl Pilot {
             .overflow_hidden()
             .child(table)
             .when_some(inspector, |s, i| {
-                let panel = self.inspector(i, side, cx);
+                let panel = self.inspector(i, side, false, cx);
                 if overlay {
                     s.child(
                         div()

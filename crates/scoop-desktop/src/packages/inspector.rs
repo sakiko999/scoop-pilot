@@ -93,7 +93,7 @@ impl Pilot {
             .control_id(format!("op-{op:?}"))
             .aria_label(label.clone())
             .px(px(10.))
-            .max_w(px(265.))
+            .max_w_full()
             .when(primary, |s| {
                 s.child(icon(
                     if op == Op::Update {
@@ -232,7 +232,13 @@ impl Pilot {
                 }),
         )
     }
-    pub(super) fn inspector(&self, ix: usize, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn inspector(
+        &self,
+        ix: usize,
+        width: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let r = &self.library.index.rows[ix];
         let key = r.key.clone();
         let starred = self.library.saved.stars.contains(&key);
@@ -296,18 +302,19 @@ impl Pilot {
                     cx.notify()
                 })),
             );
+        let description = || {
+            div()
+                .text_color(p.secondary)
+                .line_height(text_px(20.))
+                .child(Label::new(r.description.clone()).selectable(true))
+        };
         let mut content = col()
             .gap(px(13.))
             .px(px(17.))
             .pb(px(20.))
             .text_size(text_px(13.))
-            .when(!r.description.is_empty(), |s| {
-                s.child(
-                    div()
-                        .text_color(p.secondary)
-                        .line_height(text_px(20.))
-                        .child(Label::new(r.description.clone()).selectable(true)),
-                )
+            .when(!compact && !r.description.is_empty(), |s| {
+                s.child(description())
             })
             .children(self.targets(ix, r, p, cx));
         if let Some(warning) = r.warning(zh) {
@@ -360,6 +367,9 @@ impl Pilot {
                     ),
                 );
             }
+        }
+        if compact && !r.description.is_empty() {
+            content = content.child(description());
         }
         if let Some(command) = r.primary_command() {
             content = content.child(

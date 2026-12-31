@@ -149,6 +149,16 @@ impl Pilot {
         let body = if let Some(row) = selected {
             self.transfers.reveal_selection(row);
             let task = &self.tasks[rows[row]];
+            // The open detail already shows this outcome. A second success
+            // notice with a link to itself would cover most of a magnified log.
+            if (!single || !show_queue)
+                && self
+                    .toast
+                    .as_ref()
+                    .is_some_and(|toast| !toast.failed && toast.task == Some(task.id))
+            {
+                self.toast = None;
+            }
             if self.transfers.log_task != Some(task.id) {
                 self.transfers.log = ScrollHandle::new();
                 self.transfers.log_task = Some(task.id);

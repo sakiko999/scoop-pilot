@@ -32,7 +32,7 @@ impl Walkthrough<'_> {
             GetDpiForWindow(hwnd)
         };
         ensure!(initial > 0, "Unavailable display DPI");
-        for dpi in [120, 144, 192, initial] {
+        for dpi in [120, 144, 168, 192, initial] {
             self.change_dpi(hwnd, dpi).await?;
             let factor = dpi as f32 / 96.;
             let (logical, actual, rem) = self
@@ -50,7 +50,7 @@ impl Walkthrough<'_> {
                     && (height as f32 - f32::from(logical.height) * actual).abs() <= 1.,
                 "Physical render target {width}x{height} disagrees with {logical:?} at {actual}"
             );
-            if matches!(dpi, 120 | 144 | 192) {
+            if matches!(dpi, 120 | 144 | 168 | 192) {
                 shot.save(self.dir.join(format!("dpi-{dpi}.png")))?;
             }
             let center = self.control("manager")?.center();
@@ -69,6 +69,12 @@ impl Walkthrough<'_> {
                 "Physical click at {x},{y} missed the manager menu at {dpi} DPI"
             );
             self.key("escape")?;
+            if dpi == 192 {
+                self.text_size(225)?;
+                self.visible(&["row-scoop-main/git", "manager", "search", "close-window"])?;
+                self.capture("dpi-192-large").await?;
+                self.text_size(150)?;
+            }
             diagnostics(format!(
                 "Verified {dpi} DPI at 150% text: {width}x{height} and native hit test"
             ));

@@ -704,18 +704,23 @@ impl Pilot {
         let toast = self.toast.as_ref()?;
         let p = self.palette(cx);
         let task = toast.task;
+        let layout = self.layout(w);
         Some(
             row()
                 .absolute()
-                .bottom(p.scale.extent(44., 18.))
-                .left_0()
+                .bottom(if layout.short() {
+                    px(10.)
+                } else {
+                    p.scale.extent(44., 18.)
+                })
+                .left(px(layout.rail))
                 .right_0()
                 .justify_center()
                 .child(
                     row()
-                        .max_w(px(
-                            (f32::from(w.viewport_size().width) - 40.).min(p.scale.scaled(760.))
-                        ))
+                        .id("notification")
+                        .control_id("notification")
+                        .max_w(px((layout.content - 24.).min(p.scale.scaled(760.))))
                         .gap(px(12.))
                         .pl(px(16.))
                         .pr(px(6.))
@@ -738,7 +743,12 @@ impl Pilot {
                             16.,
                             if toast.failed { p.danger } else { p.link },
                         ))
-                        .child(div().min_w_0().line_clamp(3).child(toast.message.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .line_clamp(if layout.short() { 2 } else { 3 })
+                                .child(toast.message.clone()),
+                        )
                         .when_some(task, |s, id| {
                             s.child(
                                 button(

@@ -1,7 +1,8 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=pilot.rc");
-        println!("cargo:rerun-if-changed=pilot.manifest");
+        // gpui_platform links the process manifest (including PerMonitorV2).
+        // A second resource with ID 1 would prevent MSVC from linking.
         println!("cargo:rerun-if-changed=../../resources/pilot.ico");
         let version = [
             concat!("PILOT_MAJOR=", env!("CARGO_PKG_VERSION_MAJOR")),

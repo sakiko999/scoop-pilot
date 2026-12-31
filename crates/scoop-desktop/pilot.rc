@@ -3,7 +3,6 @@
 #define STR(x) STRINGIFY_PART(x)
 #define PILOT_VERSION_STR STR(PILOT_MAJOR) "." STR(PILOT_MINOR) "." STR(PILOT_PATCH) "\0"
 
-1 24 "pilot.manifest"
 1 ICON "../../resources/pilot.ico"
 1 VERSIONINFO
 FILEVERSION PILOT_VERSION

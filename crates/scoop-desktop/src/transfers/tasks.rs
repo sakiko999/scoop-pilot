@@ -318,7 +318,7 @@ impl Pilot {
                     .id("task-title")
                     .min_w_0()
                     .flex_1()
-                    .text_size(px(15.))
+                    .text_size(text_px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
                     .child(name.clone()),
@@ -346,7 +346,7 @@ impl Pilot {
             .flex_none()
             .gap(px(10.))
             .flex_wrap()
-            .text_size(px(12.))
+            .text_size(text_px(12.))
             .text_color(p.secondary)
             .child(phase_badge(task.phase, zh, p))
             .when_some(task.started, |el, start| {
@@ -501,8 +501,8 @@ impl Pilot {
                     Label::new(content)
                         .selectable(true)
                         .text_color(rgb(0xd3e2f2))
-                        .text_size(px(12.5))
-                        .line_height(px(21.))
+                        .text_size(text_px(12.5))
+                        .line_height(text_px(21.))
                         .font_family(if cfg!(target_os = "windows") {
                             "Consolas"
                         } else {

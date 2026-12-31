@@ -210,8 +210,27 @@ impl Pilot {
     fn title_bar(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let mac = cfg!(target_os = "macos");
-        let width = f32::from(w.viewport_size().width);
-        let hint = self.search_hint();
+        let layout = self.layout(w);
+        let width = layout.width;
+        let theme = mac || width > 900.;
+        let margin = if mac {
+            135.
+        } else if theme {
+            211.
+        } else {
+            175.
+        };
+        let search_width = (width * 0.44)
+            .max(p.scale.scaled(276.))
+            .min(p.scale.scaled(600.))
+            .min((width - margin * 2.).max(120.));
+        let show_brand =
+            (width - search_width) / 2. >= (if mac { 118. } else { 56. }) + p.scale.scaled(90.);
+        let hint = if p.scale.capacity(search_width) < 270. {
+            self.t("搜索", "Search")
+        } else {
+            self.search_hint()
+        };
         if self.search_hint != hint {
             self.search_hint = hint;
             self.search
@@ -220,10 +239,8 @@ impl Pilot {
         let focused = self.search.read(cx).focus_handle(cx).is_focused(w);
         let can_search = self.page == Page::Packages && self.library.filters.view != View::Updates;
         let search = row()
-            .w(px((width * 0.44)
-                .clamp(260., 600.)
-                .min(width - if mac { 394. } else { 422. })))
-            .h(px(35.))
+            .w(px(search_width))
+            .h(p.scale.control(35.))
             .id("search-area")
             .control_id("search")
             .role(Role::Search)
@@ -245,19 +262,24 @@ impl Pilot {
                         .bordered(false)
                         .focus_bordered(false)
                         .cleanable(false)
-                        .text_size(px(13.)),
+                        .py_0()
+                        .max_h(p.scale.control(32.))
+                        .text_size(text_px(13.)),
                 ),
             )
-            .when(self.query.is_empty() && width > 920., |s| {
-                s.child(
-                    caption(if mac { "⌘ F" } else { "Ctrl+F" }, p)
-                        .border_1()
-                        .border_color(p.border)
-                        .rounded(px(4.))
-                        .px(px(4.))
-                        .text_size(px(11.)),
-                )
-            })
+            .when(
+                self.query.is_empty() && p.scale.capacity(search_width) > 400.,
+                |s| {
+                    s.child(
+                        caption(if mac { "⌘ F" } else { "Ctrl+F" }, p)
+                            .border_1()
+                            .border_color(p.border)
+                            .rounded(px(4.))
+                            .px(px(4.))
+                            .text_size(text_px(11.)),
+                    )
+                },
+            )
             .when(!self.query.is_empty(), |s| {
                 s.when(can_search, |s| {
                     s.child(
@@ -291,10 +313,10 @@ impl Pilot {
             .gap(px(9.))
             .window_control_area(WindowControlArea::Drag)
             .child(img("pilot.png").size(px(23.)).flex_shrink_0())
-            .when(width > 825. || !mac, |s| {
+            .when(show_brand, |s| {
                 s.child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(text_px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Scoop Pilot"),
                 )
@@ -309,7 +331,7 @@ impl Pilot {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .when(mac || width > 900., |s| {
+            .when(theme, |s| {
                 s.child(
                     labelled(
                         tool("theme", if p.dark { "sun" } else { "moon" }, p).mt(px(3.)),
@@ -398,16 +420,25 @@ impl Pilot {
         row()
             .flex_none()
             .w_full()
-            .h(px(56.))
+            .h(p.scale.control(56.))
             .child(brand)
             .child(search)
             .child(controls)
     }
     fn rail(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
-        let short = f32::from(w.viewport_size().height) < 635.;
+        let layout = self.layout(w);
+        let room = layout.height - f32::from(p.scale.control(56.)) - 30.;
+        let item_height = (room / Page::ALL.len() as f32).floor().clamp(
+            28.,
+            if layout.labels {
+                f32::from(p.scale.control(59.))
+            } else {
+                52.
+            },
+        );
         let mut rail = col()
-            .w(px(78.))
+            .w(px(layout.rail))
             .pt(px(6.))
             .pb(px(9.))
             .px(px(8.))
@@ -455,7 +486,7 @@ impl Pilot {
                         .gap(px(4.))
                         .flex_none()
                         .w_full()
-                        .h(px(if short { 51. } else { 59. }))
+                        .h(px(item_height))
                         .rounded(px(8.))
                         .border_1()
                         .border_color(transparent_black())
@@ -468,34 +499,39 @@ impl Pilot {
                         .focus_visible(move |s| s.border_color(p.link))
                         .active(move |s| s.bg(p.pressed))
                         .child(icon(to.icon(), 19., fg))
-                        .child(
-                            div()
-                                .text_color(fg)
-                                .whitespace_nowrap()
-                                .text_size(px(if self.zh() { 12. } else { 11. }))
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .child(text),
-                        )
+                        .when(layout.labels, |s| {
+                            s.child(
+                                div()
+                                    .text_color(fg)
+                                    .whitespace_nowrap()
+                                    .text_size(text_px(if self.zh() { 12. } else { 11. }))
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(text),
+                            )
+                        })
                         .when(transfer, |s| {
                             s.child(dot(p.success).absolute().right(px(8.)).top(px(9.)))
                         })
-                        .when(count > 0, |s| {
+                        .when(count > 0 && !layout.labels, |s| {
+                            s.child(dot(p.accent).absolute().right(px(3.)).top(px(4.)))
+                        })
+                        .when(count > 0 && layout.labels, |s| {
                             s.child(
                                 row()
                                     .absolute()
                                     .right(px(2.))
                                     .top(px(2.))
                                     .min_w(px(16.))
-                                    .h(px(16.))
+                                    .h(p.scale.extent(16., 15.))
                                     .px(px(3.))
                                     .rounded_full()
                                     .bg(p.accent)
                                     .text_color(p.on_accent)
-                                    .text_size(px(10.))
+                                    .text_size(text_px(10.))
                                     .justify_center()
                                     .child(count.to_string()),
                             )
@@ -517,7 +553,10 @@ impl Pilot {
     }
     fn status_bar(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
-        let narrow = f32::from(w.viewport_size().width) < 965.;
+        let room = self.layout(w).capacity();
+        let narrow = room < 886.;
+        let short = room < 615.;
+        let tiny = room < 430.;
         let busy = self.loading || self.refreshing || !self.pending.is_empty();
         let count = ManagerId::ALL
             .into_iter()
@@ -534,20 +573,20 @@ impl Pilot {
             .unwrap_or_default();
         let item = |id| {
             button(id, "", Kind::Quiet, p)
-                .h(px(24.))
+                .h(p.scale.extent(24., 18.))
                 .px(px(5.))
                 .text_color(p.muted)
-                .text_size(px(12.))
+                .text_size(text_px(12.))
                 .font_weight(FontWeight::NORMAL)
         };
         row()
-            .h(px(31.))
+            .h(p.scale.extent(31., 18.))
             .flex_none()
             .border_t_1()
             .border_color(p.border)
             .px(px(10.))
             .gap(px(4.))
-            .text_size(px(12.))
+            .text_size(text_px(12.))
             .text_color(p.muted)
             .when(!narrow, |s| {
                 s.child(
@@ -556,17 +595,29 @@ impl Pilot {
                         .on_click(cx.listener(|this, _, w, cx| this.go(Page::About, w, cx))),
                 )
             })
-            .when(self.demo, |s| {
-                s.child(
-                    div()
-                        .text_color(p.link)
-                        .px(px(4.))
-                        .child(self.t("交互预览", "Preview")),
-                )
-            })
+            .when(
+                self.demo && (!tiny || warnings.is_empty() && pending == 0),
+                |s| {
+                    s.child(
+                        div()
+                            .text_color(p.link)
+                            .px(px(4.))
+                            .child(self.t("交互预览", "Preview")),
+                    )
+                },
+            )
             .child(
                 item("manager-status")
-                    .child(format!("{} {count}", self.t("包管理器", "Managers")))
+                    .when(!short, |s| {
+                        s.child(format!("{} {count}", self.t("包管理器", "Managers")))
+                    })
+                    .when(short, |s| {
+                        labelled(
+                            s.child(icon("boxes", 15., p.secondary))
+                                .child(count.to_string()),
+                            self.t("包管理器", "Managers"),
+                        )
+                    })
                     .on_click(
                         cx.listener(|this, _, w, cx| this.settings_at("package-managers", w, cx)),
                     ),
@@ -576,11 +627,11 @@ impl Pilot {
                     item("issues")
                         .child(icon("triangle-alert", 14., p.warning))
                         .text_color(p.warning)
-                        .child(format!(
-                            "{} {}",
-                            warnings.len(),
-                            self.t("条提示", "warnings")
-                        ))
+                        .child(if short {
+                            warnings.len().to_string()
+                        } else {
+                            format!("{} {}", warnings.len(), self.t("条提示", "warnings"))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.show_issues(cx))),
                 )
             })
@@ -589,27 +640,31 @@ impl Pilot {
                     item("active-jobs")
                         .text_color(p.link)
                         .child(icon("list-todo", 14., p.link))
-                        .child(format!("{pending} {}", self.t("项任务", "active")))
+                        .child(if short {
+                            pending.to_string()
+                        } else {
+                            format!("{pending} {}", self.t("项任务", "active"))
+                        })
                         .on_click(cx.listener(|this, _, w, cx| this.go(Page::Tasks, w, cx))),
                 )
             })
             .child(spacer())
-            .child(
-                item("ghproxy-status")
-                    .child(format!(
-                        "GHProxy · {}",
-                        if self.settings.ghproxy_enabled {
-                            self.t("已开启", "On")
-                        } else {
-                            self.t("已关闭", "Off")
-                        }
-                    ))
-                    .on_click(
-                        cx.listener(|this, _, w, cx| {
+            .when(!tiny, |s| {
+                s.child(
+                    item("ghproxy-status")
+                        .child(format!(
+                            "GHProxy · {}",
+                            if self.settings.ghproxy_enabled {
+                                self.t("已开启", "On")
+                            } else {
+                                self.t("已关闭", "Off")
+                            }
+                        ))
+                        .on_click(cx.listener(|this, _, w, cx| {
                             this.settings_at("github-acceleration", w, cx)
-                        }),
-                    ),
-            )
+                        })),
+                )
+            })
             .child(dot(if busy {
                 p.link
             } else if warnings.is_empty() && count > 0 {
@@ -622,7 +677,11 @@ impl Pilot {
             } else if last == 0 {
                 self.t("未就绪", "Not ready").to_string()
             } else {
-                format!("{} {}", time_label(last), self.t("已刷新", "refreshed"))
+                if short {
+                    time_label(last)
+                } else {
+                    format!("{} {}", time_label(last), self.t("已刷新", "refreshed"))
+                }
             })
             .when(!narrow, |s| {
                 s.child(
@@ -648,13 +707,15 @@ impl Pilot {
         Some(
             row()
                 .absolute()
-                .bottom(px(44.))
+                .bottom(p.scale.extent(44., 18.))
                 .left_0()
                 .right_0()
                 .justify_center()
                 .child(
                     row()
-                        .max_w(px((f32::from(w.viewport_size().width) - 140.).min(760.)))
+                        .max_w(px(
+                            (f32::from(w.viewport_size().width) - 40.).min(p.scale.scaled(760.))
+                        ))
                         .gap(px(12.))
                         .pl(px(16.))
                         .pr(px(6.))
@@ -665,7 +726,7 @@ impl Pilot {
                         .bg(p.canvas)
                         .shadow_md()
                         .occlude()
-                        .text_size(px(13.))
+                        .text_size(text_px(13.))
                         .child(icon(
                             if toast.failed {
                                 "triangle-alert"
@@ -735,7 +796,7 @@ impl Render for Pilot {
             } else {
                 p.base
             })
-            .text_size(px(14.))
+            .text_size(text_px(14.))
             .text_color(p.text)
             .when(cfg!(windows), |s| s.font_family("Segoe UI"))
             .child(self.title_bar(window, cx))
@@ -766,7 +827,10 @@ impl Render for Pilot {
                                     .overflow_hidden()
                                     .child(page),
                             )
-                            .child(self.status_bar(window, cx)),
+                            .when(
+                                self.layout(window).height >= f32::from(p.scale.control(440.)),
+                                |s| s.child(self.status_bar(window, cx)),
+                            ),
                     ),
             )
             .when(self.dialog.is_none(), |s| {
@@ -784,7 +848,7 @@ mod tests {
     #[test]
     fn native_caption_buttons_build_with_one_hover_style_on_all_platforms() {
         for dark in [true, false] {
-            let p = Palette::new(dark);
+            let p = Palette::new(Default::default(), dark);
             for (id, glyph) in [
                 ("minimize", "minus"),
                 ("maximize", "square"),

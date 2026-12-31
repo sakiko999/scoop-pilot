@@ -43,6 +43,8 @@ impl Pilot {
         let f = &self.library.filters;
         let scope = f.view;
         let tight = width < 850.;
+        let narrow = width < 615.;
+        let minimal = width < 425.;
         let mid = width < 1030.;
         let count = self.library.listing.visible.len();
         let num = self.library.updates.len();
@@ -93,14 +95,16 @@ impl Pilot {
                 labelled(
                     button("scope", "", Kind::Quiet, p)
                         .px(px(6.))
-                        .h(px(36.))
+                        .h(p.scale.extent(36., 26.))
                         .gap(px(7.))
                         .child(
                             title(scope.label(self.zh()))
                                 .text_color(p.text)
-                                .text_size(px(if tight { 17. } else { 19. })),
+                                .text_size(text_px(if tight { 17. } else { 19. })),
                         )
-                        .child(caption(count.to_string(), p).text_size(px(14.)))
+                        .when(!minimal, |s| {
+                            s.child(caption(count.to_string(), p).text_size(text_px(14.)))
+                        })
                         .child(icon("chevron-down", 15., p.secondary)),
                     self.t("软件包范围", "Package scope"),
                 )
@@ -111,7 +115,7 @@ impl Pilot {
                 labelled(
                     button(
                         "manager",
-                        manager,
+                        if narrow { "" } else { manager },
                         if f.manager.is_some() {
                             Kind::Selected
                         } else {
@@ -120,9 +124,17 @@ impl Pilot {
                         p,
                     )
                     .px(px(if tight { 7. } else { 10. }))
+                    .when(narrow, |s| s.h(px(34.)))
                     .ml(px(if mid { 2. } else { 6. }))
-                    .child(icon("chevron-down", 13., p.secondary)),
-                    self.t("包管理器", "Package manager"),
+                    .when(narrow, |s| s.child(icon("boxes", 17., p.secondary)))
+                    .when(!minimal, |s| {
+                        s.child(icon("chevron-down", 13., p.secondary))
+                    }),
+                    if narrow {
+                        manager
+                    } else {
+                        self.t("包管理器", "Package manager")
+                    },
                 )
                 .control_id("manager")
                 .on_click(select(Popup::Manager)),
@@ -131,6 +143,7 @@ impl Pilot {
                 labelled(
                     button("jump", "", Kind::Normal, p)
                         .px(px(if tight { 8. } else { 10. }))
+                        .when(tight, |s| s.h(px(34.)))
                         .child(icon(
                             if jump == View::Updates {
                                 "circle-arrow-up"
@@ -235,17 +248,20 @@ impl Pilot {
                     button("update-all", "", Kind::Primary, p)
                         .ml(px(if tight { 0. } else { 5. }))
                         .px(px(if tight { 9. } else { 12. }))
-                        .when(!tight, |s| {
+                        .when(minimal, |s| s.size(px(36.)).px_0())
+                        .when(!tight || minimal, |s| {
                             s.child(icon("circle-arrow-up", 15., p.on_accent))
                         })
-                        .child(format!(
-                            "{} ({num})",
-                            if tight {
-                                self.t("更新", "Update")
-                            } else {
-                                update_label
-                            }
-                        )),
+                        .when(!minimal, |s| {
+                            s.child(format!(
+                                "{} ({num})",
+                                if tight {
+                                    self.t("更新", "Update")
+                                } else {
+                                    update_label
+                                }
+                            ))
+                        }),
                     format!("{update_label} ({num})"),
                 )
                 .control_id("update-all")
@@ -256,10 +272,15 @@ impl Pilot {
                 labelled(
                     button(
                         "check-tools",
-                        self.t("检查更新", "Check updates"),
+                        if narrow {
+                            ""
+                        } else {
+                            self.t("检查更新", "Check updates")
+                        },
                         Kind::Normal,
                         p,
-                    ),
+                    )
+                    .when(narrow, |s| s.child(icon("circle-arrow-up", 17., p.link))),
                     self.check_hint(),
                 )
                 .control_id("check-tools")
@@ -271,11 +292,19 @@ impl Pilot {
             && self.online.term.is_empty()
         {
             bar = bar.child(
-                button(
-                    "find-online",
+                labelled(
+                    button(
+                        "find-online",
+                        if narrow {
+                            ""
+                        } else {
+                            self.t("在线搜索", "Search online")
+                        },
+                        Kind::Primary,
+                        p,
+                    )
+                    .when(narrow, |s| s.child(icon("search", 17., p.on_accent))),
                     self.t("在线搜索", "Search online"),
-                    Kind::Primary,
-                    p,
                 )
                 .on_click(cx.listener(|this, _, w, cx| {
                     this.search_online(cx);
@@ -473,7 +502,7 @@ impl Pilot {
                 .when(failures, |s| {
                     s.child(
                         button("show-errors", self.t("查看详情", "Details"), Kind::Quiet, p)
-                            .h(px(26.))
+                            .h(p.scale.control(26.))
                             .text_color(p.link)
                             .on_click(cx.listener(|this, _, _, cx| this.show_issues(cx))),
                     )
@@ -489,7 +518,7 @@ impl Pilot {
                             ),
                             self.check_hint(),
                         )
-                        .h(px(26.))
+                        .h(p.scale.control(26.))
                         .text_color(p.link)
                         .control_id("check-tools")
                         .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
@@ -506,7 +535,9 @@ impl Pilot {
         let p = self.palette(cx);
         let mut bar = row()
             .flex_none()
-            .h(px(46.))
+            .min_h(p.scale.control(46.))
+            .py(px(6.))
+            .flex_wrap()
             .gap(px(6.))
             .px(px(16.))
             .bg(p.selected)
@@ -515,7 +546,7 @@ impl Pilot {
             .child(
                 div()
                     .text_color(p.link)
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(if self.zh() {
                         format!("已选 {n} 项")
@@ -544,6 +575,11 @@ impl Pilot {
             if count == 0
                 || matches!(op, Op::Hold | Op::Unhold | Op::Cleanup) && width < 1110.
                 || width < 860. && op == Op::Download
+                || width < 520.
+                    && op == Op::Uninstall
+                    && lib.checked.iter().any(|&i| {
+                        lib.index.rows[i].can(Op::Update) || lib.index.rows[i].can(Op::Install)
+                    })
             {
                 continue;
             }
@@ -560,7 +596,7 @@ impl Pilot {
                     p,
                 )
                 .control_id(format!("batch-{op:?}"))
-                .h(px(28.))
+                .h(p.scale.control(28.))
                 .px(px(9.))
                 .on_click(cx.listener(move |this, _, _, cx| this.batch_op(op, false, cx))),
             );
@@ -622,7 +658,7 @@ impl Pilot {
         } else {
             self.t("还没有软件包", "No packages yet")
         };
-        let mut actions = row().gap(px(9.));
+        let mut actions = row().flex_wrap().justify_center().gap(px(9.));
         if !loading {
             if offline {
                 actions =
@@ -713,7 +749,7 @@ impl Pilot {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(16.))
+                    .text_size(text_px(16.))
                     .child(text),
             )
             .child(actions)

@@ -15,8 +15,10 @@ mod windows;
 pub(crate) use windows::{Native, single_instance};
 
 const APP_ID: &str = "com.sakiko999.scoop-pilot";
-const MIN_WIDTH: u32 = 780;
-const MIN_HEIGHT: u32 = 560;
+// A 1280 × 720 monitor at 150% has fewer than 480 logical pixels
+// above the taskbar. Do not force the window outside its work area.
+const MIN_WIDTH: u32 = 640;
+const MIN_HEIGHT: u32 = 400;
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Geometry {
@@ -85,7 +87,9 @@ impl Geometry {
                 traffic_light_position: cfg!(target_os = "macos").then(|| point(px(16.), px(20.))),
             }),
             window_bounds: Some(restore),
-            window_min_size: Some(size(px(MIN_WIDTH as f32), px(MIN_HEIGHT as f32))),
+            window_min_size: Some(
+                size(px(MIN_WIDTH as f32), px(MIN_HEIGHT as f32)).min(&bounds.size),
+            ),
             window_background: if cfg!(windows) && !force_opaque && !settings.opaque {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {
@@ -143,6 +147,9 @@ impl Native {
         Self
     }
 
+    pub(crate) fn text_scale(&self) -> Option<crate::TextScale> {
+        None
+    }
     pub(crate) fn apply(&self, _: &Settings, _: bool, _: bool) {}
     pub(crate) fn mica(&self) -> bool {
         false

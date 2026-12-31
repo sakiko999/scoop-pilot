@@ -7,6 +7,7 @@ use scoop_engine::{Bucket, Request};
 #[derive(Default)]
 pub(super) struct SourceState {
     pub adding: bool,
+    details_open: bool,
     selected: Option<(ManagerId, String)>,
     collapsed: HashSet<ManagerId>,
     shown: Option<(ManagerId, String)>,
@@ -67,8 +68,15 @@ impl Pilot {
         }
         self.discover_indexes(false, cx);
         let p = self.palette(cx);
-        let width = window.viewport_size().width;
-        let show_date = width >= px(1000.);
+        let layout = self.layout(window);
+        let capacity = layout.capacity();
+        let show_date = capacity >= 920.;
+        let narrow = capacity < 620.;
+        let panel_width = if narrow {
+            layout.content
+        } else {
+            p.scale.scaled(if capacity > 960. { 330. } else { 256. })
+        };
         let can_add = self.can_manage_source(ManagerId::Scoop);
         let sync: Vec<_> = ManagerId::ALL
             .into_iter()
@@ -100,7 +108,7 @@ impl Pilot {
         let bar = toolbar(p)
             .child(title(self.t("软件源", "Sources")))
             .child(caption(list.len().to_string(), p))
-            .when(width > px(900.), |row| {
+            .when(capacity > 820., |row| {
                 let count: usize = list.iter().filter_map(|s| s.count).sum();
                 row.child(caption(
                     format!("· {count} {}", self.t("个本地清单", "local manifests")),
@@ -173,7 +181,7 @@ impl Pilot {
                 .into_any_element();
         }
         let head = row()
-            .h(px(36.))
+            .h(p.scale.extent(36., 19.))
             .flex_none()
             .px(px(17.))
             .bg(p.inset)
@@ -182,18 +190,18 @@ impl Pilot {
             .child(caption(self.t("名称", "Name"), p).flex_1())
             .child(
                 caption(self.t("清单", "Manifests"), p)
-                    .w(px(86.))
+                    .w(text_px(86.))
                     .text_right(),
             )
             .child(
                 caption(self.t("已安装", "Installed"), p)
-                    .w(px(82.))
+                    .w(text_px(82.))
                     .text_right(),
             )
             .when(show_date, |row| {
                 row.child(
                     caption(self.t("最后变更", "Last change"), p)
-                        .w(px(110.))
+                        .w(text_px(110.))
                         .text_right(),
                 )
             });
@@ -212,7 +220,7 @@ impl Pilot {
                     .aria_label(manager.name())
                     .aria_expanded(!closed)
                     .control_id(format!("source-group-{}", manager.id()))
-                    .h(px(34.))
+                    .h(p.scale.control(34.))
                     .flex_none()
                     .gap(px(9.))
                     .px(px(15.))
@@ -232,7 +240,7 @@ impl Pilot {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.))
+                            .text_size(text_px(13.))
                             .child(manager.name()),
                     )
                     .child(caption(entries.len().to_string(), p))
@@ -261,13 +269,14 @@ impl Pilot {
                 .flex_1()
                 .child(rows.h_full().overflow_y_scrollbar().id("source-list")),
         );
+        let show_panel = selected.is_some() && (!narrow || state.details_open);
         let body = row()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(left)
-            .when_some(selected, |row, item| {
-                row.child(self.source_details(item, width > px(1040.), cx))
+            .when(!narrow || !show_panel, |s| s.child(left))
+            .when_some(selected.filter(|_| show_panel), |s, item| {
+                s.child(self.source_details(item, panel_width, narrow, cx))
             });
         col().size_full().child(bar).child(body).into_any_element()
     }
@@ -296,9 +305,9 @@ impl Pilot {
             .w_full()
             .min_w_0()
             .flex_none()
-            .h(px(61.))
+            .h(p.scale.extent(61., 39.))
             .px(px(17.))
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .cursor_pointer()
             .border_b_1()
             .border_color(p.divider)
@@ -325,7 +334,7 @@ impl Pilot {
                     .child(caption(subtitle, p)),
             )
             .child(
-                div().w(px(86.)).text_right().child(
+                div().w(text_px(86.)).text_right().child(
                     source
                         .count
                         .map(|count| count.to_string())
@@ -334,16 +343,22 @@ impl Pilot {
             )
             .child(
                 div()
-                    .w(px(82.))
+                    .w(text_px(82.))
                     .text_right()
                     .child(source.installed.to_string()),
             )
             .when(show_date, |row| {
-                row.child(div().w(px(110.)).text_right().child(date(source.updated)))
+                row.child(
+                    div()
+                        .w(text_px(110.))
+                        .text_right()
+                        .child(date(source.updated)),
+                )
             })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.preferences.sources.selected = Some((manager, name.clone()));
+                    this.preferences.sources.details_open = true;
                     if event.click_count() == 2 {
                         this.browse_source(manager, name.clone(), window, cx);
                     }
@@ -352,12 +367,25 @@ impl Pilot {
             )
     }
 
-    fn source_details(&self, source: &Source, wide: bool, cx: &Context<Self>) -> Div {
+    fn source_details(&self, source: &Source, width: f32, narrow: bool, cx: &Context<Self>) -> Div {
         let p = self.palette(cx);
         let manager = source.manager;
         let name = source.name.clone();
         let mut head = row()
             .gap(px(7.))
+            .when(narrow, |s| {
+                s.child(
+                    labelled(
+                        tool("close-source", "arrow-left", p),
+                        self.t("返回软件源", "Back to sources"),
+                    )
+                    .control_id("close-source")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.preferences.sources.details_open = false;
+                        cx.notify();
+                    })),
+                )
+            })
             .child(icon("database", 20., p.link))
             .child(heading(name.clone()).truncate().flex_1().min_w_0())
             .when(!name.eq_ignore_ascii_case(manager.id()), |head| {
@@ -473,7 +501,7 @@ impl Pilot {
                                     .role(gpui::Role::Button)
                                     .tab_index(0)
                                     .aria_label(name.clone())
-                                    .h(px(34.))
+                                    .h(p.scale.control(34.))
                                     .px(px(6.))
                                     .cursor_pointer()
                                     .rounded(px(5.))
@@ -481,7 +509,7 @@ impl Pilot {
                                     .focus_visible(move |s| s.bg(p.selected))
                                     .gap(px(8.))
                                     .child(package_icon(&id, &name, 16.))
-                                    .child(div().truncate().text_size(px(13.)).child(name))
+                                    .child(div().truncate().text_size(text_px(13.)).child(name))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_package(manager, id.clone(), window, cx)
                                     })),
@@ -507,18 +535,23 @@ impl Pilot {
                     div()
                         .relative()
                         .flex_1()
-                        .min_h_0()
+                        .min_h(text_px(116.))
                         .child(list)
                         .vertical_scrollbar(&self.preferences.sources.scroll),
                 );
         }
         div()
             .h_full()
-            .w(px(if wide { 330. } else { 256. }))
+            .w(px(width))
             .flex_none()
             .border_l_1()
             .border_color(p.border)
-            .child(details.size_full())
+            .child(
+                details
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .id(format!("source-{}", source.name)),
+            )
     }
 
     fn buckets(&self) -> &[Bucket] {

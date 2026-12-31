@@ -85,7 +85,7 @@ impl Preferences {
 
 fn hint(text: impl Into<SharedString>, p: Palette) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .text_color(p.secondary)
         .child(text.into())
 }
@@ -93,7 +93,7 @@ fn hint(text: impl Into<SharedString>, p: Palette) -> Div {
 fn heading(text: impl Into<SharedString>) -> Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(15.))
+        .text_size(text_px(15.))
         .child(text.into())
 }
 
@@ -166,7 +166,7 @@ fn settings_body(content: Div, id: &'static str) -> AnyElement {
         .items_center()
         .child(
             content
-                .max_w(px(940.))
+                .max_w(text_px(940.))
                 .w_full()
                 .min_w_0()
                 .flex_none()
@@ -226,6 +226,9 @@ impl Pilot {
             });
         }
         Input::new(entity)
+            .text_size(text_px(14.))
+            .max_h(p.scale.control(34.))
+            .py(px(5.))
             .bg(if p.dark { p.base } else { p.canvas })
             .text_color(p.text)
             .border_color(p.border)
@@ -334,25 +337,40 @@ impl Pilot {
             Section::Acceleration => self.mirror_settings(window, cx),
             Section::Scoop => self.scoop_settings(window, cx),
         };
+        let capacity = self.layout(window).capacity();
+        let compact = capacity < if self.zh() { 425. } else { 530. };
         let bar = toolbar(p)
             .gap(px(6.))
-            .child(title(self.t("设置", "Settings")).mr(px(10.)))
+            .when(capacity >= 645., |bar| {
+                bar.child(title(self.t("设置", "Settings")).mr(px(10.)))
+            })
             .children(sections.into_iter().map(|(key, id, label)| {
-                button(
-                    format!("prefs-{id}"),
-                    label,
-                    if key == section {
-                        Kind::Selected
-                    } else {
-                        Kind::Quiet
-                    },
-                    p,
-                )
-                .control_id(format!("settings-{id}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.preferences.section(id);
-                    cx.notify();
-                }))
+                let active = key == section;
+                let glyph = match key {
+                    Section::General => "settings-2",
+                    Section::Managers => "boxes",
+                    Section::Downloads => "download",
+                    Section::Acceleration => "globe",
+                    Section::Scoop => "folder-open",
+                };
+                let control = if compact && !active {
+                    labelled(tool(format!("prefs-{id}"), glyph, p).size(px(38.)), label)
+                } else {
+                    button(
+                        format!("prefs-{id}"),
+                        label,
+                        if active { Kind::Selected } else { Kind::Quiet },
+                        p,
+                    )
+                    .when(compact, |s| s.child(icon(glyph, 17., p.link)))
+                };
+                control
+                    .aria_selected(active)
+                    .control_id(format!("settings-{id}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.preferences.section(id);
+                        cx.notify();
+                    }))
             }))
             .child(div().flex_1())
             .child(

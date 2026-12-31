@@ -1,6 +1,7 @@
 //! Shell integration on the GPUI foreground thread. Only native window
 //! messages cross the subclass boundary. The Pilot entity stays in GPUI.
-use crate::Pilot;
+use crate::{Pilot, TextScale};
+use ::windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
 use async_channel::Sender;
 use gpui::{Context, Window, WindowBackgroundAppearance};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -99,6 +100,7 @@ enum Event {
     Exit,
     ExplorerRestarted,
     Backdrop(bool),
+    TextScaleChanged,
 }
 
 thread_local! {
@@ -255,6 +257,8 @@ pub(crate) struct Native {
     subclassed: bool,
     mica: Cell<Option<bool>>,
     events: Sender<Event>,
+    text_settings: Option<UISettings>,
+    text_subscription: Option<i64>,
 }
 
 impl Native {
@@ -264,7 +268,32 @@ impl Native {
             _ => null_mut(),
         };
         let (events, rx) = async_channel::unbounded();
+        // GPUI's Windows backend applies display DPI, but its platform
+        // text_scale_factor() currently always returns 1. Subscribe before
+        // reading the initial value so an update during startup is not lost.
+        let text_settings = UISettings::new().ok();
+        let text_subscription = text_settings.as_ref().and_then(|settings| {
+            let tx = events.clone();
+            settings
+                .TextScaleFactorChanged(&TypedEventHandler::new(move |_, _| {
+                    // WinRT may invoke this on another thread. Read the latest
+                    // value on the foreground thread, where Pilot is owned.
+                    let _ = tx.try_send(Event::TextScaleChanged);
+                    Ok(())
+                }))
+                .ok()
+        });
+        if text_subscription.is_none() {
+            cx.observe_window_activation(window, |pilot, window, cx| {
+                if window.is_window_active() {
+                    pilot.refresh_text_scale(cx);
+                }
+            })
+            .detach();
+        }
         let mut native = Self {
+            text_settings,
+            text_subscription,
             hwnd,
             subclassed: false,
             mica: Cell::new(None),
@@ -293,6 +322,9 @@ impl Native {
                 }
                 match event {
                     Event::Show => show(hwnd),
+                    Event::TextScaleChanged => {
+                        let _ = pilot.update(cx, Pilot::refresh_text_scale);
+                    }
                     Event::Exit => {
                         let _ = cx.update(|window, cx| {
                             if pilot
@@ -324,6 +356,16 @@ impl Native {
         })
         .detach();
         native
+    }
+
+    #[cfg(feature = "ui-test")]
+    pub(crate) fn request_text_scale_refresh(&self) -> bool {
+        self.text_subscription.is_some() && self.events.try_send(Event::TextScaleChanged).is_ok()
+    }
+
+    pub(crate) fn text_scale(&self) -> Option<TextScale> {
+        let value = self.text_settings.as_ref()?.TextScaleFactor().ok()?;
+        Some(TextScale::new(value))
     }
 
     pub(crate) fn apply(&self, settings: &Settings, dark: bool, force_opaque: bool) {
@@ -405,6 +447,10 @@ fn show(hwnd: HWND) {
 
 impl Drop for Native {
     fn drop(&mut self) {
+        if let (Some(settings), Some(token)) = (&self.text_settings, self.text_subscription.take())
+        {
+            let _ = settings.RemoveTextScaleFactorChanged(token);
+        }
         if self.subclassed {
             detach(self.hwnd, TRAY_ID);
         }

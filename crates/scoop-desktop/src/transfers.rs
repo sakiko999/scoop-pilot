@@ -91,7 +91,7 @@ fn badge(name: &'static str, text: &'static str, color: Hsla) -> Div {
         .gap(px(5.))
         .flex_shrink_0()
         .whitespace_nowrap()
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .text_color(color)
         .child(icon(name, 14., color))
         .child(text)
@@ -110,7 +110,7 @@ fn empty(glyph: &'static str, title: &'static str, message: &'static str, p: Pal
         .child(icon(glyph, 32., p.muted))
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(text_px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
@@ -118,7 +118,7 @@ fn empty(glyph: &'static str, title: &'static str, message: &'static str, p: Pal
             el.child(
                 div()
                     .max_w(px(442.))
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .text_color(p.secondary)
                     .child(message),
             )

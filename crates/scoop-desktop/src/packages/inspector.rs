@@ -142,8 +142,8 @@ impl Pilot {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
+                    .text_size(text_px(12.5))
+                    .line_height(text_px(18.))
                     .child(Label::new(path).selectable(true)),
             )
     }
@@ -180,7 +180,7 @@ impl Pilot {
                         p,
                     )
                     .control_id(format!("target-{}", option.manager.id()))
-                    .h(px(30.))
+                    .h(p.scale.control(30.))
                     .px(px(10.))
                     .aria_selected(i == ix)
                     .when(option.installed.is_some(), |s| s.child(dot(p.success)))
@@ -231,7 +231,7 @@ impl Pilot {
                             .child(caption(self.t("注册表", "Registry"), p))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(text_px(12.))
                                     .child(Label::new(url).selectable(true)),
                             ),
                     )
@@ -249,7 +249,7 @@ impl Pilot {
         let heading = row()
             .px(px(16.))
             .gap(px(10.))
-            .h(px(70.))
+            .h(p.scale.extent(70., 45.))
             .w_full()
             .flex_none()
             .child(package_icon(&r.id, &r.name, 34.))
@@ -258,7 +258,7 @@ impl Pilot {
                     .min_w_0()
                     .flex_1()
                     .gap(px(2.))
-                    .child(title(r.name.clone()).truncate().text_size(px(17.)))
+                    .child(title(r.name.clone()).truncate().text_size(text_px(17.)))
                     .child(
                         row()
                             .gap(px(6.))
@@ -306,12 +306,12 @@ impl Pilot {
             .gap(px(13.))
             .px(px(17.))
             .pb(px(20.))
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .when(!r.description.is_empty(), |s| {
                 s.child(
                     div()
                         .text_color(p.secondary)
-                        .line_height(px(20.))
+                        .line_height(text_px(20.))
                         .child(Label::new(r.description.clone()).selectable(true)),
                 )
             })
@@ -328,7 +328,7 @@ impl Pilot {
                         div()
                             .flex_1()
                             .text_color(p.warning)
-                            .line_height(px(18.))
+                            .line_height(text_px(18.))
                             .child(warning),
                     ),
             );
@@ -379,8 +379,8 @@ impl Pilot {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
+                            .text_size(text_px(12.))
+                            .line_height(text_px(18.))
                             .text_color(p.secondary)
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
                             .child(Label::new(command.clone()).selectable(true)),
@@ -403,12 +403,12 @@ impl Pilot {
                 .w_full()
                 .min_h(px(24.))
                 .gap(px(7.))
-                .child(caption(label, p).min_w(px(if zh { 72. } else { 81. })))
+                .child(caption(label, p).min_w(text_px(if zh { 72. } else { 81. })))
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .line_height(px(19.))
+                        .line_height(text_px(19.))
                         .child(Label::new(value).selectable(true)),
                 )
         };
@@ -551,7 +551,7 @@ impl Pilot {
                     choices = choices.child(
                         button(("switch", i), version.clone(), Kind::Quiet, p)
                             .justify_between()
-                            .h(px(28.))
+                            .h(p.scale.control(28.))
                             .child(icon("rotate-ccw-clock", 14., p.secondary))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(r) = this.library.index.find(&key)

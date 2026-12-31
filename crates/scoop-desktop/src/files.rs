@@ -569,7 +569,7 @@ impl Pilot {
             .h(height)
             .bg(p.canvas)
             .text_color(p.text)
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .rounded(px(12.))
             .border_1()
             .border_color(p.border)
@@ -601,7 +601,7 @@ impl Pilot {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(text_px(12.))
                     .text_color(if stale { p.warning } else { p.secondary })
                     .child(if stale {
                         self.t(
@@ -655,7 +655,7 @@ impl Pilot {
                 div()
                     .max_w(px(270.))
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(text_px(12.))
                     .text_color(if available { p.link } else { p.secondary })
                     .child(detail.to_owned()),
             )

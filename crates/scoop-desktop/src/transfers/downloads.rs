@@ -106,7 +106,7 @@ impl Pilot {
                 .flex_none()
                 .px(px(16.))
                 .gap(px(9.))
-                .text_size(px(13.))
+                .text_size(text_px(13.))
                 .text_color(p.secondary)
                 .child(self.t("本次会话", "This session"))
                 .child(caption(list.len().to_string(), p));
@@ -340,7 +340,7 @@ impl Pilot {
                         div()
                             .id("transfer-filename")
                             .role(Role::Heading)
-                            .text_size(px(18.))
+                            .text_size(text_px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1()
                             .min_w_0()
@@ -353,7 +353,7 @@ impl Pilot {
             .child(labelled(
                 div()
                     .id("transfer-info")
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .text_color(p.secondary)
                     .truncate()
                     .child(identity.clone()),
@@ -369,7 +369,7 @@ impl Pilot {
             .gap(px(8.))
             .child(
                 row()
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .text_color(p.secondary)
                     .child(progress_text(progress, unknown))
                     .child(spacer())
@@ -422,7 +422,7 @@ impl Pilot {
                             div()
                                 .text_color(p.link)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(if compact { 14. } else { 17. }))
+                                .text_size(text_px(if compact { 14. } else { 17. }))
                                 .child(rate(readings.speed)),
                         )
                     }),
@@ -436,7 +436,7 @@ impl Pilot {
                 .child(caption(label, p))
                 .child(
                     div()
-                        .text_size(px(if compact { 13. } else { 15. }))
+                        .text_size(text_px(if compact { 13. } else { 15. }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
                         .child(text),

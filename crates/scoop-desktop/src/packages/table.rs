@@ -9,22 +9,51 @@ struct Columns {
     source: f32,
     status: f32,
     extra: bool,
+    stacked: bool,
+    cache: f32,
+    updated: f32,
 }
 
 impl Columns {
-    fn new(width: f32, extended: bool) -> Self {
-        let extra = extended && width >= 836.;
-        let inner = (width - 54. - if extra { 182. } else { 0. }).max(0.);
-        let status = (inner * 0.14).clamp(105., 168.);
-        let source = (inner * 0.196).clamp(112., 255.);
-        let version = ((inner - status - source) * 0.25).max(80.);
-        let name = (inner - status - source - version * 2.).max(65.);
+    fn new(width: f32, extended: bool, scale: crate::TextScale) -> Self {
+        let available = (width - 54.).max(0.);
+        let capacity = scale.capacity(available);
+        let extra = extended && capacity >= 782.;
+        let stacked = capacity < 555.;
+        let cache = if extra { scale.scaled(79.) } else { 0. };
+        let updated = if extra { scale.scaled(103.) } else { 0. };
+        let inner = available - cache - updated;
+        let (name, version, source, status) = if stacked {
+            // Two lines share the same checkbox and hitbox. Keep the package
+            // and manager together, then show the version transition and status.
+            let source = (inner * 0.32).min(scale.scaled(155.));
+            let status = (inner * 0.35).min(scale.scaled(162.));
+            (
+                inner - source,
+                ((inner - status - 24.) / 2.).max(0.),
+                source,
+                status,
+            )
+        } else {
+            let status = (inner * 0.14).clamp(scale.scaled(105.), scale.scaled(168.));
+            let source = (inner * 0.196).clamp(scale.scaled(112.), scale.scaled(255.));
+            let version = ((inner - status - source) * 0.25).max(scale.scaled(80.));
+            (
+                inner - status - source - version * 2.,
+                version,
+                source,
+                status,
+            )
+        };
         Self {
             name,
             version,
             source,
             status,
             extra,
+            stacked,
+            cache,
+            updated,
         }
     }
     fn width(self, by: Sort) -> f32 {
@@ -33,8 +62,8 @@ impl Columns {
             Sort::Installed | Sort::Latest => self.version,
             Sort::Status => self.status,
             Sort::Source => self.source,
-            Sort::Updated => 103.,
-            Sort::Size => 79.,
+            Sort::Updated => self.updated,
+            Sort::Size => self.cache,
         }
     }
     fn cell(self, by: Sort) -> Div {
@@ -74,8 +103,8 @@ pub(super) fn manager_tag(manager: ManagerId, p: Palette) -> Div {
         .text_color(hue)
         .px(px(5.))
         .flex_none()
-        .text_size(px(11.5))
-        .line_height(px(19.))
+        .text_size(text_px(11.5))
+        .line_height(text_px(19.))
         .font_weight(FontWeight::MEDIUM)
         .child(manager.name())
 }
@@ -133,6 +162,20 @@ fn checkbox(
         )
 }
 
+impl Sort {
+    pub(super) fn options(zh: bool) -> [(Self, &'static str); 7] {
+        [
+            (Self::Name, if zh { "名称" } else { "Name" }),
+            (Self::Installed, if zh { "当前版本" } else { "Installed" }),
+            (Self::Latest, if zh { "最新版本" } else { "Latest" }),
+            (Self::Source, if zh { "来源" } else { "Source" }),
+            (Self::Size, if zh { "缓存" } else { "Cache" }),
+            (Self::Updated, if zh { "更新日期" } else { "Modified" }),
+            (Self::Status, if zh { "状态" } else { "Status" }),
+        ]
+    }
+}
+
 impl Pilot {
     fn table_header(&self, c: Columns, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
@@ -142,7 +185,7 @@ impl Pilot {
         let mut head = row()
             .w_full()
             .flex_none()
-            .h(px(35.))
+            .h(p.scale.control(35.))
             .bg(p.inset)
             .border_b_1()
             .border_color(p.border)
@@ -163,15 +206,36 @@ impl Pilot {
                     cx.notify()
                 })),
             );
-        for (by, label) in [
-            (Sort::Name, self.t("名称", "Name")),
-            (Sort::Installed, self.t("当前版本", "Installed")),
-            (Sort::Latest, self.t("最新版本", "Latest")),
-            (Sort::Source, self.t("来源", "Source")),
-            (Sort::Size, self.t("缓存", "Cache")),
-            (Sort::Updated, self.t("更新日期", "Modified")),
-            (Sort::Status, self.t("状态", "Status")),
-        ] {
+        let options = Sort::options(self.zh());
+        if c.stacked {
+            let (_, label) = options
+                .iter()
+                .find(|(by, _)| *by == lib.filters.sort)
+                .copied()
+                .unwrap_or(options[0]);
+            return head.child(
+                button("sort-list", "", Kind::Quiet, p)
+                    .control_id("sort-list")
+                    .px(px(4.))
+                    .text_color(p.secondary)
+                    .child(self.t("排序", "Sort by"))
+                    .child(label)
+                    .child(icon(
+                        if lib.filters.desc {
+                            "arrow-down"
+                        } else {
+                            "arrow-up"
+                        },
+                        14.,
+                        p.secondary,
+                    ))
+                    .child(icon("chevron-down", 14., p.secondary))
+                    .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                        this.show_menu(menu::Popup::Sort, e.position(), w, cx)
+                    })),
+            );
+        }
+        for (by, label) in options {
             if !c.extra && matches!(by, Sort::Size | Sort::Updated) {
                 continue;
             }
@@ -185,7 +249,7 @@ impl Pilot {
                     .control_id(format!("sort-{by:?}"))
                     .tab_index(0)
                     .text_color(fg)
-                    .text_size(px(12.5))
+                    .text_size(text_px(12.5))
                     .gap(px(3.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.hover))
@@ -210,7 +274,7 @@ impl Pilot {
         }
         head
     }
-    fn group_header(&self, g: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn group_header(&self, g: usize, c: Columns, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let lib = &self.library;
         let section = &lib.listing.groups[g];
         let hidden = lib.collapsed.contains(&section.key);
@@ -233,7 +297,7 @@ impl Pilot {
             .aria_expanded(!hidden)
             .control_id(format!("section-{}", section.key))
             .w_full()
-            .h(self.row_height())
+            .h(self.row_height(c))
             .px(px(13.))
             .gap(px(9.))
             .bg(p.inset)
@@ -258,7 +322,7 @@ impl Pilot {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .child(label),
             )
             .child(caption(sum, p))
@@ -282,11 +346,11 @@ impl Pilot {
         row()
             .id(("installation", ix * 1024 + slot))
             .w_full()
-            .h(self.row_height())
+            .h(self.row_height(c))
             .bg(p.inset)
             .border_b_1()
             .border_color(p.divider)
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .text_color(p.secondary)
             .pl(px(44.))
             .pr(px(13.))
@@ -315,8 +379,14 @@ impl Pilot {
             })
             .into_any_element()
     }
-    fn row_height(&self) -> Pixels {
-        px(if self.settings.compact { 32. } else { 40. })
+    fn row_height(&self, c: Columns) -> Pixels {
+        if c.stacked {
+            self.text_scale
+                .extent(if self.settings.compact { 51. } else { 59. }, 43.)
+        } else {
+            self.text_scale
+                .control(if self.settings.compact { 32. } else { 40. })
+        }
     }
     fn data_row(&self, ix: usize, c: Columns, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let lib = &self.library;
@@ -353,13 +423,13 @@ impl Pilot {
                     .truncate()
                     .child(r.name.clone()),
             )
-            .when(r.global && c.name > 185., |s| {
+            .when(r.global && p.scale.capacity(c.name) > 185., |s| {
                 s.child(
                     caption(self.t("全局", "Global"), p)
                         .flex_none()
                         .bg(p.hover)
                         .rounded(px(3.))
-                        .text_size(px(11.))
+                        .text_size(text_px(11.))
                         .px(px(4.)),
                 )
             })
@@ -381,8 +451,8 @@ impl Pilot {
                         button("instances", format!("×{count}"), Kind::Selected, p)
                             .px(px(4.))
                             .gap_0()
-                            .h(px(22.))
-                            .text_size(px(11.))
+                            .h(p.scale.extent(22., 17.))
+                            .text_size(text_px(11.))
                             .aria_expanded(expanded)
                             .child(icon(
                                 if expanded {
@@ -446,11 +516,11 @@ impl Pilot {
             .aria_selected(focused || marked)
             .control_id(format!("row-{}-{}", r.manager.id(), r.id))
             .w_full()
-            .h(self.row_height())
+            .h(self.row_height(c))
             .border_b_1()
             .border_color(p.divider)
             .bg(active)
-            .text_size(px(13.5))
+            .text_size(text_px(13.5))
             .cursor_pointer()
             .when(!focused, |s| {
                 s.hover(move |s| s.bg(if marked { p.selected } else { p.hover }))
@@ -478,30 +548,56 @@ impl Pilot {
                     cx.notify();
                 })),
             )
-            .child(name)
-            .child(current)
-            .child(
-                c.cell(Sort::Latest)
+            .map(|s| {
+                let latest = c
+                    .cell(Sort::Latest)
                     .text_color(if r.status == Status::Update {
                         p.link
                     } else {
                         p.secondary
                     })
-                    .child(version(&r.latest)),
-            )
-            .child(source)
-            .when(c.extra, |s| {
-                s.child(c.cell(Sort::Size).child(caption(
-                    if r.size > 0 {
-                        catalog::bytes(r.size)
-                    } else {
-                        "—".into()
-                    },
-                    p,
-                )))
-                .child(c.cell(Sort::Updated).child(caption(date(r.updated), p)))
+                    .child(version(&r.latest));
+                if c.stacked {
+                    s.child(
+                        col()
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(3.))
+                            .child(row().flex_1().min_h_0().child(name).child(source))
+                            .child(
+                                row()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(current)
+                                    .child(div().w(px(24.)).flex_none().child(icon(
+                                        "arrow-right",
+                                        14.,
+                                        p.muted,
+                                    )))
+                                    .child(latest)
+                                    .child(status),
+                            ),
+                    )
+                } else {
+                    s.child(name)
+                        .child(current)
+                        .child(latest)
+                        .child(source)
+                        .when(c.extra, |s| {
+                            s.child(c.cell(Sort::Size).child(caption(
+                                if r.size > 0 {
+                                    catalog::bytes(r.size)
+                                } else {
+                                    "—".into()
+                                },
+                                p,
+                            )))
+                            .child(c.cell(Sort::Updated).child(caption(date(r.updated), p)))
+                        })
+                        .child(status)
+                }
             })
-            .child(status)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
@@ -530,7 +626,7 @@ impl Pilot {
     fn package_line(&self, n: usize, c: Columns, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette(cx);
         match self.library.lines[n] {
-            Line::Group(g) => self.group_header(g, p, cx),
+            Line::Group(g) => self.group_header(g, c, p, cx),
             Line::Entry(ix) => self.data_row(ix, c, p, cx),
             Line::Installation(ix, slot) => self.installation(ix, slot, c, p, cx),
         }
@@ -539,7 +635,7 @@ impl Pilot {
     pub(super) fn package_table(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let lib = &self.library;
-        let c = Columns::new(width, lib.saved.extended);
+        let c = Columns::new(width, lib.saved.extended, p.scale);
         let head = self.table_header(c, cx);
         let list = uniform_list(
             "packages-list",
@@ -566,4 +662,37 @@ impl Pilot {
 }
 fn related_count(lib: &Workspace, i: usize) -> usize {
     lib.listing.related.get(&i).map_or(1, Vec::len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Columns, Sort};
+    use crate::TextScale;
+
+    #[test]
+    fn every_row_fits_its_viewport_at_intermediate_text_scales() {
+        for percent in 100..=225 {
+            let scale = TextScale::new(f64::from(percent) / 100.);
+            for width in (560..=2000).step_by(13).map(|x| x as f32) {
+                for extended in [false, true] {
+                    let c = Columns::new(width, extended, scale);
+                    let inner = width - 54.;
+                    if c.stacked {
+                        assert!(!c.extra);
+                        assert!((c.name + c.source - inner).abs() < 0.01);
+                        assert!((c.version * 2. + c.status + 24. - inner).abs() < 0.01);
+                    } else {
+                        let total: f32 = Sort::options(true)
+                            .into_iter()
+                            .map(|(by, _)| c.width(by))
+                            .sum();
+                        assert!((total - inner).abs() < 0.01);
+                    }
+                    assert!(c.name >= scale.scaled(130.));
+                    assert!(c.version >= scale.scaled(60.));
+                    assert!(c.source >= scale.scaled(70.));
+                }
+            }
+        }
+    }
 }

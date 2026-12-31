@@ -1,5 +1,8 @@
 //! Test the same platform renderer, hitboxes, keyboard bindings, and controls
 //! as the application. Compiled only into the optional test binary.
+#[cfg(windows)]
+mod dpi;
+mod scaling;
 mod scenarios;
 pub(super) mod scoop;
 use crate::{Dialog, Page, Pilot, View, diagnostics};
@@ -82,7 +85,7 @@ impl Walkthrough<'_> {
         diagnostics(format!("Captured {name} ({width} × {height})"));
         image.save(self.dir.join(format!("{name}.png")))?;
         ensure!(
-            width >= 740 && height >= 500,
+            width >= 620 && height >= 380,
             "unexpected viewport {width} x {height}"
         );
         let sample = image
@@ -196,6 +199,13 @@ impl Walkthrough<'_> {
         if !self.update(|app, _, _| app.demo)? {
             return self.scoop_lifecycle().await;
         }
+        let viewport = self.cx.update(|w, _| w.viewport_size())?;
+        self.scaling().await?;
+        if std::env::args_os().any(|arg| arg == "--test-scaling") {
+            return Ok(());
+        }
+        self.viewport(viewport.width.into(), viewport.height.into())
+            .await?;
         self.update(|app, _, cx| {
             assert!(app.demo && app.engine.is_none());
             app.configure(

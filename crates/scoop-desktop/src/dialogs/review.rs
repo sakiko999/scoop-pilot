@@ -101,7 +101,7 @@ impl Pilot {
                     return row()
                         .w_full()
                         .gap(px(10.))
-                        .h(px(36.))
+                        .h(p.scale.control(36.))
                         .px(px(10.))
                         .when(n % 2 == 1, |r| r.bg(p.inset))
                         .child(labelled(
@@ -185,7 +185,7 @@ impl Pilot {
                             p,
                         )
                         .text_color(p.link)
-                        .h(px(27.))
+                        .h(p.scale.control(27.))
                         .control_id("commands")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(Dialog::Review(r)) = &mut this.dialog {
@@ -208,7 +208,13 @@ impl Pilot {
                     .text_color(p.warning)
                     .gap(px(9.))
                     .child(icon("triangle-alert", 15., p.warning).mt(px(2.)))
-                    .child(div().flex_1().min_w_0().line_height(px(19.)).child(warning)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(text_px(19.))
+                            .child(warning),
+                    ),
             );
         }
         body
@@ -259,7 +265,7 @@ impl Pilot {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .line_height(px(19.))
+                            .line_height(text_px(19.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(target),
                     )
@@ -275,7 +281,7 @@ impl Pilot {
             item = item.child(
                 row()
                     .gap(px(9.))
-                    .text_size(px(12.5))
+                    .text_size(text_px(12.5))
                     .when_some(prior, |s, v| s.child(v.to_owned()))
                     .when(prior.is_some() && dest.is_some(), |s| {
                         s.child(icon("arrow-right", 14., p.muted))
@@ -289,16 +295,13 @@ impl Pilot {
             .as_ref()
             .and_then(|s| s.location.as_ref())
         {
-            item = item.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.secondary)
-                    .child(format!(
-                        "{}  ·  {}",
-                        self.t("安装位置", "Location"),
-                        location.display()
-                    )),
-            );
+            item = item.child(div().text_size(text_px(12.)).text_color(p.secondary).child(
+                format!(
+                    "{}  ·  {}",
+                    self.t("安装位置", "Location"),
+                    location.display()
+                ),
+            ));
         }
         if let Some(inst) = self
             .inventories
@@ -308,8 +311,8 @@ impl Pilot {
         {
             item = item.child(
                 div()
-                    .line_height(px(18.))
-                    .text_size(px(12.))
+                    .line_height(text_px(18.))
+                    .text_size(text_px(12.))
                     .text_color(p.secondary)
                     .child(format!(
                         "{}  ·  {}\n{}  ·  {}",
@@ -353,8 +356,8 @@ impl Pilot {
                             .flex_1()
                             .min_w_0()
                             .text_color(p.secondary)
-                            .text_size(px(12.))
-                            .line_height(px(18.))
+                            .text_size(text_px(12.))
+                            .line_height(text_px(18.))
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
                             .child(Label::new(cmd.clone()).selectable(true)),
                     )

@@ -1,5 +1,7 @@
 //! Shared typography, colors and controls. All icons are embedded, including
 //! the brand icons used by rows that come from an untrusted package source.
+use crate::scale::TextScale;
+pub(crate) use crate::scale::text_px;
 use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
 use rust_embed::RustEmbed;
@@ -30,6 +32,7 @@ impl AssetSource for Assets {
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    pub scale: TextScale,
     pub dark: bool,
     pub base: Hsla,
     pub canvas: Hsla,
@@ -50,9 +53,10 @@ pub struct Palette {
     pub on_accent: Hsla,
 }
 impl Palette {
-    pub fn new(dark: bool) -> Self {
+    pub fn new(scale: TextScale, dark: bool) -> Self {
         let c = |day, night| -> Hsla { rgb(if dark { night } else { day }).into() };
         Self {
+            scale,
             dark,
             base: c(0xf3f6fa, 0x1c2024),
             canvas: c(0xffffff, 0x24282d),
@@ -127,7 +131,7 @@ pub fn button(
         .tab_index(0)
         .justify_center()
         .flex_shrink_0()
-        .h(px(32.))
+        .h(p.scale.control(32.))
         .px(px(12.))
         .gap(px(6.))
         .rounded(px(6.))
@@ -135,7 +139,7 @@ pub fn button(
         .border_color(stroke)
         .bg(bg)
         .text_color(fg)
-        .text_size(px(13.))
+        .text_size(text_px(13.))
         .whitespace_nowrap()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
@@ -159,7 +163,9 @@ pub fn labelled(button: Stateful<Div>, name: impl Into<SharedString>) -> Statefu
 pub fn toolbar(p: Palette) -> Div {
     row()
         .flex_shrink_0()
-        .h(px(60.))
+        .min_h(p.scale.control(60.))
+        .py(px(8.))
+        .flex_wrap()
         .px(px(18.))
         .gap(px(8.))
         .border_b_1()
@@ -167,7 +173,7 @@ pub fn toolbar(p: Palette) -> Div {
 }
 pub fn title(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(19.))
+        .text_size(text_px(19.))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .child(text.into())
@@ -180,7 +186,7 @@ pub fn dot(color: Hsla) -> Div {
 }
 pub fn caption(t: impl Into<SharedString>, p: Palette) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .text_color(p.muted)
         .truncate()
         .child(t.into())

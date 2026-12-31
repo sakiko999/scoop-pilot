@@ -235,10 +235,18 @@ impl Workspace {
     fn menu_disabled(&self, package: &Row) -> bool {
         self.active.contains(&package.key)
     }
+    fn focused_line(&self) -> Option<usize> {
+        let ix = self.focused_index()?;
+        self.lines.iter().position(|l| *l == Line::Entry(ix))
+    }
+    pub(crate) fn reveal_focus(&self) {
+        if let Some(position) = self.focused_line() {
+            self.scroll
+                .scroll_to_item(position, ScrollStrategy::Nearest);
+        }
+    }
     fn move_to(&mut self, key: &str, shift: bool) {
-        let current = self
-            .focused_index()
-            .and_then(|i| self.lines.iter().position(|l| *l == Line::Entry(i)));
+        let current = self.focused_line();
         let len = self.lines.len();
         let is_row = |&i: &usize| matches!(self.lines[i], Line::Entry(_));
         let found = match key {
@@ -376,13 +384,16 @@ impl Pilot {
     }
 
     pub(super) fn packages_page(&self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let width = f32::from(w.viewport_size().width) - 79.;
+        let layout = self.layout(w);
+        let width = layout.content;
         let inspector = self
             .library
             .focused_index()
             .filter(|_| self.settings.inspector);
-        let overlay = width < 965.;
-        let side = (width * 0.296).clamp(328., 420.);
+        let overlay = layout.capacity() < 965.;
+        let side = (width * 0.296)
+            .clamp(layout.scale.scaled(328.), layout.scale.scaled(420.))
+            .min(width);
         let table_width = if inspector.is_some() && !overlay {
             width - side
         } else {
@@ -430,9 +441,9 @@ impl Pilot {
             });
         col()
             .size_full()
-            .child(self.package_toolbar(width, cx))
+            .child(self.package_toolbar(layout.capacity(), cx))
             .children(self.feedback(cx))
-            .children(self.batch_toolbar(width, cx))
+            .children(self.batch_toolbar(layout.capacity(), cx))
             .child(area)
             .into_any_element()
     }

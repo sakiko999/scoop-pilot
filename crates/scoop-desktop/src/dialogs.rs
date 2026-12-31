@@ -70,6 +70,15 @@ fn needs_review(requests: &[Request]) -> bool {
             .iter()
             .any(|r| catalog::destructive(r) || catalog::notice(r, true).is_some())
 }
+#[cfg(any(windows, feature = "ui-test"))]
+impl Dialog {
+    pub(crate) fn remeasure(&self) {
+        if let Self::Review(review) = self {
+            review.scroll.remeasure();
+        }
+    }
+}
+
 impl Pilot {
     pub(crate) fn open_url(&mut self, url: &str, cx: &mut Context<Self>) {
         if let Some(url) = scoop_engine::web_address(url) {
@@ -387,7 +396,7 @@ impl Pilot {
                         .rounded(px(7.))
                         .bg(p.inset)
                         .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
-                        .line_height(px(20.))
+                        .line_height(text_px(20.))
                         .child(Label::new(text.clone()).selectable(true)),
                 );
                 let height = (text.lines().count() as f32 * 22. + 175.).clamp(280., 650.);
@@ -445,6 +454,7 @@ impl Pilot {
                 .into_any_element()
         };
         let width = if height < 240. { 435. } else { 635. };
+        let short = w.viewport_size().height < p.scale.control(500.);
         let close = if confirm {
             self.t("取消", "Cancel")
         } else {
@@ -456,7 +466,7 @@ impl Pilot {
             .border_t_1()
             .border_color(p.divider)
             .px(px(20.))
-            .h(px(67.));
+            .h(p.scale.control(if short { 49. } else { 67. }));
         if let Dialog::Text {
             text,
             loading: None,
@@ -497,14 +507,17 @@ impl Pilot {
             .shadow_lg()
             .rounded(px(12.))
             .overflow_hidden()
-            .w((w.viewport_size().width - px(46.)).min(px(width)))
-            .h((w.viewport_size().height - px(54.)).min(px(height)))
+            .w((w.viewport_size().width - px(32.)).min(p.scale.extent(width, width - 102.)))
+            .h(
+                (w.viewport_size().height - px(if short { 20. } else { 54. }))
+                    .min(p.scale.extent(height, height - 54.)),
+            )
             .child(
                 row()
                     .gap(px(9.))
                     .px(px(20.))
                     .flex_none()
-                    .h(px(61.))
+                    .h(p.scale.extent(if short { 46. } else { 61. }, 28.))
                     .child(title(name).min_w_0().truncate())
                     .when(self.demo && confirm, |s| {
                         s.child(caption(self.t("交互预览", "Preview"), p).text_color(p.link))
@@ -534,7 +547,7 @@ impl Pilot {
                 .occlude()
                 .bg(black().opacity(0.34))
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(text_px(13.))
                 .child(self.dialog_card(d, w, cx)),
         )
     }

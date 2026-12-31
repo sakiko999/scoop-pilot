@@ -34,6 +34,18 @@ const expected = live ? ['scoop-installed', 'scoop-log'] : [
   'targets',
   'tasks',
   'tools-updates',
+  'text-150',
+  'text-225',
+  'text-review',
+  'text-menu',
+  'text-inspector',
+  'text-small',
+  'text-settings',
+  'text-sources',
+  'text-source-details',
+  'text-cache',
+  'text-about',
+  ...(process.platform === 'win32' ? ['dpi-120', 'dpi-144', 'dpi-192'] : []),
 ]
 await mkdir(output, { recursive: true })
 const diagnostics = join(output, live ? 'gpui-scoop.log' : 'gpui.log')

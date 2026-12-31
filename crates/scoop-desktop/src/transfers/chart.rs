@@ -4,7 +4,7 @@ use super::telemetry::{Series, rate};
 use crate::{
     Pilot,
     catalog::bytes,
-    ui::{ControlId, Palette, col, row},
+    ui::{ControlId, Palette, col, row, text_px},
 };
 use gpui::{
     AccessibleAction, AnyElement, Bounds, CursorStyle, FocusHandle, FontWeight, KeyDownEvent,
@@ -191,12 +191,12 @@ impl Chart {
                     .py(px(7.))
                     .gap(px(2.))
                     .text_color(p.secondary)
-                    .text_size(px(11.))
+                    .text_size(text_px(11.))
                     .child(div().truncate().child(format!("{time} · {downloaded}")))
                     .child(
                         div()
                             .text_color(p.text)
-                            .text_size(px(13.))
+                            .text_size(text_px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(value_text),
                     )
@@ -209,8 +209,8 @@ impl Chart {
             .flex_1()
             .min_h(px(130.))
             .gap(px(10.))
-            .text_size(px(11.5))
-            .line_height(px(16.))
+            .text_size(text_px(11.5))
+            .line_height(text_px(16.))
             .text_color(p.muted)
             .child(
                 col()

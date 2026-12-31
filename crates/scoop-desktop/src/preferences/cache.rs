@@ -102,7 +102,11 @@ impl Pilot {
     pub(crate) fn cache_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette(cx);
         let manager = ManagerId::Scoop;
-        let bar = toolbar(p).child(title(self.t("缓存", "Cache")).mr(px(8.)));
+        let capacity = self.layout(window).capacity();
+        let columns = CacheColumns::new(capacity);
+        let bar = toolbar(p).when(capacity >= 410., |bar| {
+            bar.child(title(self.t("缓存", "Cache")).mr(px(8.)))
+        });
         let Some(catalog) = self
             .catalog
             .clone()
@@ -138,13 +142,14 @@ impl Pilot {
         self.preferences.cache.update(&catalog, &self.query);
         let cache = &self.preferences.cache;
         let old = cache.view.old;
-        let show_date = window.viewport_size().width >= px(920.);
-        let show_count = window.viewport_size().width >= px(840.);
+        let show_count = capacity >= 760.;
         let query = !cache.view.query.trim().is_empty();
         let size = cache.visible.len();
         let count = cache.selected.len();
         let selected_bytes = cache.selected.iter().map(|file| file.size).sum();
-        let select_label = if query {
+        let select_label = if capacity < 455. {
+            self.t("全选", "Select all")
+        } else if query {
             self.t("全选搜索结果", "Select matches")
         } else if old {
             self.t("全选旧版本", "Select old files")
@@ -195,7 +200,7 @@ impl Pilot {
                 )
             })
             .child(spacer())
-            .when(count == 0 || show_count, |r| {
+            .when((count == 0 && capacity >= 570.) || show_count, |r| {
                 r.child(caption(
                     format!(
                         "{size} {} · {}",
@@ -205,7 +210,7 @@ impl Pilot {
                     p,
                 ))
             })
-            .when(count > 0, |r| {
+            .when(count > 0 && capacity >= 575., |r| {
                 r.child(
                     hint(
                         format!(
@@ -230,7 +235,11 @@ impl Pilot {
             } else {
                 button(
                     "delete-cache",
-                    self.t("删除所选", "Delete selected"),
+                    if capacity < 575. {
+                        format!("{} ({count})", self.t("删除", "Delete"))
+                    } else {
+                        self.t("删除所选", "Delete selected").to_owned()
+                    },
                     Kind::Danger,
                     p,
                 )
@@ -268,7 +277,7 @@ impl Pilot {
                 .into_any_element();
         }
         let mut head = row()
-            .h(px(36.))
+            .h(p.scale.control(36.))
             .flex_none()
             .bg(p.inset)
             .px(px(14.))
@@ -285,7 +294,7 @@ impl Pilot {
                         cx.notify();
                     })),
             );
-        let mut columns = row().flex_1().min_w_0().gap(px(14.));
+        let mut headings = row().flex_1().min_w_0().gap(px(14.));
         for (by, name) in [
             (By::App, self.t("软件包", "Package")),
             (By::Version, self.t("版本", "Version")),
@@ -293,11 +302,12 @@ impl Pilot {
             (By::Modified, self.t("修改时间", "Modified")),
             (By::Size, self.t("大小", "Size")),
         ] {
-            if by == By::Modified && !show_date {
+            if !columns.show(by) {
                 continue;
             }
             let sorted = cache.view.by == by;
-            let cell = cache_column(by)
+            let cell = columns
+                .cell(by)
                 .id(format!("cache-sort-{by:?}"))
                 .role(gpui::Role::Button)
                 .tab_index(0)
@@ -305,7 +315,7 @@ impl Pilot {
                 .h_full()
                 .cursor_pointer()
                 .gap(px(4.))
-                .text_size(px(12.))
+                .text_size(text_px(12.))
                 .text_color(if sorted { p.text } else { p.secondary })
                 .hover(move |s| s.text_color(p.link))
                 .focus_visible(move |s| s.bg(p.selected))
@@ -327,9 +337,9 @@ impl Pilot {
                     model.dirty = true;
                     cx.notify();
                 }));
-            columns = columns.child(cell);
+            headings = headings.child(cell);
         }
-        head = head.child(columns).child(div().w(px(30.)).flex_none());
+        head = head.child(headings).child(div().w(px(30.)).flex_none());
         let indices = cache.visible.clone();
         let list = uniform_list(
             "cache-list",
@@ -338,7 +348,7 @@ impl Pilot {
                 range
                     .map(|index| {
                         let i = indices[index];
-                        this.cache_entry(i, &catalog.cache[i], show_date, cx)
+                        this.cache_entry(i, &catalog.cache[i], columns, cx)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -364,7 +374,7 @@ impl Pilot {
         &self,
         index: usize,
         file: &CacheFile,
-        show_date: bool,
+        columns: CacheColumns,
         cx: &Context<Self>,
     ) -> Div {
         let p = self.palette(cx);
@@ -387,30 +397,54 @@ impl Pilot {
             .id(("cache-file", index))
             .control_id(format!("cache-file-{}", file.file))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .child(
-                cache_column(By::App)
+                columns
+                    .cell(By::App)
                     .gap(px(8.))
                     .child(package_icon(&file.app, &file.app, 18.))
                     .child(
-                        div()
-                            .truncate()
+                        col()
                             .flex_1()
                             .min_w_0()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(file.app.clone()),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(file.app.clone()),
+                            )
+                            .when(columns.stacked, |s| {
+                                s.child(caption(file.version.clone(), p))
+                            }),
                     ),
             )
-            .child(cache_column(By::Version).child(div().truncate().child(file.version.clone())))
-            .child(cache_column(By::File).child(div().truncate().child(file.file.clone())))
-            .when(show_date, |r| {
+            .when(columns.show(By::Version), |r| {
                 r.child(
-                    cache_column(By::Modified)
+                    columns
+                        .cell(By::Version)
+                        .child(div().truncate().child(file.version.clone())),
+                )
+            })
+            .when(columns.show(By::File), |r| {
+                r.child(
+                    columns
+                        .cell(By::File)
+                        .child(div().truncate().child(file.file.clone())),
+                )
+            })
+            .when(columns.show(By::Modified), |r| {
+                r.child(
+                    columns
+                        .cell(By::Modified)
                         .text_color(p.secondary)
                         .child(date(file.modified)),
                 )
             })
-            .child(cache_column(By::Size).child(bytes(file.size)))
+            .child(
+                columns
+                    .cell(By::Size)
+                    .child(div().truncate().child(bytes(file.size))),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.preferences.cache.toggle(&choice);
                 cx.notify();
@@ -433,7 +467,12 @@ impl Pilot {
         }));
         row()
             .w_full()
-            .h(px(if self.settings.compact { 33. } else { 42. }))
+            .h(if columns.stacked {
+                p.scale.extent(55., 40.)
+            } else {
+                p.scale
+                    .control(if self.settings.compact { 33. } else { 42. })
+            })
             .flex_none()
             .gap(px(10.))
             .px(px(14.))
@@ -447,14 +486,39 @@ impl Pilot {
     }
 }
 
-fn cache_column(column: By) -> Div {
-    let row = row().min_w_0().overflow_hidden();
-    match column {
-        By::App => row.w(px(164.)).flex_none(),
-        By::Version => row.w(px(109.)).flex_none(),
-        By::File => row.flex_1(),
-        By::Modified => row.w(px(100.)).flex_none(),
-        By::Size => row.w(px(84.)).flex_none().justify_end(),
+#[derive(Clone, Copy)]
+struct CacheColumns {
+    stacked: bool,
+    file: bool,
+    date: bool,
+}
+
+impl CacheColumns {
+    fn new(capacity: f32) -> Self {
+        Self {
+            stacked: capacity < 415.,
+            file: capacity >= 615.,
+            date: capacity >= 840.,
+        }
+    }
+    fn show(self, by: By) -> bool {
+        match by {
+            By::Version => !self.stacked,
+            By::File => self.file,
+            By::Modified => self.date,
+            _ => true,
+        }
+    }
+    fn cell(self, column: By) -> Div {
+        let row = row().min_w_0().overflow_hidden();
+        match column {
+            By::App if !self.file => row.flex_1(),
+            By::App => row.w(text_px(164.)).flex_none(),
+            By::Version => row.w(text_px(109.)).flex_none(),
+            By::File => row.flex_1(),
+            By::Modified => row.w(text_px(100.)).flex_none(),
+            By::Size => row.w(text_px(84.)).flex_none().justify_end(),
+        }
     }
 }
 

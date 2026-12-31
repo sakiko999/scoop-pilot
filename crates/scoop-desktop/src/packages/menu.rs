@@ -11,6 +11,7 @@ pub(super) enum Popup {
     Architecture,
     Status,
     ScopeFilter,
+    Sort,
     More,
     Batch,
     Package(String),
@@ -21,6 +22,7 @@ enum Choice {
     View(View),
     Manager(Option<ManagerId>),
     Group(Group),
+    Sort(Sort),
     Reset,
     Open(Popup),
     Source(Option<(ManagerId, String)>),
@@ -125,6 +127,17 @@ impl Pilot {
                     "settings-2",
                     Choice::Settings,
                 ))
+            }
+            Popup::Sort => {
+                for (by, label) in Sort::options(zh) {
+                    let active = by == f.sort;
+                    let icon = if active && f.desc {
+                        "arrow-down"
+                    } else {
+                        "arrow-up"
+                    };
+                    options.push(Item::new(label, icon, Choice::Sort(by)).checked(active));
+                }
             }
             Popup::Group => {
                 for (group, icon, label) in [
@@ -425,6 +438,7 @@ impl Pilot {
             Choice::Architecture(a) => self.library.filters.arch = a,
             Choice::Global(g) => self.library.filters.global = g,
             Choice::Status(s) => self.library.filters.status = s,
+            Choice::Sort(by) => return self.sort_by(by, cx),
             Choice::Group(g) => {
                 self.library.filters.group = g;
                 let key = match g {
@@ -532,18 +546,17 @@ impl Pilot {
     pub(crate) fn menu_layer(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let menu = self.library.menu.as_ref()?;
         let p = self.palette(cx);
-        let width = if self.zh() { 208. } else { 257. };
-        let height =
-            (menu.items.len() as f32 * 33. + 12.).min(f32::from(w.viewport_size().height) - 80.);
+        let available = w.viewport_size();
+        let width = (74. + p.scale.scaled(if self.zh() { 134. } else { 183. }))
+            .min(f32::from(available.width) - 18.);
+        let item_height = p.scale.control(33.);
+        let height = (menu.items.len() as f32 * f32::from(item_height) + 12.)
+            .min(f32::from(available.height) - 20.);
         let left = (f32::from(menu.point.x) - 22.).clamp(
             8.,
             (f32::from(w.viewport_size().width) - width - 10.).max(8.),
         );
-        let target_y = match menu.popup {
-            Popup::Package(_) => f32::from(menu.point.y),
-            Popup::Batch => 156.,
-            _ => 108.,
-        };
+        let target_y = f32::from(menu.point.y);
         let top = target_y.clamp(
             8.,
             (f32::from(w.viewport_size().height) - height - 9.).max(8.),
@@ -589,12 +602,12 @@ impl Pilot {
                     .control_id(format!("choice-{i}"))
                     .aria_selected(item.checked)
                     .w_full()
-                    .h(px(33.))
+                    .h(item_height)
                     .flex_none()
                     .px(px(9.))
                     .gap(px(9.))
                     .rounded(px(5.))
-                    .text_size(px(13.))
+                    .text_size(text_px(13.))
                     .cursor_pointer()
                     .when(menu.hover == Some(i), |s| s.bg(p.selected))
                     .hover(move |s| s.bg(p.hover))

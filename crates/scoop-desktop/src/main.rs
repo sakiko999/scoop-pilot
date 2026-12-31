@@ -9,6 +9,7 @@ mod host;
 mod packages;
 mod preferences;
 mod runtime;
+mod scale;
 mod transfers;
 mod ui;
 #[cfg(feature = "ui-test")]
@@ -23,6 +24,7 @@ use gpui_component::{
 };
 use host::{Geometry, Native};
 use packages::Workspace;
+use scale::TextScale;
 use scoop_engine::{Catalog, Engine, Language, ManagerId, Settings, Task, Theme};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -102,6 +104,7 @@ struct Pilot {
     toast: Option<Toast>,
     geometry: Geometry,
     host: Native,
+    text_scale: TextScale,
     force_opaque: bool,
 }
 impl Pilot {
@@ -142,6 +145,8 @@ impl Pilot {
             },
         )
         .detach();
+        let host = Native::new(window, demo, cx);
+        let text_scale = host.text_scale().unwrap_or_default();
         let mut this = Self {
             library: Workspace::new(dir.as_deref()),
             dir,
@@ -150,7 +155,8 @@ impl Pilot {
             settings,
             geometry,
             force_opaque,
-            host: Native::new(window, demo, cx),
+            host,
+            text_scale,
             search,
             search_hint: "",
             focus,
@@ -198,6 +204,7 @@ impl Pilot {
         .detach();
         cx.observe_window_bounds(window, |this, w, cx| {
             this.geometry.track(w);
+            this.library.reveal_focus();
             this.library.menu = None;
             cx.notify();
         })
@@ -222,14 +229,17 @@ impl Pilot {
         if self.zh() { zh } else { en }
     }
     fn palette(&self, cx: &App) -> Palette {
-        Palette::new(match self.settings.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::System => matches!(
-                cx.window_appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
-        })
+        Palette::new(
+            self.text_scale,
+            match self.settings.theme {
+                Theme::Dark => true,
+                Theme::Light => false,
+                Theme::System => matches!(
+                    cx.window_appearance(),
+                    WindowAppearance::Dark | WindowAppearance::VibrantDark
+                ),
+            },
+        )
     }
     fn apply_theme(&self, cx: &mut Context<Self>) {
         gpui_component::set_locale(if self.zh() { "zh-CN" } else { "en" });
@@ -243,7 +253,27 @@ impl Pilot {
             None,
             cx,
         );
+        self.text_scale.apply(cx);
         self.host.apply(&self.settings, dark, self.force_opaque);
+    }
+    #[cfg(windows)]
+    fn refresh_text_scale(&mut self, cx: &mut Context<Self>) {
+        if let Some(scale) = self.host.text_scale() {
+            self.change_text_scale(scale, cx);
+        }
+    }
+    #[cfg(any(windows, feature = "ui-test"))]
+    fn change_text_scale(&mut self, scale: TextScale, cx: &mut Context<Self>) {
+        if self.text_scale != scale {
+            self.text_scale = scale;
+            self.library.menu = None;
+            self.library.reveal_focus();
+            if let Some(dialog) = &self.dialog {
+                dialog.remeasure();
+            }
+            scale.apply(cx);
+            cx.notify();
+        }
     }
     fn notify(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.toast = Some(Toast {

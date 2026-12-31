@@ -63,7 +63,7 @@ export type Connection = {
   inventory?: Inventory
   error?: string
   sources: Source[]
-  synced: number
+  finished: number
 }
 
 export function useLibrary(
@@ -73,12 +73,15 @@ export function useLibrary(
   jobs: Task[],
   refreshId: number,
 ) {
+  const consumedChecks = useRef(new Map<string, number>())
   const [checks, setChecks] = useState<Record<string, { base: string; serial: number }>>({})
   const local = useMemo(
     () =>
       managers.map((manager) => {
         const enabled = !prefs.disabledManagers.includes(manager.id)
-        const path = manager.detect(catalog.environment)
+        const path = manager.detect
+          ? manager.detect(catalog.environment)
+          : (catalog.environment.tools[manager.id] ?? null)
         const connected = enabled && !!path
         const ready = connected && (manager.ready?.(catalog.environment) ?? true)
         return {
@@ -99,18 +102,24 @@ export function useLibrary(
       const tasks = jobs.filter((job) => owner(job.request) === manager)
       const busy = tasks.some(active)
       const finished = tasks.find((job) => !active(job))?.id ?? 0
-      const synced =
-        tasks.find((job) => job.request.kind === manager.sync?.kind && job.phase === 'succeeded')?.id ??
-        0
       const base = JSON.stringify([path, refreshId, finished])
       const check = checks[manager.id]
       const checkUpdates = ready && check?.base === base
       const stamp = JSON.stringify([base, checkUpdates ? check.serial : 0])
       if (manager.load && ready) {
         const read = manager.load
-        plans.push({ id: manager.id, stamp, paused: busy, read: () => read(client, checkUpdates) })
+        plans.push({
+          id: manager.id,
+          stamp,
+          paused: busy,
+          read: () => {
+            const requested = checkUpdates && consumedChecks.current.get(manager.id) !== check.serial
+            if (requested) consumedChecks.current.set(manager.id, check.serial)
+            return read(client, requested)
+          },
+        })
       }
-      return { ...state, busy, stamp, synced, base }
+      return { ...state, busy, stamp, finished, base }
     })
     return { plans, states }
   }, [local, client, jobs, refreshId, checks])
@@ -202,14 +211,15 @@ export function useSearch(
 ) {
   const plans = useMemo(() => {
     if (!search?.term) return []
-    return scope.flatMap(({ manager, synced, path, inventory }) => {
+    return scope.flatMap(({ manager, finished, busy, path, inventory }) => {
       const instance = inventory?.instance ?? undefined
       const read = manager.search
       if (!read || (manager.globalTools && !instance)) return []
       return [
         {
           id: manager.id,
-          stamp: JSON.stringify([search, library.refreshId, synced, path, instance?.key]),
+          paused: busy,
+          stamp: JSON.stringify([search, library.refreshId, finished, path, instance?.key]),
           read: () => read(client, search.term, instance),
         },
       ]

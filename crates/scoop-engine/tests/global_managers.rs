@@ -25,13 +25,17 @@ fn package(manager: ManagerId) -> &'static str {
         JS
     }
 }
-fn submit(engine: &Engine, requests: Vec<Request>) {
-    let ids = engine.enqueue(requests).unwrap();
+fn wait_until_idle(engine: &Engine) {
     let deadline = Instant::now() + Duration::from_secs(180);
     while engine.busy() {
         assert!(Instant::now() < deadline, "CLI verification timeout");
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn submit(engine: &Engine, requests: Vec<Request>) {
+    let ids = engine.enqueue(requests).unwrap();
+    wait_until_idle(engine);
     let tasks = engine.tasks();
     for id in ids {
         let t = tasks.iter().find(|job| job.id == id).unwrap();
@@ -154,6 +158,49 @@ fn real_global_managers() {
     wrong.manager = ManagerId::Bun;
     assert!(engine.enqueue(vec![installs[1].clone(), wrong]).is_err());
     assert!(engine.tasks().is_empty());
+    // The UI has an authorized plan. Change the actual prefix *without*
+    // refreshing the GUI. The worker must re-resolve it and refuse to write.
+    let npmrc = home.join(".npmrc");
+    let config = fs::read_to_string(&npmrc).unwrap();
+    let other = home.join("other prefix");
+    fs::create_dir(&other).unwrap();
+    fs::write(&npmrc, config.replace("npm prefix", "other prefix")).unwrap();
+    engine.enqueue(vec![installs[0].clone()]).unwrap();
+    wait_until_idle(&engine);
+    let stale = engine.tasks().pop_front().unwrap();
+    assert_eq!(
+        stale.phase,
+        Phase::Failed,
+        "unexpected result: {:?}",
+        stale.logs
+    );
+    assert!(
+        stale
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Global installation changed")),
+        "{:?}",
+        stale.error
+    );
+    assert!(fs::read_dir(&other).unwrap().next().is_none());
+    let switched = engine
+        .inventory(ManagerId::Npm, false)
+        .unwrap()
+        .instance
+        .unwrap();
+    assert_ne!(switched.key, keys[0]);
+    assert!(engine.enqueue(vec![installs[0].clone()]).is_err());
+    fs::write(npmrc, config).unwrap();
+    let restored = engine
+        .inventory(ManagerId::Npm, false)
+        .unwrap()
+        .instance
+        .unwrap();
+    assert_eq!(restored.key, keys[0]);
+    engine
+        .search(ManagerId::Npm, JS, Some(&restored.key))
+        .unwrap();
+    println!("Rejected stale npm target after a real prefix change");
     submit(&engine, installs);
     std::fs::write(home.join("upgrade"), "2").unwrap();
     let mut upgrades = Vec::new();
@@ -174,6 +221,9 @@ fn real_global_managers() {
                 .unwrap()
                 .is_dir()
         );
+        let offline = engine.inventory(manager, false).unwrap();
+        assert!(offline.packages[0].version_checked);
+        assert_eq!(offline.packages[0].available.as_deref(), Some("2.0.0"));
         upgrades.push(action(manager, key, "update", "2.0.0"));
     }
     submit(&engine, upgrades);

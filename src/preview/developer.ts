@@ -30,7 +30,13 @@ const crates: Example[] = [
 export function developerDemo() {
   const tools = new Map<
     string,
-    { instance: GlobalInstance; packages: Example[]; version: string; installed: Map<string, string> }
+    {
+      instance: GlobalInstance
+      packages: Example[]
+      version: string
+      installed: Map<string, string>
+      checked: Set<string>
+    }
   >()
   function add(
     id: string,
@@ -50,6 +56,7 @@ export function developerDemo() {
       packages: id === 'cargo' ? crates : javascript,
       version,
       installed: new Map(Object.entries(installed)),
+      checked: new Set(),
     })
   }
   add('npm', '11.21.3', `${prefix}\\node_modules`, prefix, { typescript: '5.9.3', prettier: '3.8.1' })
@@ -78,7 +85,7 @@ export function developerDemo() {
   })
   const api: Pick<Client, 'inventory' | 'search' | 'details'> = {
     inventory: async (manager, checkUpdates) => {
-      const { version, instance, installed, packages } = tool(manager)
+      const { version, instance, installed, packages, checked } = tool(manager)
       return {
         version,
         instance,
@@ -90,6 +97,7 @@ export function developerDemo() {
           const [id, latest] = example
           const current = installed.get(id)
           if (!current) return []
+          if (checkUpdates) checked.add(id)
           const location =
             manager === 'cargo'
               ? instance.bin
@@ -104,7 +112,8 @@ export function developerDemo() {
             {
               ...result(example),
               version: current,
-              available: checkUpdates && current !== latest ? latest : null,
+              versionChecked: checked.has(id),
+              available: checked.has(id) && current !== latest ? latest : null,
               location,
             },
           ]
@@ -136,6 +145,7 @@ export function developerDemo() {
       const { instance, installed } = tool(req.manager)
       if (!('id' in req) || !req.targetVersion || req.instance !== instance.key)
         throw Error('Invalid global tool target')
+      tool(req.manager).checked.delete(req.id)
       if (req.kind === 'uninstall') installed.delete(req.id)
       else installed.set(req.id, req.targetVersion)
     },

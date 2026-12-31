@@ -155,7 +155,11 @@ try {
     `[registry]\ndefault="pilot"\n[registries.pilot]\nindex="sparse+${origin}/"\n`,
   )
   const npmrc = join(home, '.npmrc')
-  writeFileSync(npmrc, `registry=${origin}/\naudit=false\nfund=false\nfetch-retries=0\n`)
+  const prefix = directory('npm prefix').replaceAll('\\', '/')
+  writeFileSync(
+    npmrc,
+    `prefix=${prefix}\nregistry=${origin}/\naudit=false\nfund=false\nfetch-retries=0\n`,
+  )
   const path = [directory('pnpm home/bin'), pnpm, directory('bun home/bin'), process.env.PATH].join(
     delimiter,
   )
@@ -176,7 +180,6 @@ try {
     RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
     npm_config_registry: `${origin}/`,
     npm_config_userconfig: npmrc,
-    npm_config_prefix: directory('npm prefix'),
     npm_config_cache: directory('npm cache'),
     npm_config_audit: 'false',
     npm_config_fund: 'false',
@@ -194,6 +197,7 @@ try {
   // second spelling of PATH from the host instead of the isolated one.
   if (process.platform === 'win32')
     for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
+  for (const k of Object.keys(env)) if (k.toLowerCase() === 'npm_config_prefix') delete env[k]
   const child = spawn(binary, ['--ignored', '--nocapture'], { cwd, env, stdio: 'inherit' })
   const [code] = await once(child, 'exit')
   if (code !== 0) throw Error(`Global CLI smoke failed (${code})`)

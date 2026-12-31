@@ -92,8 +92,7 @@ impl<'a> Tool<'a> {
     pub fn new(catalog: &'a Catalog, id: ManagerId) -> Result<Self, String> {
         let exe = catalog
             .environment
-            .tools
-            .get(&id)
+            .tool(id)
             .filter(|p| p.is_absolute() && p.is_file())
             .ok_or_else(|| format!("{} unavailable", id.name()))?;
         let work = tempfile::Builder::new()
@@ -120,24 +119,23 @@ impl<'a> Tool<'a> {
         stop: &AtomicBool,
         limit: Duration,
     ) -> Result<String, String> {
-        let mut out = String::new();
+        let mut out = Vec::new();
         let mut err = String::new();
         let mut overflow = false;
-        let status = process::monitor(
+        let status = process::monitor_bytes(
             self.command(args),
             stop,
             Some(limit),
             |line, stderr| {
                 if stderr {
                     if err.len() < 1024 {
-                        err.push_str(&safe_line(line));
+                        err.push_str(&safe_line(&String::from_utf8_lossy(line)));
                         err.push(' ')
                     }
                 } else if out.len() + line.len() >= OUTPUT_LIMIT {
                     overflow = true
                 } else {
-                    out.push_str(line);
-                    out.push('\n');
+                    out.extend_from_slice(line);
                 }
             },
             || {},
@@ -153,7 +151,10 @@ impl<'a> Tool<'a> {
                 err.trim()
             ));
         }
-        Ok(out.trim_end().to_owned())
+        let mut text = String::from_utf8(out)
+            .map_err(|_| format!("{} returned non-UTF-8 output", self.id.name()))?;
+        text.truncate(text.trim_end().len());
+        Ok(text)
     }
     pub fn query(&self, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
         self.read(args, stop, QUERY)

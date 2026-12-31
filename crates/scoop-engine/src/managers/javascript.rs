@@ -63,7 +63,36 @@ fn json(text: &str) -> Result<Value, String> {
         .map_err(|e| format!("Invalid package manager JSON: {e}"))
 }
 
-fn list_json(text: &str, root: &Path) -> Result<Vec<Record>, String> {
+fn registry_spec(spec: &str) -> bool {
+    !spec.is_empty()
+        && !spec.contains([':', '/', '\\'])
+        && !spec.starts_with('.')
+        && !spec.ends_with(".tgz")
+}
+
+fn project_is_local(modules: &Path, id: &str) -> bool {
+    // Newer pnpm versions keep the origin in the per-tool project, even
+    // when list reports an ordinary version for a file or git installation.
+    let Some(project) = modules.parent() else {
+        return true;
+    };
+    let manifest = project.join("package.json");
+    if !manifest.is_file() {
+        return false;
+    }
+    let Ok(data) = crate::read_json(&manifest) else {
+        return true;
+    };
+    ["dependencies", "devDependencies", "optionalDependencies"]
+        .iter()
+        .any(|key| {
+            data[*key][id]
+                .as_str()
+                .is_some_and(|spec| !registry_spec(spec))
+        })
+}
+
+fn list_json(text: &str, root: &Path, manager: ManagerId) -> Result<Vec<Record>, String> {
     let data = json(text)?;
     // npm returns an object. pnpm returns a list of global environments.
     let lists = match data.as_array() {
@@ -86,18 +115,33 @@ fn list_json(text: &str, root: &Path) -> Result<Vec<Record>, String> {
                 .as_str()
                 .or_else(|| dep["from"].as_str())
                 .unwrap_or(id);
-            let linked = dep["link"].as_bool().unwrap_or(false)
+            let mut linked = dep["link"].as_bool().unwrap_or(false)
                 || dep["resolved"]
                     .as_str()
                     .is_some_and(|url| url.starts_with("file:") || url.starts_with("git"))
                 || declared != id;
             // pnpm may put every global package into a different virtual
             // project. Prefer its reported path, never infer an npm prefix.
-            let location = dep["path"]
-                .as_str()
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| root.ends_with("node_modules").then(|| root.join(id)));
+            let location = if manager == ManagerId::Npm {
+                let folder = root.join(id);
+                linked |= folder.is_symlink();
+                Some(folder)
+            } else {
+                let folder = dep["path"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute() && p.ends_with(Path::new("node_modules").join(id)))
+                    .or_else(|| root.ends_with("node_modules").then(|| root.join(id)));
+                if let Some(modules) = folder
+                    .as_deref()
+                    .and_then(|p| p.ancestors().find(|part| part.ends_with("node_modules")))
+                {
+                    linked |= project_is_local(modules, id)
+                } else {
+                    linked = true;
+                }
+                folder
+            };
             let version = dep["version"].as_str().unwrap_or("unknown");
             packages.push(Record {
                 id: id.clone(),
@@ -141,9 +185,7 @@ fn read_bun(dir: &Path) -> Result<Vec<Record>, String> {
         let folder = dir.join("node_modules").join(id);
         let metadata = crate::read_json(&folder.join("package.json")).unwrap_or_default();
         let version = metadata["version"].as_str().unwrap_or("unknown");
-        let registry = spec
-            .as_str()
-            .is_some_and(|s| !s.contains([':', '/', '\\']) && !s.starts_with('.'));
+        let registry = spec.as_str().is_some_and(registry_spec);
         packages.push(Record {
             id: id.clone(),
             name: id.clone(),
@@ -198,6 +240,7 @@ impl Ecosystem for JavaScript {
                         &tool
                             .query(&["list", "--global", "--depth=0", "--long", "--json"], stop)?,
                         &root,
+                        tool.id,
                     )?
                 };
                 (root, bin, list)
@@ -323,14 +366,41 @@ mod tests {
             .join("project")
             .join("node_modules/@scope/tool");
         let pnpm = serde_json::json!([{"dependencies":{"@scope/tool":{"version":"1.2.3","from":"@scope/tool","path":actual}}}]);
-        let rows = list_json(&pnpm.to_string(), &root).unwrap();
+        let rows = list_json(&pnpm.to_string(), &root, ManagerId::Pnpm).unwrap();
         assert_eq!(rows[0].location.as_ref(), Some(&actual));
         assert!(!rows[0].local);
         let npm = r#"{"dependencies":{"some-cli":{"version":"2.0.0","link":true,"dependencies":{"transitive":{"version":"1"}}}}}"#;
-        let rows = list_json(npm, &root).unwrap();
+        let rows = list_json(npm, &root, ManagerId::Npm).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].local);
     }
+    #[test]
+    fn pnpm_file_origins_and_aliased_packages_do_not_gain_update_actions() {
+        let folder = tempfile::tempdir().unwrap();
+        let modules = folder.path().join("project").join("node_modules");
+        std::fs::create_dir_all(&modules).unwrap();
+        let path = modules.join("@dev/tool");
+        let items =
+            serde_json::json!([{"dependencies":{"@dev/tool":{"version":"1.0.0","path":path}}}]);
+        let config = modules.parent().unwrap().join("package.json");
+        for (spec, local) in [
+            ("file:../app.tgz", true),
+            ("npm:some-other@2", true),
+            ("link:./other", true),
+            ("user/repo", true),
+            ("^1.2.3", false),
+            ("~1.0.0", false),
+        ] {
+            std::fs::write(
+                &config,
+                serde_json::json!({"dependencies":{"@dev/tool":spec}}).to_string(),
+            )
+            .unwrap();
+            let rows = list_json(&items.to_string(), folder.path(), ManagerId::Pnpm).unwrap();
+            assert_eq!(rows[0].local, local, "{spec}");
+        }
+    }
+
     #[test]
     fn bun_reads_actual_versions_instead_of_specifiers_and_excludes_transitives() {
         let dir = tempfile::tempdir().unwrap();

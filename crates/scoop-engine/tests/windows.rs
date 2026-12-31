@@ -61,7 +61,13 @@ fn windows_scoop() {
     };
     let engine = Engine::new(base.join("settings"), settings, |_| {}).unwrap();
     let snapshot = engine.catalog();
-    assert!(snapshot.environment.ready());
+    assert!(
+        snapshot
+            .environment
+            .tool(scoop_engine::ManagerId::Scoop)
+            .is_some()
+    );
+    assert!(snapshot.environment.powershell.is_some());
     let shell = snapshot.environment.powershell.as_ref().unwrap();
     println!("Testing Windows PowerShell via {}", shell.display());
     assert!(shell.ends_with("powershell.exe"));

@@ -53,6 +53,17 @@ fn operation(req: &Request) -> Result<(Action, &str), String> {
 }
 
 impl PackageManager for WinGet {
+    fn detect(&self, _: &Environment) -> Option<std::path::PathBuf> {
+        crate::paths::on_path("winget.exe").or_else(|| {
+            let alias =
+                crate::paths::env_path("LOCALAPPDATA")?.join("Microsoft/WindowsApps/winget.exe");
+            // App Installer uses a Windows execution alias (a reparse point).
+            alias
+                .symlink_metadata()
+                .is_ok_and(|m| !m.is_dir())
+                .then_some(alias)
+        })
+    }
     fn inventory(&self, catalog: &Catalog, _: bool) -> Result<Inventory, String> {
         inventory(executable(&catalog.environment)?)
     }
@@ -95,8 +106,7 @@ impl PackageManager for WinGet {
 }
 
 pub(crate) fn executable(env: &Environment) -> Result<&Path, String> {
-    env.winget
-        .as_deref()
+    env.tool(super::ManagerId::Winget)
         .filter(|p| env.windows && p.is_absolute())
         .ok_or_else(|| "WinGet unavailable".into())
 }
@@ -237,32 +247,23 @@ fn cell(line: &str, from: usize, until: Option<usize>) -> &str {
     line.get(first.unwrap_or(last)..last).unwrap_or("").trim()
 }
 
-fn installation(name: &str, version: &str) -> Installation {
-    // Only use explicit architecture tokens. Do not infer them from host bitness.
-    let arch = name
-        .split(|c: char| !c.is_ascii_alphanumeric())
+fn architecture(name: &str) -> Option<String> {
+    // Only use explicit tokens. Host bitness is not the installed architecture.
+    name.split(|c: char| !c.is_ascii_alphanumeric())
         .map(|v| v.to_ascii_lowercase())
-        .find(|v| matches!(v.as_str(), "x86" | "x64" | "arm64"));
-    Installation {
-        version: version.into(),
-        arch,
-    }
+        .find(|v| matches!(v.as_str(), "x86" | "x64" | "arm64"))
 }
 
 fn add_installation(item: &mut Record, name: &str, version: &str) {
-    if item.installations.is_empty() {
-        item.installations
-            .push(installation(&item.name, &item.version));
-    }
-    item.installations.push(installation(name, version));
-    if crate::version::updatable(&item.version, version, false, false) {
-        item.version = version.into();
-        if !name.is_empty() {
-            item.name = name.into()
-        }
-    }
-    item.multiple = true;
-    item.available = None;
+    item.add_installation(
+        architecture(&item.name),
+        Installation {
+            version: version.into(),
+            arch: architecture(name),
+            location: None,
+        },
+        name,
+    )
 }
 
 fn table(text: &str, upgrades: bool) -> Result<Inventory, String> {

@@ -30,7 +30,7 @@ export function scoopInventory(catalog: Catalog) {
     const admin = installed?.global && !env.admin
     const status = statusOf(p)
     const actions: Capabilities = {}
-    if (env.scoop && env.powershell && destination !== 'scoop') {
+    if (env.tools[scoop.id] && env.powershell && destination !== 'scoop') {
       if (p.latest && p.supported) actions.download = { manager: 'scoop', kind: 'download', id }
       if (status === 'available' && !conflict)
         actions.install = { manager: 'scoop', kind: 'install', id }
@@ -106,7 +106,6 @@ export const scoop: PackageManager = {
   name: 'Scoop',
   guide: { kind: 'guide' },
   describe: (t) => t('本地清单、软件源和下载缓存', 'Local manifests, buckets and download cache'),
-  detect: (env) => env.scoop,
   ready: (env) => !!env.powershell,
   local: scoopInventory,
   sources: (catalog) =>

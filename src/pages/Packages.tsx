@@ -63,7 +63,10 @@ import { conflictingDestination, identity, mergeMatches, sourceLabel } from '../
 import { type Search as SubmittedSearch, useSearch } from '../lib/managers/useLibrary.ts'
 
 type Heading = { key: string; entries: Row[]; color: string }
-type Entry = Heading | Row | { parent: Package; version: string; arch: string | null; index: number }
+type Entry =
+  | Heading
+  | Row
+  | { parent: Package; version: string; arch: string | null; location?: string | null; index: number }
 function savedStars() {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem('pilot-stars') ?? '[]')
@@ -346,7 +349,9 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
             {t('安装记录', 'Installation')} {entry.index + 1}
           </span>
           <b>{entry.version}</b>
-          <span>{entry.arch ?? t('架构未知', 'Unknown architecture')}</span>
+          <span title={entry.location ?? undefined}>
+            {entry.location ?? entry.arch ?? t('架构未知', 'Unknown architecture')}
+          </span>
         </div>
       )
     const { item, status, size, updated } = entry
@@ -724,7 +729,7 @@ export function Packages({ initialItem, search }: { search?: SubmittedSearch; in
                 <Button
                   kind="quiet"
                   disabled={checkable.some((c) => c.busy || c.pending)}
-                  onClick={() => library.checkUpdates(scope)}
+                  onClick={() => library.checkUpdates(checkable)}
                 >
                   {t('检查更新', 'Check for updates')}
                 </Button>

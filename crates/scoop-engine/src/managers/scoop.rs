@@ -11,6 +11,10 @@ use std::sync::atomic::AtomicBool;
 pub(super) struct Scoop;
 
 impl PackageManager for Scoop {
+    fn detect(&self, environment: &crate::Environment) -> Option<std::path::PathBuf> {
+        let script = environment.root.join("apps/scoop/current/bin/scoop.ps1");
+        script.is_file().then_some(script)
+    }
     fn local(&self) -> bool {
         true
     }
@@ -112,14 +116,19 @@ impl Action {
         match self {
             Self::ClearCache { files }
                 if env.windows
-                    && env.scoop.is_some()
+                    && env.tool(super::ManagerId::Scoop).is_some()
                     && !files.is_empty()
                     && cache::matches(&catalog.cache, files) =>
             {
                 Ok(())
             }
             Self::ClearCache { .. } => Err("No matching cache entries".into()),
-            _ if !env.ready() => Err("Scoop or PowerShell is unavailable".into()),
+            _ if !env.windows
+                || env.tool(super::ManagerId::Scoop).is_none()
+                || env.powershell.is_none() =>
+            {
+                Err("Scoop or PowerShell is unavailable".into())
+            }
             _ => self.args(catalog).map(|_| ()),
         }
     }

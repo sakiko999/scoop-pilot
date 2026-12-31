@@ -73,7 +73,6 @@ export const winget: PackageManager = {
       'Query installed apps, updates and online matches using the community source',
     ),
   icon: appIcon,
-  detect: (env) => env.winget,
   sources: () => [
     { manager: winget, name: 'winget', source: 'https://cdn.winget.microsoft.com/cache', count: null },
   ],

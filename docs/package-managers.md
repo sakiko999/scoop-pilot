@@ -1,26 +1,50 @@
-# 扩展包管理器
+# 包管理器、软件包生态和安装位置
 
-[管理器注册表](../src/lib/managers/index.ts)把内置适配器交给同一套列表、详情、批量操作和任务界面。增加一种管理器时，无需增加导航页。桌面程序只执行内置、经过校验的操作。
+Scoop Pilot 为每个管理器提供相同的读取和操作接口。以 `typescript` 为例，npm、pnpm 和 Bun 都可以在仓库中查到这个名字，也可以分别安装它。用户在「发现」中看到一组相关结果，在「软件包」中看到三份可以独立操作的安装。
 
-## 数据流
+| 概念 | 例子 | 用途 |
+| --- | --- | --- |
+| 生态 `ecosystem` | `npm`、`crates` | 决定包名语法、版本语义和关联展示。不能据此取得另一个管理器的写入权限。 |
+| 管理器 `manager` | `npm`、`pnpm`、`bun`、`cargo`、`scoop`、`winget` | 确定 CLI、参数、能力、软件源和校验方式。 |
+| 全局安装环境 `instance` | pnpm 当前的全局根目录、命令目录和仓库 | 区分同一个管理器切换路径前后的目标。由原生端解析，前端只回传标识。 |
+| 软件包 `id` | `@scope/cli`、`main/git`、`Git.Git` | 保留管理器给出的原始标识，用于查询和执行。 |
+| 安装记录 | 包目录、已安装版本、架构 | 表示实际安装。管理器只允许按名称操作且记录有歧义时，保留全部记录并禁用写入。 |
 
-1. 客户端读取环境和设置。每个适配器通过 `detect` 定位自身，可用 `ready` 检查额外依赖。`disabledManagers` 保存用户停用的 ID。原生端也会拒绝对已停用管理器的请求。
-2. [useLibrary](../src/lib/managers/useLibrary.ts)直接读取本地快照，独立启动其他管理器的异步查询。切换页面复用已读取的数据。刷新、完成队列任务或变更环境时，只接受当前查询的结果。重新检查时可查看旧记录，但暂时不能修改它们。
-3. [查询逻辑](../src/lib/catalog.ts)在本地处理管理器、来源、架构、状态和收藏条件。只有在「发现」提交搜索后，`search` 才收到剔除筛选条件的关键词。保留管理器通过别名或标签命中的结果，再应用本地筛选。搜索与安装记录合并时，安装状态、可更新性和操作权限以本机清单为准。在线版本号只补充展示信息。
-4. 详情、快捷键、右键菜单和批量选择都取用 `ManagedPackage.actions`。例如 `actions.update` 在 Scoop 中是 `{kind:'update',id:'main/git'}`，在 WinGet 中是 `{kind:'wingetUpgrade',id:'Git.Git'}`。当前条件下不可用的动作省略。只读管理器可以返回空动作表。
-5. 每种原生请求只属于一个管理器。`operations` 定义操作名称、命令预览、提示和危险操作标记。批量确认会汇总所有请求的提示。原生端先校验整批请求，再按顺序执行。已完成的步骤不会因后续步骤失败而回滚。
+`ecosystem:npm` 会选中 npm、pnpm 和 Bun。搜索按各自配置访问软件源。同名包的仓库、授权和版本可能不同。平铺发现结果时，选择目标会同步切换版本、描述、命令和路径。按管理器或来源分组可查看全部结果。收藏、任务、批量勾选和写入按 `manager + instance + id` 隔离。没有独立全局环境的 Scoop 和 WinGet 沿用现有收藏键。
 
-## 接入步骤
+## 如何确定全局路径
 
-- 实现 [PackageManager](../src/lib/managers/model.ts)。选用唯一的稳定小写 ID，提供显示名称、安装说明入口、环境检测、来源和操作表。参考 [Scoop](../src/lib/managers/scoop.ts) 的同步清单与 [WinGet](../src/lib/managers/winget.ts) 的异步查询。
-- `local` 接收已有的本地快照，`load` 通过客户端异步读取。按需实现 `search`、`details`、`sync`。对没有提供的信息保留空值，尤其不要把未知版本当成可升级项目，或把未知安装范围当成当前用户。
-- 用 `packageKey(manager, id)` 生成界面键。默认忽略 ID 大小写，区分大小写的管理器应提供 `normalizeId`。必须将来源、架构或安装范围等影响实际目标的信息纳入原生 ID。传回引擎时保留原始值。多个来源共享安装位置时，设置 `destination` 并在引擎中检查冲突。
-- 在 [types.ts](../src/lib/types.ts) 和桌面命令桥中声明必要的结构化请求。对应的 [Rust 请求](../crates/scoop-engine/src/operation.rs)负责确定所属管理器，校验 ID、来源及当前状态。使用独立参数调用已定位的可执行文件。界面生成的命令字符串仅用于核对和复制。
-- 在[队列](../crates/scoop-engine/src/queue.rs)接入整批预检、取消、进度、执行结果验证与刷新。新增读取接口要检查启用状态。停用后使在途请求的结果失效。适配器拥有的请求类型在注册表中不得重叠。
-- 将适配器加入 `registry([...])`。如需维护特有资源，可单独提供管理控件。现有 Scoopfile、缓存和仓库编辑都只作用于 Scoop。管理器专有能力不应成为所有管理器的前提。
+| 管理器 | 包与命令目录 | 读写范围 |
+| --- | --- | --- |
+| [npm](https://docs.npmjs.com/cli/v11/commands/npm-root/) | `npm root --global` 和 `npm prefix --global`。Windows 的命令目录就是 prefix。 | 只列出顶层安装，使用 `install --global` 和 `uninstall --global`。 |
+| [pnpm](https://pnpm.io/cli/root) | `pnpm root --global` 和 `pnpm bin --global`。每个包优先取 `list --global --depth=0 --long --json` 返回的实际路径。 | 新版 pnpm 可能按工具建立独立项目。读取项目里的直接依赖声明，跳过可识别的文件、链接、Git 和别名更新。 |
+| [Bun](https://bun.com/docs/pm/cli/pm) | `bun pm ls --global` 返回的全局项目和 `bun pm bin --global`。 | 从全局项目直接依赖读取包名，再查对应安装的 `package.json` 得到实际版本。按完整包名查询仓库。 |
+| [Cargo](https://doc.rust-lang.org/cargo/commands/cargo-install.html) | 优先取 `CARGO_INSTALL_ROOT`、Cargo 配置 `install.root`，再使用 `CARGO_HOME` 或用户的 `.cargo`。命令目录是根目录下的 `bin`。 | `cargo install --list` 按 crate 枚举工具。`cargo install <name> --version <version>` 编译安装可执行 crate。卸载按 crate 名操作。 |
 
-## 回归验证
+每个管理器当前管理一套生效的 CLI 和全局环境。改动 prefix 或安装根后按 F5。若系统 PATH 本身改变，需要重启应用以继承新环境。全局安装不等于管理员权限，也不能保证该目录在系统 PATH 中优先。多个管理器共用命令目录时，命令仍可能重名。
 
-[管理器单测](../tests/managers.test.ts)使用第三个只读适配器演示相同原生 ID 的隔离、分组、筛选和批量冲突检测。[状态用例](../tests/states.spec.ts)覆盖查询乱序、刷新期间的只读状态、未提交的草稿、失败恢复以及停用后返回的旧结果。[交互用例](../tests/winget.spec.ts)覆盖跨管理器更新、收藏、锁定、同步和协议确认。
+## 从查询到执行
 
-按 [README](../README.md#开发与验证) 执行本地检查。新增会修改系统的适配器还应使用临时 Windows 运行器和专用测试包，先验证目标未安装，逐条核对批量命令及最终状态。
+1. [注册表](../crates/scoop-engine/src/managers/mod.rs)把管理器 ID 映射到内置实现。每个实现通过 `detect` 定位可执行文件。所有路径统一通过 `environment.tools` 发布。停用管理器使其在途查询失效，原生端也会拒绝新的操作。
+2. [界面](../src/lib/managers/useLibrary.ts)复用本地清单，独立读取其他管理器的快照。Scoop 利用已有的详细清单、依赖和缓存。其他工具通过 `manager_inventory`、`manager_search`、`manager_details` 读取。新一轮读取开始后，旧结果只能浏览。
+3. [全局工具](../crates/scoop-engine/src/managers/developer.rs)在独立临时工作目录调用 CLI，避免读取启动目录的项目配置。仅当用户手动检查更新时才按已安装的包名查询版本。搜索到新版不会直接产生升级权限。刷新时，仅在环境、包名、安装位置、版本都相同且依然可管理的情况下复用已查到的版本。
+4. [适配器](../src/lib/managers/model.ts)按当前记录提供可用操作。以下请求都使用同一个 `update`，各适配器负责翻译为自己的命令。全局工具使用已核对的版本，前端不能指定可执行文件、目录或脚本。
+
+```json
+[
+  { "manager": "scoop", "kind": "update", "id": "main/git" },
+  { "manager": "winget", "kind": "update", "id": "Git.Git" },
+  { "manager": "pnpm", "instance": "<原生端返回的标识>", "kind": "update", "id": "@scope/cli", "targetVersion": "2.0.0" }
+]
+```
+
+5. [队列](../crates/scoop-engine/src/queue.rs)先校验全部请求，包括同一安装位置内的冲突，再串行执行。CLI 路径、全局根、命令目录和可识别的仓库共同确定环境标识。执行前重新读取安装状态，目录改变或目标不再符合条件时停止。执行后再次读取，核对目标版本或确认已经卸载。先前已成功的任务不会因后续失败而回滚。
+
+## 增加一个管理器
+
+- 在 [Rust 注册表](../crates/scoop-engine/src/managers/mod.rs)声明稳定 ID 并实现 `PackageManager`。复用已有 `Action`，为可写操作实现来源校验、目标冲突检查、执行和结果验证，按需提供搜索或详情。对仅支持读取的适配器拒绝写入。
+- 对 npm 兼容的全局工具，参考 [JavaScript 适配器](../crates/scoop-engine/src/managers/javascript.rs)复用包名、元数据和版本解析，单独实现 CLI 探测、路径解析、安装清单和命令参数。不同仓库之间不能替换搜索结果。
+- 在[前端注册表](../src/lib/managers/index.ts)加入适配器。`features` 声明附加能力。管理器可以共享动作名，必须使用唯一的管理器 ID。命令字符串用于预览和复制，原生端根据结构化请求自行构造参数。
+- 增加独立的[预览数据](../src/preview/developer.ts)、[适配器测试](../tests/developer.test.ts)及[界面回归](../tests/developer.spec.ts)。用 `node scripts/global-smoke.mjs` 验证真实工具。脚本在临时目录启动本机测试仓库，安装两个版本，模拟 npm 切换目录，检查同名包隔离并清理。请确保本机可调用 npm、pnpm、Bun、Cargo 和 tar。
+
+更多构建与验证命令见 [README](../README.md#开发与验证)。

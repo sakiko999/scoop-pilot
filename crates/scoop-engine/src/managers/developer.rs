@@ -1,7 +1,7 @@
 //! Shared lifecycle of a per-user CLI tool installation. An ecosystem owns
 //! package metadata and syntax, a manager owns the files and the command.
 use super::{
-    Index, Instance, Inventory, ManagerId, PackageManager, Record,
+    Index, Installation, Instance, Inventory, ManagerId, PackageManager, Record,
     cargo::Crates,
     cli::{self, Tool},
     javascript::JavaScript,
@@ -32,6 +32,29 @@ fn newer(current: &str, latest: &str) -> bool {
         return false;
     };
     b.pre.is_empty() && b.cmp_precedence(&a).is_gt()
+}
+
+fn by_id(packages: Vec<Record>) -> Vec<Record> {
+    let mut items: Vec<Record> = Vec::with_capacity(packages.len());
+    let mut seen = std::collections::HashMap::<String, usize>::new();
+    for entry in packages {
+        let key = entry.id.to_ascii_lowercase();
+        if let Some(&index) = seen.get(&key) {
+            items[index].add_installation(
+                None,
+                Installation {
+                    version: entry.version,
+                    arch: None,
+                    location: entry.location,
+                },
+                &entry.name,
+            )
+        } else {
+            seen.insert(key, items.len());
+            items.push(entry);
+        }
+    }
+    items
 }
 
 impl Developer {
@@ -66,7 +89,7 @@ impl PackageManager for Developer {
     fn is_bound(&self) -> bool {
         true
     }
-    fn detect(&self) -> Option<std::path::PathBuf> {
+    fn detect(&self, _: &crate::Environment) -> Option<std::path::PathBuf> {
         cli::detect(self.0)
     }
 
@@ -80,7 +103,8 @@ impl PackageManager for Developer {
             .next()
             .unwrap_or_default()
             .to_owned();
-        let (instance, mut packages) = eco.installed(&tool, &stop)?;
+        let (instance, packages) = eco.installed(&tool, &stop)?;
+        let mut packages = by_id(packages);
         // Local startup never discloses the installed package list to a
         // registry. Version lookups are an explicit action, bounded in time.
         let mut missed = 0;
@@ -93,6 +117,7 @@ impl PackageManager for Developer {
                 }
                 match eco.metadata(&tool, &pkg.id, &stop) {
                     Ok(hit) if hit.id == pkg.id => {
+                        pkg.version_checked = true;
                         if newer(&pkg.version, &hit.version) {
                             pkg.available = Some(hit.version)
                         }
@@ -169,13 +194,14 @@ impl PackageManager for Developer {
         let (id, version) = self.parameters(req)?;
         let eco = self.ecosystem();
         let tool = Tool::new(catalog, self.0)?;
-        if self.detect().as_deref() != Some(tool.exe) {
+        if self.detect(&catalog.environment).as_deref() != Some(tool.exe) {
             return Err("The active CLI changed. Refresh packages.".into());
         }
         let (before, packages) = eco.installed(&tool, stop)?;
         if Some(before.key.as_str()) != req.instance.as_deref() {
             return Err("Global installation changed. Refresh packages.".into());
         }
+        let packages = by_id(packages);
         let current = packages.iter().find(|p| p.id.eq_ignore_ascii_case(id));
         match (&req.action, current) {
             (Action::Install { .. }, None) => {}
@@ -196,6 +222,7 @@ impl PackageManager for Developer {
         tool.run(&args, stop, emit)?;
         process::checked(stop)?;
         let (after, items) = eco.installed(&tool, stop)?;
+        let items = by_id(items);
         let changed = if matches!(req.action, Action::Uninstall { .. }) {
             !items.iter().any(|p| p.id.eq_ignore_ascii_case(id))
         } else {
@@ -216,6 +243,45 @@ impl PackageManager for Developer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_records_are_kept_and_cannot_be_modified_by_name() {
+        let row = |version: &str, location: &str| Record {
+            id: "@org/example".into(),
+            version: version.into(),
+            location: Some(location.into()),
+            ..Record::default()
+        };
+        let items = by_id(vec![
+            row("1.2.3", "a"),
+            row("1.10.0", "b"),
+            row("1.10.0", "c"),
+        ]);
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert!(item.multiple && item.location.is_none());
+        assert_eq!(item.version, "1.10.0");
+        assert_eq!(item.installations.len(), 3);
+        assert_eq!(
+            item.installations[2].location.as_deref(),
+            Some(std::path::Path::new("c"))
+        );
+        let mut index = Index::default();
+        index.update(&Inventory {
+            packages: items,
+            ..Default::default()
+        });
+        for action in [
+            Action::Update {
+                id: "@org/example".into(),
+            },
+            Action::Uninstall {
+                id: "@org/example".into(),
+            },
+        ] {
+            assert!(index.authorize(&action.on(ManagerId::Pnpm)).is_err())
+        }
+    }
+
     #[test]
     fn registry_upgrades_require_a_newer_stable_release() {
         assert!(newer("1.9.0", "1.10.0"));

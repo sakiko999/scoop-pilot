@@ -13,7 +13,8 @@ async function fixture(page: Page, setup: string) {
          const client=previewClient({demo:true,version:'0.2.0',mica:false})
          const catalog=await client.catalog()
          // Legacy two-manager scenarios explicitly opt out of the developer tools.
-         catalog.environment.tools={}
+         const {scoop,winget}=catalog.environment.tools
+         catalog.environment.tools={scoop,winget}
          client.catalog=async()=>structuredClone(catalog)
          ${setup}
          return client
@@ -33,7 +34,7 @@ test('a missing installation presents a recovery path and refresh reconnects the
  let scanned=false
  const refresh=client.refresh
  client.refresh=async()=>{scanned=true;await refresh()}
- client.catalog=async()=>scanned?catalog:{...catalog,packages:[],buckets:[],environment:{...catalog.environment,scoop:null,winget:null}}
+ client.catalog=async()=>scanned?catalog:{...catalog,packages:[],buckets:[],environment:{...catalog.environment,tools:{}}}
  `,
   )
   await expect(page.locator('.onboarding')).toContainText('连接包管理器')
@@ -197,7 +198,7 @@ test('a 12,000 item catalog retains bounded DOM size, search, and keyboard navig
   await fixture(
     page,
     `
- catalog.environment.winget=null
+ delete catalog.environment.tools.winget
  const base=catalog.packages.find(p=>p.id==='main/bat')
  catalog.packages=Array.from({length:12000},(_,i)=>{
   const name=i===0?'constructor':'tool-'+String(i).padStart(5,'0')
@@ -226,7 +227,7 @@ test('same package name in two buckets requires an explicit choice before instal
   await fixture(
     page,
     `
- catalog.environment.winget=null
+ delete catalog.environment.tools.winget
  const base=catalog.packages.find(p=>p.id==='main/bat')
  catalog.packages=['extras','main'].map(bucket=>({...base,name:'flux',bucket,id:bucket+'/flux'}))
  client.catalog=async()=>catalog
@@ -283,7 +284,7 @@ test('WinGet can recover after detection and read errors without Scoop', async (
     const refresh = client.refresh
     client.refresh = async () => { detected = true; await refresh() }
     client.catalog = async () => ({...catalog,packages:[],buckets:[],environment:{
-      ...catalog.environment,scoop:null,winget:detected ? catalog.environment.winget : null,
+      ...catalog.environment,tools:detected?{winget}:{},
     }})
     let first = true
     const list = client.inventory

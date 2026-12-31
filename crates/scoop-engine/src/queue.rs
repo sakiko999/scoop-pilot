@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -85,16 +85,62 @@ enum Work {
     Execute(u64),
 }
 
+struct Scan {
+    check_updates: bool,
+    result: OnceLock<Result<Inventory, String>>,
+}
+
 #[derive(Default)]
 struct Session {
     index: Index,
-    revision: u64,
     generation: u64,
+    scan: Option<Arc<Scan>>,
 }
 
 impl Session {
+    fn begin_scan(&mut self, check_updates: bool) -> Arc<Scan> {
+        // Share concurrent reads, including a local refresh arriving during an
+        // explicit update check. A local refresh must never start a remote check.
+        if let Some(scan) = &self.scan
+            && (scan.check_updates || !check_updates)
+        {
+            return scan.clone();
+        }
+        let scan = Arc::new(Scan {
+            check_updates,
+            result: OnceLock::new(),
+        });
+        self.index.ready = false;
+        self.scan = Some(scan.clone());
+        scan
+    }
+
+    fn complete_scan(
+        &mut self,
+        scan: &Arc<Scan>,
+        result: Result<Inventory, String>,
+    ) -> Result<Inventory, String> {
+        if !self
+            .scan
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, scan))
+        {
+            return Err("Superseded package scan".into());
+        }
+        self.scan = None;
+        let mut list = result?;
+        if !scan.check_updates {
+            self.index.retain_checks(&mut list)
+        }
+        if self.index.instance != list.instance {
+            self.generation += 1;
+        }
+        self.index.update(&list);
+        Ok(list)
+    }
+
     fn invalidate(&mut self) {
-        self.revision += 1;
+        self.scan = None;
         self.generation += 1;
         self.index = Index::default();
     }
@@ -205,7 +251,7 @@ impl Shared {
             state.catalog = after;
         }
         let session = state.session_mut(manager);
-        session.revision += 1;
+        session.scan = None;
         // A successful exit or an interrupted operation can both change files.
         // Reject fresh mutations until the next authoritative scan finishes.
         session.index.ready = false;
@@ -316,26 +362,21 @@ impl Engine {
     // No CLI or network work while holding the queue lock. A stale result must
     // not change the authority of a different installation or a new session.
     pub fn inventory(&self, manager: ManagerId, check_updates: bool) -> Result<Inventory, String> {
-        let (catalog, revision) = {
+        let (catalog, scan) = {
             let mut state = self.shared.lock();
             state.settings.require_manager(manager.id())?;
-            let session = state.session_mut(manager);
-            session.revision += 1;
-            session.index.ready = false;
-            let revision = session.revision;
-            (state.catalog.clone(), revision)
+            let scan = state.session_mut(manager).begin_scan(check_updates);
+            (state.catalog.clone(), scan)
         };
-        let list = manager.provider().inventory(&catalog, check_updates)?;
-        let mut state = self.shared.lock();
-        let session = state.session_mut(manager);
-        if session.revision != revision {
-            return Err("Superseded package scan".into());
-        }
-        if session.index.instance != list.instance {
-            session.generation += 1;
-        }
-        session.index.update(&list);
-        Ok(list)
+        scan.result
+            .get_or_init(|| {
+                let result = manager.provider().inventory(&catalog, scan.check_updates);
+                self.shared
+                    .lock()
+                    .session_mut(manager)
+                    .complete_scan(&scan, result)
+            })
+            .clone()
     }
 
     pub fn search(
@@ -519,5 +560,60 @@ impl Engine {
     pub fn clear_history(&self) {
         self.shared.lock().tasks.retain(|t| t.phase.active());
         (self.shared.notify)(Notice::Tasks);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readers_share_one_scan_until_completion() {
+        let mut session = Session::default();
+        let first = session.begin_scan(false);
+        let second = session.begin_scan(false);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!second.check_updates);
+        first
+            .result
+            .get_or_init(|| session.complete_scan(&first, Ok(Inventory::default())));
+        assert!(second.result.get().unwrap().is_ok());
+        assert!(session.index.ready);
+        assert!(!Arc::ptr_eq(&first, &session.begin_scan(false)));
+    }
+
+    #[test]
+    fn newer_check_and_disabled_manager_reject_stale_results() {
+        let mut session = Session::default();
+        let local = session.begin_scan(false);
+        let check = session.begin_scan(true);
+        assert!(check.check_updates);
+        assert!(
+            session
+                .complete_scan(&local, Ok(Inventory::default()))
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&check, &session.begin_scan(false)));
+        assert!(Arc::ptr_eq(&check, &session.begin_scan(true)));
+        session.invalidate();
+        assert!(
+            session
+                .complete_scan(&check, Ok(Inventory::default()))
+                .is_err()
+        );
+        assert!(!session.index.ready);
+    }
+
+    #[test]
+    fn failed_scan_can_be_retried() {
+        let mut session = Session::default();
+        let first = session.begin_scan(false);
+        assert!(
+            session
+                .complete_scan(&first, Err("offline".into()))
+                .is_err()
+        );
+        assert!(!session.index.ready);
+        assert!(!Arc::ptr_eq(&first, &session.begin_scan(false)));
     }
 }

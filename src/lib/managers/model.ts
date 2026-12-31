@@ -94,7 +94,7 @@ export type PackageManager = {
   normalizeId?: (id: string) => string
   guide: Target
   describe: (t: Translate) => string
-  detect: (environment: Environment) => string | null
+  detect?: (environment: Environment) => string | null
   ready?: (environment: Environment) => boolean
   sources: (catalog: Catalog, inventory?: Inventory) => Source[]
   sync?: Request

@@ -1,4 +1,4 @@
-use crate::{Settings, read_json};
+use crate::{ManagerId, Settings, read_json};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -14,13 +14,11 @@ pub struct Environment {
     pub cache: PathBuf,
     pub config: PathBuf,
     pub arch: String,
-    pub scoop: Option<PathBuf>,
     pub scoop_version: Option<String>,
     pub powershell: Option<PathBuf>,
     pub mdm: Option<PathBuf>,
     pub ipc: bool,
-    pub winget: Option<PathBuf>,
-    pub tools: std::collections::BTreeMap<crate::ManagerId, PathBuf>,
+    pub tools: std::collections::BTreeMap<ManagerId, PathBuf>,
     pub admin: bool,
     pub windows: bool,
     #[serde(skip)]
@@ -33,13 +31,13 @@ pub struct Environment {
     pub(crate) force: bool,
 }
 
-fn env_path(key: &str) -> Option<PathBuf> {
+pub(crate) fn env_path(key: &str) -> Option<PathBuf> {
     env::var_os(key)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
         .filter(|p| p.is_absolute())
         .map(|base| base.join(name))
@@ -144,15 +142,7 @@ impl Environment {
             .unwrap_or_else(|| root.join("cache"));
         let mut system = Self::from_paths(root, global, cache, config, &values);
         system.mdm = find_mdm(&system.root, &system.global, settings);
-        system.winget = on_path("winget.exe").or_else(|| {
-            let alias = env_path("LOCALAPPDATA")?.join("Microsoft/WindowsApps/winget.exe");
-            // App Installer uses a Windows execution alias (a reparse point).
-            alias
-                .symlink_metadata()
-                .is_ok_and(|m| !m.is_dir())
-                .then_some(alias)
-        });
-        system.tools = crate::managers::detect_tools();
+        system.tools = crate::managers::detect_tools(&system);
         system.ipc = crate::mdm::ipc_available(&system);
         system
     }
@@ -160,13 +150,17 @@ impl Environment {
     /// Use a single self-contained installation, e.g. for catalog inspection.
     pub fn at(root: &Path) -> Self {
         let config = root.join("config.json");
-        Self::from_paths(
+        let mut environment = Self::from_paths(
             root.to_owned(),
             root.join("global"),
             root.join("cache"),
             config.clone(),
             &read_config(&config),
-        )
+        );
+        if let Some(script) = ManagerId::Scoop.provider().detect(&environment) {
+            environment.tools.insert(ManagerId::Scoop, script);
+        }
+        environment
     }
 
     fn from_paths(
@@ -177,7 +171,6 @@ impl Environment {
         values: &Value,
     ) -> Self {
         let core = root.join("apps/scoop/current");
-        let script = core.join("bin/scoop.ps1");
         let scoop_version = fs::read_to_string(core.join("CHANGELOG.md"))
             .ok()
             .and_then(|s| {
@@ -223,10 +216,8 @@ impl Environment {
             scoop_version,
             powershell,
             admin,
-            scoop: script.is_file().then_some(script),
             arch: arch.into(),
             mdm: None,
-            winget: None,
             tools: Default::default(),
             ipc: false,
             windows: cfg!(windows),
@@ -237,7 +228,7 @@ impl Environment {
         }
     }
 
-    pub fn ready(&self) -> bool {
-        self.windows && self.scoop.is_some() && self.powershell.is_some()
+    pub fn tool(&self, manager: ManagerId) -> Option<&Path> {
+        self.tools.get(&manager).map(PathBuf::as_path)
     }
 }

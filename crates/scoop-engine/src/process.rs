@@ -26,7 +26,9 @@ if (-not $cmdOk) { exit 1 }
 
 pub(crate) fn scoop(env: &Environment, args: &[String]) -> Result<Command, String> {
     let shell = env.powershell.as_ref().ok_or("PowerShell is unavailable")?;
-    let script = env.scoop.as_ref().ok_or("Scoop is unavailable")?;
+    let script = env
+        .tool(crate::ManagerId::Scoop)
+        .ok_or("Scoop is unavailable")?;
     let mut cmd = Command::new(shell);
     // A GUI started from pwsh inherits PS7 modules which the Windows
     // PowerShell 5.1 child cannot load (e.g. Get-FileHash). Put its built-in
@@ -64,7 +66,7 @@ pub(crate) fn scoop(env: &Environment, args: &[String]) -> Result<Command, Strin
     Ok(cmd)
 }
 
-fn drain(stream: impl Read + Send + 'static, stderr: bool, tx: SyncSender<(String, bool)>) {
+fn drain(stream: impl Read + Send + 'static, stderr: bool, tx: SyncSender<(Vec<u8>, bool)>) {
     thread::spawn(move || {
         let mut reader = BufReader::new(stream);
         let mut bytes = Vec::new();
@@ -77,8 +79,7 @@ fn drain(stream: impl Read + Send + 'static, stderr: bool, tx: SyncSender<(Strin
             if matches!(result, Ok(0) | Err(_)) {
                 break;
             }
-            let line = String::from_utf8_lossy(&bytes).trim_end().to_owned();
-            if !line.is_empty() && tx.send((line, stderr)).is_err() {
+            if tx.send((std::mem::take(&mut bytes), stderr)).is_err() {
                 break;
             }
         }
@@ -111,10 +112,34 @@ pub(crate) fn run(
 /// WinGet exposes HRESULTs as process exit codes. Keep the raw status for
 /// callers that can distinguish "no matches" from a broken package source.
 pub(crate) fn monitor(
-    mut cmd: Command,
+    cmd: Command,
     stop: &AtomicBool,
     timeout: Option<Duration>,
     mut line: impl FnMut(&str, bool),
+    tick: impl FnMut(),
+) -> Result<ExitStatus, String> {
+    monitor_bytes(
+        cmd,
+        stop,
+        timeout,
+        |data, stderr| {
+            let decoded = String::from_utf8_lossy(data);
+            let text = decoded.trim_end();
+            if !text.is_empty() {
+                line(text, stderr)
+            }
+        },
+        tick,
+    )
+}
+
+/// Machine-readable JSON can be a single long line. Do not inject newlines
+/// or decode half a UTF-8 character at a 64 KiB pipe boundary.
+pub(crate) fn monitor_bytes(
+    mut cmd: Command,
+    stop: &AtomicBool,
+    timeout: Option<Duration>,
+    mut line: impl FnMut(&[u8], bool),
     mut tick: impl FnMut(),
 ) -> Result<ExitStatus, String> {
     checked(stop)?;
@@ -225,6 +250,15 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn pipe_chunks_keep_unicode_and_long_json_intact() {
+        let raw = format!("{}界\"\n\n  \n", "x".repeat(64 * 1024 - 1));
+        let (tx, rx) = mpsc::sync_channel(2);
+        drain(std::io::Cursor::new(raw.clone()), false, tx);
+        let bytes = rx.into_iter().flat_map(|(b, _)| b).collect::<Vec<_>>();
+        assert_eq!(String::from_utf8(bytes).unwrap(), raw);
+    }
+
+    #[test]
     fn powershell_receives_literal_arguments_and_utf8() {
         if cfg!(windows) {
             for shell in ["powershell.exe", "pwsh.exe"] {
@@ -258,7 +292,7 @@ exit 0
         )
         .unwrap();
         let mut env = Environment::at(folder.path());
-        env.scoop = Some(script);
+        env.tools.insert(crate::ManagerId::Scoop, script);
         env.powershell = Some(pwsh.into());
         let args = vec![
             "bucket".to_string(),

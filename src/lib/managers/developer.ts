@@ -82,7 +82,6 @@ function globalTools({ id, name, ecosystem, description, command }: Definition):
     globalTools: true,
     features: ['checkUpdates'],
     guide: { kind: 'managerGuide', manager: id },
-    detect: (env) => env.tools[id] ?? null,
     describe: description,
     sources: (_, inventory) => [
       {
@@ -113,7 +112,7 @@ function globalTools({ id, name, ecosystem, description, command }: Definition):
       return {
         ...data,
         instance,
-        updatesChecked: checkUpdates,
+        updatesChecked: data.packages.every((p) => p.local || p.multiple || p.versionChecked),
         packages: data.packages.map((p) => entry(manager, instance, p, true)),
       }
     },

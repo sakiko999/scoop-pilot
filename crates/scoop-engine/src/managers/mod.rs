@@ -88,10 +88,10 @@ impl ManagerId {
 }
 
 /// Detection does not run package manager code on the startup thread.
-pub(crate) fn detect_tools() -> BTreeMap<ManagerId, PathBuf> {
+pub(crate) fn detect_tools(environment: &crate::Environment) -> BTreeMap<ManagerId, PathBuf> {
     ManagerId::ALL
         .into_iter()
-        .filter_map(|id| id.provider().detect().map(|exe| (id, exe)))
+        .filter_map(|id| id.provider().detect(environment).map(|exe| (id, exe)))
         .collect()
 }
 
@@ -108,6 +108,7 @@ pub struct Instance {
 pub struct Installation {
     pub version: String,
     pub arch: Option<String>,
+    pub location: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -126,6 +127,36 @@ pub struct Record {
     /// Local links, aliases and path/git builds must never be replaced by
     /// a same-named registry publication during a bulk update.
     pub local: bool,
+    pub version_checked: bool,
+}
+
+impl Record {
+    /// A command addressed only by ID cannot choose among multiple installations.
+    /// Preserve all of them in a read-only group. Even equal versions may be
+    /// different CPU architectures or live in different directories.
+    pub fn add_installation(
+        &mut self,
+        first_arch: Option<String>,
+        other: Installation,
+        name: &str,
+    ) {
+        if self.installations.is_empty() {
+            self.installations.push(Installation {
+                version: self.version.clone(),
+                arch: first_arch,
+                location: self.location.take(),
+            });
+        }
+        if crate::version::updatable(&self.version, &other.version, false, false) {
+            self.version.clone_from(&other.version);
+            if !name.is_empty() {
+                self.name = name.into()
+            }
+        }
+        self.multiple = true;
+        self.available = None;
+        self.installations.push(other);
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -149,10 +180,7 @@ pub(crate) trait PackageManager: Sync {
     fn is_bound(&self) -> bool {
         false
     }
-    /// Extra standalone tools. Local shell facilities are on Environment.
-    fn detect(&self) -> Option<PathBuf> {
-        None
-    }
+    fn detect(&self, environment: &crate::Environment) -> Option<PathBuf>;
     fn inventory(&self, catalog: &Catalog, check_updates: bool) -> Result<Inventory, String>;
     fn search(&self, catalog: &Catalog, query: &str) -> Result<Inventory, String>;
     fn details(&self, catalog: &Catalog, id: &str) -> Result<String, String>;
@@ -186,6 +214,33 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// An offline scan after changing one tool must not forget checked
+    /// updates for unrelated unchanged tools or send names back online.
+    pub fn retain_checks(&self, list: &mut Inventory) {
+        if self.instance.is_none() || self.instance != list.instance {
+            return;
+        }
+        for package in &mut list.packages {
+            if package.local || package.multiple {
+                continue;
+            }
+            if let Some(saved) = self.installed(&package.id)
+                && saved.version_checked
+                && !saved.local
+                && !saved.multiple
+                && package.id == saved.id
+                && package.version == saved.version
+                && package.location == saved.location
+            {
+                package.version_checked = true;
+                package.available.clone_from(&saved.available);
+                if package.description.is_empty() {
+                    package.description.clone_from(&saved.description)
+                }
+            }
+        }
+    }
+
     pub fn update(&mut self, list: &Inventory) {
         if self.instance != list.instance {
             self.results.clear()

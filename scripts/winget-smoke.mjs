@@ -65,12 +65,13 @@ async function mirror() {
 
 export async function verifyWinGet({ invoke, run, snapshot, page, waitFor, screenshots, scoopId }) {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
-  assert.ok(snapshot.environment.winget, 'Expected App Installer')
-  const exe = snapshot.environment.winget
+  assert.ok(snapshot.environment.tools.winget, 'Expected App Installer')
+  const exe = snapshot.environment.tools.winget
   const manager = 'winget'
   const query = () => invoke('manager_inventory', { manager })
   const pkg = (list) => list.packages.find((p) => p.id === id)
-  const first = await query()
+  const [first, same] = await Promise.all([query(), query()])
+  assert.equal(first.checkedAt, same.checkedAt, 'Concurrent readers should share a scan')
   console.log(
     'WinGet',
     first.version,

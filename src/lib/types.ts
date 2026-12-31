@@ -46,12 +46,10 @@ export type Environment = {
   cache: string
   config: string
   arch: string
-  scoop: string | null
   scoopVersion: string | null
   powershell: string | null
   mdm: string | null
   ipc: boolean
-  winget: string | null
   tools: Record<string, string>
   admin: boolean
   windows: boolean
@@ -118,8 +116,9 @@ export type ManagerRecord = {
   pin: string | null
   description?: string
   location?: string | null
-  installations?: { version: string; arch: string | null }[]
+  installations?: { version: string; arch: string | null; location?: string | null }[]
   local?: boolean
+  versionChecked?: boolean
 }
 export type ManagerMatches = {
   packages: ManagerRecord[]

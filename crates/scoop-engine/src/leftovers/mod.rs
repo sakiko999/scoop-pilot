@@ -165,6 +165,13 @@ impl Finding {
             slot: None,
         }
     }
+    pub(crate) fn contains_installation(&self, record: &Record) -> bool {
+        !self.is_registry()
+            && record
+                .location
+                .as_ref()
+                .is_some_and(|dir| files::same_or_under(dir, Path::new(&self.path)))
+    }
     pub fn is_registry(&self) -> bool {
         matches!(
             self.kind,
@@ -293,15 +300,38 @@ fn component(s: &str) -> bool {
 
 /// Narrow exact product names, never a fuzzy substring or a publisher alone.
 pub(crate) fn product_name(s: &str) -> bool {
+    // Two Han characters can be a complete app name. Short Latin initials
+    // often refer to shared settings and are too ambiguous for a name scan.
+    let han_pair = s.chars().count() == 2
+        && s.chars()
+            .all(|c| matches!(c,'\u{3400}'..='\u{4dbf}'|'\u{4e00}'..='\u{9fff}'));
     if !component(s)
-        || s.chars().filter(|c| c.is_alphanumeric()).count() < 3
+        || (!han_pair && s.chars().filter(|c| c.is_alphanumeric()).count() < 3)
         || !s.chars().any(char::is_alphabetic)
     {
         return false;
     }
     !matches!(
         s.to_ascii_lowercase().as_str(),
-        "microsoft"
+        "系统"
+            | "公共"
+            | "共享"
+            | "缓存"
+            | "下载"
+            | "桌面"
+            | "文档"
+            | "数据"
+            | "文件"
+            | "配置"
+            | "用户"
+            | "程序"
+            | "软件"
+            | "应用"
+            | "设置"
+            | "工具"
+            | "微软"
+            | "腾讯"
+            | "microsoft"
             | "microsoft shared"
             | "windows"
             | "windowsapps"
@@ -470,6 +500,25 @@ impl Subject {
         !self.name.is_empty() && self.name.to_lowercase() == name.to_lowercase()
     }
 
+    pub(crate) fn recognizes(&self, record: &Record) -> bool {
+        if self.matches(&record.name) {
+            return true;
+        }
+        if let Some(meta) = &record.program {
+            match &meta.origin {
+                Origin::Desktop { scope, subkey } => self
+                    .broken
+                    .as_ref()
+                    .is_some_and(|(h, k)| h == scope && k.eq_ignore_ascii_case(subkey)),
+                Origin::Store { family } => self
+                    .family
+                    .as_ref()
+                    .is_some_and(|f| f.eq_ignore_ascii_case(family)),
+            }
+        } else {
+            false
+        }
+    }
     pub(crate) fn broken(record: &Record) -> Option<Self> {
         let mut subject = Self {
             manager: Some(ManagerId::Windows),
@@ -494,7 +543,21 @@ impl Subject {
 
 fn probe(roots: &Roots, address: &Address) -> io::Result<Stamp> {
     match address {
-        Address::Files(area, path) => files::stamp(&roots.path(*area, path)?),
+        Address::Files(area, parts) => {
+            let path = roots.path(*area, parts)?;
+            // A matching name is not enough if an unrelated file occupies a
+            // folder's slot or a directory masquerades as a shortcut.
+            files::check_chain(&path)?;
+            let file = match address.kind() {
+                Kind::Cache | Kind::Config => true,
+                Kind::Shortcut => parts.last().is_some_and(|s| s.ends_with(".lnk")),
+                _ => false,
+            };
+            if std::fs::symlink_metadata(&path)?.is_file() != file {
+                return Err(invalid());
+            }
+            files::stamp(&path)
+        }
         #[cfg(windows)]
         Address::Registry(hive, key) => registry::snapshot(*hive, key).map(|v| v.0),
         #[cfg(not(windows))]
@@ -510,6 +573,59 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
+    // Trust an install directory only inside a known root, with a product
+    // leaf backed by the display name. Do not infer other paths from it.
+    fn known_installation(&mut self) {
+        let Some(location) = &self.subject.location else {
+            return;
+        };
+        let Some(leaf) = location
+            .file_name()
+            .and_then(|x| x.to_str())
+            .filter(|s| product_name(s))
+        else {
+            return;
+        };
+        let display = self.subject.name.to_lowercase();
+        let display = [
+            " (x64)",
+            " (x86)",
+            " (64-bit)",
+            " (32-bit)",
+            " (user)",
+            " (machine)",
+        ]
+        .into_iter()
+        .find_map(|suffix| display.strip_suffix(suffix))
+        .unwrap_or(&display);
+        let compact = |s: &str| {
+            s.chars()
+                .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
+                .collect::<String>()
+                .to_lowercase()
+        };
+        if compact(display) != compact(leaf) {
+            return;
+        }
+        for area in [
+            Root::Programs,
+            Root::ProgramFiles,
+            Root::ProgramFiles32,
+            Root::Local,
+            Root::Roaming,
+        ] {
+            for prefix in [None, self.subject.vendor.clone()] {
+                let parts: Vec<String> = prefix.into_iter().chain([leaf.to_owned()]).collect();
+                if let Ok(path) = self.roots.path(area, &parts)
+                    && is_same_path(location, &path)
+                {
+                    self.inspect(Address::Files(area, parts), Evidence::Location);
+                    return;
+                }
+            }
+        }
+    }
+
     fn inspect(&mut self, address: Address, evidence: Evidence) {
         let Some(path) = address.display(self.roots) else {
             return;
@@ -587,6 +703,7 @@ fn scan_in(subject: &Subject, catalog: &Catalog, roots: &Roots) -> Report {
             )
         }
     }
+    take.known_installation();
     let name = &subject.name;
     if product_name(name) {
         let mut vendors = vec![None];
@@ -657,11 +774,16 @@ fn scan_in(subject: &Subject, catalog: &Catalog, roots: &Roots) -> Report {
                 Evidence::Name,
             )
         }
-        for hive in Hive::ALL {
+        // App Paths is shared across WOW64 views on supported Windows.
+        // The 32-bit view can be a registry link, not a second match.
+        // https://learn.microsoft.com/windows/win32/winprog64/shared-registry-keys
+        for hive in [Hive::User, Hive::Machine64] {
             take.inspect(
                 Address::Registry(hive, Key::AppPath(format!("{name}.exe"))),
                 Evidence::Name,
             );
+        }
+        for hive in Hive::ALL {
             take.inspect(
                 Address::Registry(hive, Key::Startup(name.clone())),
                 Evidence::Name,

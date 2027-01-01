@@ -617,6 +617,39 @@ impl Engine {
             .ok_or_else(|| "No homepage".into())
     }
 
+    /// Check local availability without running a CLI or rebuilding package
+    /// indexes. Never replace state produced by a newer settings change or scan.
+    pub fn refresh_downloader(&self) {
+        let (before, settings) = {
+            let state = self.shared.lock();
+            if state.refreshing || state.cleaning || !state.stops.is_empty() {
+                return;
+            }
+            (state.catalog.clone(), state.settings.clone())
+        };
+        let mut env = before.environment.clone();
+        env.refresh_downloader(&settings);
+        if env.mdm == before.environment.mdm && env.ipc == before.environment.ipc {
+            return;
+        }
+
+        // Clone a catalog only when availability changes, off the UI thread
+        // and outside the state lock.
+        let mut next = (*before).clone();
+        next.environment = env;
+        let mut state = self.shared.lock();
+        if state.refreshing
+            || state.cleaning
+            || !state.stops.is_empty()
+            || !Arc::ptr_eq(&before, &state.catalog)
+            || settings.cli != state.settings.cli
+        {
+            return;
+        }
+        state.catalog = Arc::new(next);
+        drop(state);
+        (self.shared.notify)(Notice::Catalog);
+    }
     pub fn refresh(&self) -> Result<(), String> {
         let mut state = self.shared.lock();
         state.require_idle_cleanup()?;
@@ -808,6 +841,30 @@ impl Engine {
 mod tests {
     use super::*;
 
+    #[test]
+    fn downloader_rechecks_external_changes_without_refreshing_packages() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let cli = sandbox.path().join("misterdownloadmanager-cli.exe");
+        let settings = Settings {
+            root: Some(sandbox.path().join("Scoop")),
+            cli: Some(cli.clone()),
+            ..Default::default()
+        };
+        let engine = Engine::new(sandbox.path().to_owned(), settings, |_| {}).unwrap();
+        let initial = engine.catalog();
+        assert!(initial.environment.mdm.is_none());
+        std::fs::write(&cli, b"presence check only").unwrap();
+        engine.refresh_downloader();
+        let online = engine.catalog();
+        assert_eq!(online.environment.mdm.as_ref(), Some(&cli));
+        assert_eq!(online.scanned_at, initial.scanned_at);
+        assert_eq!(online.packages.len(), initial.packages.len());
+        engine.refresh_downloader();
+        assert!(Arc::ptr_eq(&online, &engine.catalog()));
+        std::fs::remove_file(cli).unwrap();
+        engine.refresh_downloader();
+        assert!(engine.catalog().environment.mdm.is_none());
+    }
     #[test]
     fn attempts_survive_fallback_but_not_history_clear() {
         use crate::Action;

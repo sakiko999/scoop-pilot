@@ -13,7 +13,7 @@ pub(super) struct InstalledApps;
 pub struct WindowsProgram {
     pub publisher: String,
     pub estimated_bytes: u64,
-    pub install_date: Option<String>,
+    pub install_date: Option<time::Date>,
     pub removable: bool,
     pub broken: bool,
     pub(crate) origin: Origin,
@@ -45,13 +45,36 @@ impl Hive {
     }
 }
 
+fn registration_date(value: &str) -> Option<time::Date> {
+    if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year = value[..4].parse().ok()?;
+    let month = time::Month::try_from(value[4..6].parse::<u8>().ok()?).ok()?;
+    let day = value[6..].parse().ok()?;
+    time::Date::from_calendar_date(year, month, day)
+        .ok()
+        .filter(|d| d.year() >= 1970)
+}
+#[cfg(any(test, windows))]
+fn package_date(ticks: i64) -> Option<time::Date> {
+    // WinRT UniversalTime uses 100 ns units from 1601-01-01 UTC.
+    let seconds = ticks / 10_000_000 - 11_644_473_600;
+    let instant = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+    (seconds > 0).then(|| {
+        instant
+            .to_offset(time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC))
+            .date()
+    })
+}
+
 impl WindowsProgram {
     /// Metadata only, without a real Windows installation or launch target.
     pub fn example(name: &str, broken: bool) -> Self {
         Self {
             publisher: "Willow Studio".into(),
             estimated_bytes: 36 * 1024 * 1024,
-            install_date: Some("2026-09-15".into()),
+            install_date: registration_date("20260915"),
             broken,
             removable: !broken,
             origin: Origin::Desktop {
@@ -66,6 +89,19 @@ impl WindowsProgram {
             Origin::Store { family } => family,
         }
     }
+    pub fn registry_path(&self) -> Option<String> {
+        let Origin::Desktop { scope, subkey } = &self.origin else {
+            return None;
+        };
+        let hive = match scope {
+            Hive::User => r"HKEY_CURRENT_USER\Software",
+            Hive::Machine64 => r"HKEY_LOCAL_MACHINE\Software",
+            Hive::Machine32 => r"HKEY_LOCAL_MACHINE\Software\WOW6432Node",
+        };
+        let (_, key) = UNINSTALL.split_once('\\')?;
+        Some(format!(r"{hive}\{key}\{subkey}"))
+    }
+
     pub fn source(&self) -> &'static str {
         match &self.origin {
             Origin::Desktop { scope, .. } => scope.label(),
@@ -113,17 +149,17 @@ impl PackageManager for InstalledApps {
             .find(|r| r.id == id)
             .ok_or("App changed. Refresh Windows apps.")?;
         let program = record.program.ok_or("Missing registration")?;
-        let source = match &program.origin {
-            Origin::Desktop { scope, subkey } => {
-                format!(r"{}\{}\{}", scope.label(), UNINSTALL, subkey)
-            }
-            Origin::Store { family } => family.clone(),
-        };
+        let source = program
+            .registry_path()
+            .unwrap_or_else(|| program.identifier().to_owned());
         Ok([
             record.name,
             record.version,
             program.publisher,
-            program.install_date.unwrap_or_default(),
+            program
+                .install_date
+                .map(|d| d.to_string())
+                .unwrap_or_default(),
             record
                 .location
                 .map(|p| p.display().to_string())
@@ -202,6 +238,26 @@ fn uninstaller_name(file: &str, args: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_dates_require_real_calendar_values() {
+        assert_eq!(
+            registration_date("20240229").unwrap().to_string(),
+            "2024-02-29"
+        );
+        for s in [
+            "",
+            "2024/1/2",
+            "20250229",
+            "20241312",
+            "bad dates",
+            "12345678",
+        ] {
+            assert!(registration_date(s).is_none());
+        }
+        assert!(package_date(0).is_none());
+        assert_eq!(package_date(133_486_272_000_000_000).unwrap().year(), 2024);
+    }
+
     #[test]
     fn direct_launch_accepts_only_constrained_removers() {
         assert!(product_code("{AABBCCDD-1234-5678-90AB-1234567890AA}"));

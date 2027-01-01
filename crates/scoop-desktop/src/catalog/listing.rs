@@ -284,7 +284,7 @@ fn compare(a: &Row, b: &Row, filters: &Filters) -> Ordering {
             natural(a.manager.name(), b.manager.name()).then_with(|| natural(&a.source, &b.source))
         }
         Sort::Size => a.size.cmp(&b.size),
-        Sort::Updated => a.updated.cmp(&b.updated),
+        Sort::Updated => a.date_key().cmp(&b.date_key()),
         Sort::Status => a.status.cmp(&b.status),
     };
     (if filters.desc { order.reverse() } else { order })

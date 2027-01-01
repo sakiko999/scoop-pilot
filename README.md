@@ -1,6 +1,6 @@
 # Scoop Pilot
 
-用一张表管理 Windows 应用和全局命令行工具。Scoop Pilot 使用 Rust 和 [GPUI](https://github.com/zed-industries/gpui) 绘制原生桌面界面，支持 Scoop、WinGet、npm、pnpm、Bun 和 Cargo。可以跨管理器搜索、批量更新、查看下载进度和任务日志。提供简体中文和英语界面。
+用一张表管理 Windows 应用和全局命令行工具。Scoop Pilot 使用 Rust 和 [GPUI](https://github.com/zed-industries/gpui) 绘制原生桌面界面，支持 Scoop、WinGet、npm、pnpm、Bun 和 Cargo，也能列出本机 Windows 应用、卸载软件和复核残留。可以跨管理器搜索、批量更新、查看下载进度和任务日志。提供简体中文和英语界面。
 
 > 本分支提供 GPUI 重写版。在 [Actions](https://github.com/sakiko999/scoop-pilot/actions/workflows/ci.yml?query=branch%3Arewrite%2Fpackage-managers) 中选择成功的运行，下载 `scoop-pilot-x64` 产物即可试用。下方 Releases 链接指向已发布版本，功能和运行要求以对应版本说明为准。
 
@@ -9,7 +9,7 @@
   <img src="docs/images/light.png" alt="Scoop Pilot 在同一列表中显示已安装的软件、版本、来源和更新状态">
 </picture>
 
-[浅色界面](docs/images/light.png) · [深色界面](docs/images/dark.png) · [聚合搜索](docs/images/discovery.png) · [全局目录切换](docs/images/targets.png) · [可更新筛选](docs/images/tools-updates.png) · [下载面板](docs/images/downloads.png) · [批量确认](docs/images/mixed.png) · [GHProxy 设置](docs/images/ghproxy.png) · [界面参考 Argus](https://github.com/Ray-lea/Argus)
+[浅色界面](docs/images/light.png) · [深色界面](docs/images/dark.png) · [聚合搜索](docs/images/discovery.png) · [全局目录切换](docs/images/targets.png) · [可更新筛选](docs/images/tools-updates.png) · [下载面板](docs/images/downloads.png) · [批量确认](docs/images/mixed.png) · [GHProxy 设置](docs/images/ghproxy.png) · [MDM 状态](docs/images/mdm.png) · [隔离区](docs/images/quarantine.png) · [界面参考 Argus](https://github.com/Ray-lea/Argus)
 
 ## 开始使用
 
@@ -36,7 +36,7 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 打开「软件包」就能看到已安装的软件。用列表左上角的范围菜单切换「已安装」「全部软件包」「可更新」，或直接点「可更新」。切换时会保留关键词、管理器筛选和排序，并清除多选。
 
 - **搜索**　在已安装或全部软件包范围输入关键词时，只筛选已载入的数据。按 Enter 或点搜索框中的箭头，才会将关键词发给所选范围内支持在线搜索的管理器。结果会合并到同一张表中。WinGet 每次最多返回 200 条，npm、pnpm 和 Cargo 最多各返回 30 条，Bun 按完整包名查询。
-- **查看详情**　单击一行查看来源、版本和安装位置，按 Esc 关闭详情。用「全部管理器」筛选，或按状态、管理器、软件源分组。「更多选项」可切换紧凑行高或显示缓存和日期列。窄窗口会自动收起部分列。
+- **查看详情**　单击一行查看来源、版本和安装位置，按 Esc 关闭详情。用「全部管理器」筛选，或按状态、管理器、软件源分组。「更多选项」可切换紧凑行高或显示大小和日期列。Windows 应用显示系统登记的估算大小（带 ≈）和安装日期，Scoop 软件包显示缓存大小和更新日期。点击列标题排序。窄窗口会自动收起部分列。
 - **批量操作**　勾选复选框，或按住 Ctrl 点击多项，按住 Shift 连续选择。Ctrl+A 只选中当前筛选下已展开的行。「全部更新」和「更新筛选结果」按筛选范围操作，也会包括折叠组。确认前可以核对目标、版本和协议，展开「查看执行命令」逐条检查。锁定、安装不完整、架构不兼容、权限不足或版本不明确的项目不会加入批量更新。部分管理器仍在加载时，「更新就绪项」只包含已确认可以更新的软件。
 - **任务**　默认显示等待和执行中的任务。切换至「全部」或「失败」可按管理器或 ID 查找日志、重试单项。任务逐一执行，中止任务可能留下部分文件，已完成的操作不会自动回滚。
 - **下载**　按 `Ctrl+J` 或在任务中点击「查看下载详情」，可查看单个文件的进度、速度和校验状态。点击「查看任务日志」能返回对应任务。
@@ -49,10 +49,24 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 | `ecosystem:npm typescript` | 汇总 npm、pnpm 和 Bun 中的 TypeScript |
 | `manager:pnpm @biomejs/biome` | 只查询 pnpm 的指定包 |
 | `manager:cargo ripgrep` | 只查询 Cargo 的 crate |
+| `manager:windows` | 查看从本机 Windows 注册信息读取的应用 |
 | `manager:winget is:update` | 仅显示 WinGet 可更新项 |
 | `manager:scoop bucket:main arch:x64` | 限定管理器、软件源和架构 |
 | `is:held` 或 `is:starred` | 已锁定或已收藏的软件 |
 | `source:winget GitHub` | 按 Enter 只向该在线源发送 `GitHub` |
+
+## 卸载与残留清理
+
+在「软件包 → 已安装」中选择一个或多个应用，按 Delete 或点「卸载」。本机 Windows 来源补充了传统桌面程序和当前用户的部分 Microsoft Store 应用。可以在详情中查看发布者、安装位置和来源。右键桌面程序可复制卸载注册表路径。程序会重新核对卸载记录，只直接调用能识别的卸载器、Windows Installer 或系统应用包接口。其他程序可从详情打开 Windows 设置卸载。
+
+1. 确认时可取消「卸载成功后扫描残留」。默认扫描只读，找到结果后可从通知进入「清理」。在「任务 → 全部」中选择卸载任务，可以重新扫描。
+2. 按 `Ctrl+6` 打开「清理 → 卸载残留」。对于已在别处卸载的软件，在顶部输入完整软件名，按 Enter 检查同名残留。选择「检查失效卸载项」可查找卸载器已丢失的记录。检查结果可能包含仍需保留的用户数据。
+3. 按文件或注册表筛选，点行尾的信息图标查看完整路径、匹配依据和大小。勾选要处理的项目，点击「移入隔离区」并逐项复核。初始不选中任何项目。更换筛选条件会取消勾选。点「保留所选」只移除列表中的结果，原始数据保留。
+4. 在「清理 → 隔离区」可以恢复到原位置。目标已存在时保留备份，避免覆盖新文件。只有在隔离区再次确认「永久删除」才会销毁备份。恢复数据不会重新安装已卸载的软件。
+
+扫描涵盖应用数据、可核对的安装目录、配置文件、快捷方式、Scoop 持久化数据和缓存，以及相应的注册表配置、启动值和程序路径。系统组件、驱动和服务不在清理范围。目录联接、符号链接、扫描后改变的文件或注册表项会跳过。普通权限无法处理的机器级项目会单独标注。仍有同名安装时，程序会阻止隔离。
+
+隔离区保存在 `%LOCALAPPDATA%\Scoop Pilot Recovery`，机器级备份保存在 `%ProgramFiles%\Scoop Pilot Recovery`。Scoop 的备份放在对应 `persist` 或 `cache` 下的 `.scoop-pilot-recovery` 子目录。恢复前保留原路径配置和备份目录，避免用外部工具清空这些目录。隔离不会立即释放占用的空间。
 
 ## 全局命令行工具
 
@@ -82,7 +96,7 @@ scoop install https://github.com/sakiko999/scoop-pilot/releases/latest/download/
 - 首次启动会检测 `SCOOP`、`SCOOP_GLOBAL`、`SCOOP_CACHE`、Scoop 配置和默认安装目录。自定义根目录可以在设置中指定。通常用普通用户运行，只有修改全局安装时需要管理员权限。
 - 先在「软件源」中同步，再到「软件包 → 可更新」核对版本。Scoop 刷新读取本地文件，清单、缓存和旧版本切换只作用于对应的 Scoop 安装。
 - 点击软件包查看清单、依赖、版本、安装说明和可用操作。
-- 清理旧版本会移除可回退的版本。在「缓存」勾选文件或全选当前筛选结果后，可在确认窗口逐项核对文件和大小。筛选或刷新后，仅保留目录与文件信息未变且仍在列表中的选择。
+- 清理旧版本会移除可回退的版本。直接清理安装包缓存会删除所选文件，不经过卸载残留隔离区。在「清理 → 安装包缓存」勾选文件或全选当前筛选结果后，可在确认窗口逐项核对文件和大小。筛选或刷新后，仅保留目录与文件信息未变且仍在列表中的选择。
 - 用「设置」中的「导出 Scoopfile」备份软件与可识别的软件源。换机后使用「导入 Scoopfile」补装，核对清单中的旧版本与软件源当前提供的版本，再选择安装项。只使用本地已有的软件源，自动跳过已安装、全局、锁定、架构或来源不符的项目。每个文件最多 2 MB、2,000 个软件包。
 - 软件源中的清单可能包含有执行权限的脚本。请只添加可信的软件源，安装前可先查看原始清单。导入导出均不处理本机代理等配置。
 
@@ -101,6 +115,8 @@ GHProxy 默认关闭。打开「设置 → GitHub 下载加速」，核对预填
 Scoop 与 WinGet 共用下载设置。自动模式优先尝试 [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) 预下载，无法确定安装器、下载或校验失败时交回包管理器处理。「包管理器原生」关闭 MDM。「仅 MDM」在预下载失败时停止任务，安装 MDM 自身时用原生方式。可从任务日志查看下载器、代理命中、哈希校验和回退原因。
 
 关闭 GHProxy 时仍可使用 MDM。WinGet 支持具有明确 SHA-256 的公开 HTTPS 安装器，包括厂商 CDN 地址。带凭据、查询参数或片段的 URL 不参与 WinGet 预下载。npm、pnpm、Bun 和 Cargo 继续通过自身的仓库和下载流程获取软件包。
+
+状态栏右侧显示所选 MDM 连接方式和检测结果。点击可直接切换下载方式。窗口较矮时，入口移至标题栏。启用 MDM 时，窗口可见且空闲时约每 15 秒检查一次。也可以按 F5 重新检测。
 
 MDM 需要单独安装，可选 CLI 或已运行且启用自动化接口的桌面端。连接数、代理、DNS 和适配器选项用于 CLI。
 
@@ -138,9 +154,10 @@ cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --
 - [桌面程序](crates/scoop-desktop/src/main.rs)用 GPUI 和 [GPUI Component](https://github.com/longbridge/gpui-kit) 实现原生窗口、虚拟列表、输入和弹窗。Windows 托盘、单实例唤醒、窗口置顶和材质由 [host](crates/scoop-desktop/src/host/windows.rs) 处理。
 - [引擎](crates/scoop-engine/src/lib.rs)负责检测安装环境、读取清单、验证请求、串行执行任务和记录传输。界面直接调用 Rust 接口，后台读取按管理器独立调度。[扩展包管理器](docs/package-managers.md)介绍了请求如何绑定到管理器、软件源和安装位置。
 - `ui-test` 仅供自动验收使用。原生窗口测试派发键盘和鼠标事件，读取平台渲染结果并保存 PNG。正式可执行文件不带此功能。文中的界面截图使用预览数据。
+- 单独验证卸载和恢复界面可运行 `cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --test-cleanup --snapshots artifacts/cleanup`。演示模式在内存中模拟扫描和隔离，不会变更本机应用或注册表。
 - 单独验证缩放可运行 `cargo run --locked --features ui-test -- --demo --opaque-window --diagnostics --test-scaling --snapshots artifacts/scaling`。测试在预览窗口内切换文字倍率、缩小窗口，用键盘和鼠标检查搜索、多选、弹窗和滚动。在 Windows 上还会验证 PerMonitorV2，向测试窗口发送 `WM_DPICHANGED`，核对渲染尺寸及物理坐标点击结果，并从 `UISettings` 重新读取系统文字倍率。测试不会修改系统设置。
 - 集成测试脚本使用 Node.js 24，直接运行即可。已安装 npm、pnpm、Bun、Cargo 和 tar 时，可执行 `node scripts/global-smoke.mjs`。测试在临时目录中使用本地仓库，验证查询、安装、更新、卸载和路径隔离。
-- Windows CI 在一次性的 GitHub 托管 Windows x64 运行器上创建独立的 Scoop 目录，通过 GPUI 窗口安装与卸载本地测试包，同时核对实际文件、列表状态和任务日志。引擎测试另行覆盖 WinGet、MDM、GHProxy、包校验、缓存复用、预下载失败回退、版本切换和批量操作。验证通过后构建便携 ZIP 和 SHA-256 校验文件。
+- Windows CI 在一次性的 GitHub 托管 Windows x64 运行器上创建独立的 Scoop 目录，通过 GPUI 窗口安装与卸载本地测试包，同时核对实际文件、列表状态和任务日志，并从窗口隔离再恢复专用测试目录，比较恢复文件的每个字节。另一个测试在运行器上临时登记专用桌面程序，验证安装信息、卸载器调用和残留检测。引擎测试另行覆盖 WinGet、MDM、GHProxy、包校验、缓存复用、预下载失败回退、版本切换和批量操作。验证通过后构建便携 ZIP 和 SHA-256 校验文件。
 - 发布时可以推送与应用版本一致的 `vX.Y.Z` 标签，或在 `main` 提交对应的 `docs/releases/vX.Y.Z.md`，提交标题须为 `release: vX.Y.Z`。后一种方式会在全部测试通过后为该提交创建标签。工作流会为测试通过的 Windows x64 便携包计算 SHA-256，用 `node scripts/manifest.mjs` 生成 Scoop 清单，最后一起发布 `scoop-pilot-x64.zip`、`SHA256SUMS.txt` 和 `scoop-pilot.json`。
 
 ## 许可

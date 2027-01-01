@@ -192,6 +192,7 @@ pub struct Row {
     pub instance: Option<Instance>,
     pub installations: Vec<Installation>,
     pub program: Option<scoop_engine::WindowsProgram>,
+    pub installed_on: Option<time::Date>,
     pub local: bool,
     pub status: Status,
     pub latest: Option<String>,
@@ -219,6 +220,16 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn display_id(&self) -> &str {
+        self.program
+            .as_ref()
+            .map_or(&self.id, |app| app.identifier())
+    }
+    pub fn date_key(&self) -> u64 {
+        self.installed_on.map_or(self.updated, |date| {
+            date.midnight().assume_utc().unix_timestamp() as u64 * 1000
+        })
+    }
     pub fn source_label(&self) -> String {
         if self.source.is_empty() || self.source.eq_ignore_ascii_case(self.manager.id()) {
             self.manager.name().into()
@@ -241,9 +252,13 @@ impl Row {
                 "已从其他软件源安装同名软件。",
                 "Already installed from another bucket.",
             ),
+            Warning::WindowsSettings if self.program.as_ref().is_some_and(|app| app.broken) => (
+                "找不到卸载器，可检查失效记录和残留。",
+                "The uninstaller is missing. Review the registration and leftovers.",
+            ),
             Warning::WindowsSettings => (
-                "无法直接运行此卸载器。请在 Windows 设置中卸载，或复核失效的注册项。",
-                "Open Windows Settings to remove this app or review its broken registration.",
+                "请在 Windows 设置中管理此应用。",
+                "Manage this app in Windows Settings.",
             ),
             Warning::Broken => ("安装元数据不完整。", "Incomplete installation metadata."),
             Warning::Missing => ("本地软件源不包含此清单。", "Missing from local buckets."),
@@ -340,7 +355,7 @@ impl Row {
 
     fn index_text(&mut self) {
         self.search = [
-            &self.id,
+            self.display_id(),
             &self.name,
             self.manager.name(),
             self.manager.ecosystem(),
@@ -409,7 +424,8 @@ impl Row {
             description: record.description.clone(),
             previous: Vec::new(),
             arch: String::new(),
-            size: 0,
+            size: record.program.as_ref().map_or(0, |app| app.estimated_bytes),
+            installed_on: record.program.as_ref().and_then(|app| app.install_date),
             updated: 0,
             homepage: None,
             license: None,
@@ -538,7 +554,16 @@ impl Index {
             if let [a, b] = group.as_slice()
                 && index.rows[*a].manager != index.rows[*b].manager
             {
-                index.desktop_pairs.push((*a, *b));
+                // Share only display data. Keep authorizations, commands and
+                // the installed record tied to the selected provider.
+                let (preferred, native) = if index.rows[*a].manager.installed_only() {
+                    (*b, *a)
+                } else {
+                    (*a, *b)
+                };
+                index.rows[preferred].installed_on = index.rows[native].installed_on;
+                index.rows[preferred].size = index.rows[native].size;
+                index.desktop_pairs.push((preferred, native));
             }
         }
         index
@@ -630,6 +655,7 @@ impl Index {
                 has_update: pkg.updatable,
                 held: pkg.held(),
                 global: pkg.global(),
+                installed_on: None,
                 updated: installed.map_or(pkg.modified, |i| i.updated),
                 location: installed.map(|i| i.location.clone()),
                 previous: installed.map(|i| i.previous.clone()).unwrap_or_default(),

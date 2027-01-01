@@ -91,7 +91,7 @@ fn collect(k: &RegKey, depth: usize, bytes: &mut u64, entries: &mut u64) -> io::
     Ok(node)
 }
 
-fn signature(data: &[u8]) -> String {
+pub(super) fn signature(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 

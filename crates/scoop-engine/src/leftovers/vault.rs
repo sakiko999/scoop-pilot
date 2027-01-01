@@ -266,6 +266,9 @@ fn recover(roots: &Roots, item: &Finding, restore: bool) -> io::Result<()> {
         #[cfg(windows)]
         Address::Registry(scope, key) => {
             let data = read_file(&payload, super::registry::LIMIT)?;
+            if super::registry::signature(&data) != receipt.stamp.signature {
+                return Err(changed());
+            }
             if restore {
                 super::registry::restore(*scope, key, &data, &receipt.stamp)?
             }

@@ -603,6 +603,14 @@ fn only_unambiguous_windows_twins_are_grouped_and_the_native_target_stays_select
     assert_eq!(idx.rows[view.visible[0]].manager, Winget);
     let windows = &idx.rows[view.related[&view.visible[0]][1]];
     assert_eq!(windows.manager, Windows);
+    assert_eq!(windows.display_id(), "Willow");
+    assert_eq!(windows.size, 36 * 1024 * 1024);
+    assert!(windows.date_key() > 0);
+    let paired = &idx.rows[view.visible[0]];
+    assert_eq!(paired.size, windows.size);
+    assert_eq!(paired.installed_on, windows.installed_on);
+    assert_eq!(paired.display_id(), "Studio.Willow");
+    assert!(paired.program.is_none());
     assert!(windows.can(Op::Uninstall) && !windows.can(Op::Update));
     assert_eq!(
         idx.view("", &f, &HashSet::new(), Some(&windows.key))

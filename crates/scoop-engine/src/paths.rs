@@ -141,10 +141,14 @@ impl Environment {
             .or_else(|| config_path(&values, "cache_path"))
             .unwrap_or_else(|| root.join("cache"));
         let mut system = Self::from_paths(root, global, cache, config, &values);
-        system.mdm = find_mdm(&system.root, &system.global, settings);
+        system.refresh_downloader(settings);
         system.tools = crate::managers::detect_tools(&system);
-        system.ipc = crate::mdm::ipc_available(&system);
         system
+    }
+
+    pub(crate) fn refresh_downloader(&mut self, settings: &Settings) {
+        self.mdm = find_mdm(&self.root, &self.global, settings);
+        self.ipc = crate::mdm::ipc_available(self);
     }
 
     /// Use a single self-contained installation, e.g. for catalog inspection.

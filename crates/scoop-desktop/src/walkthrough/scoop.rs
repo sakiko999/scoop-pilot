@@ -181,7 +181,10 @@ impl Walkthrough<'_> {
                     .map(|r| r.issues.clone())
             })?
             .context("No uninstall scan")?;
-        diagnostics(format!("Leftover scan skipped {problems:?}"));
+        ensure!(
+            problems.is_empty(),
+            "unexpected skipped targets: {problems:?}"
+        );
         ensure!(
             fs::read(&note)? == sample,
             "automatic scan must leave user files intact"

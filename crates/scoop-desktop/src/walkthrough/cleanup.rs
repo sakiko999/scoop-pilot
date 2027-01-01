@@ -19,6 +19,15 @@ impl Walkthrough<'_> {
                 cx,
             );
         })?;
+        self.click("cache")?;
+        self.visible(&["find-leftovers", "find-broken"])?;
+        self.capture("cleanup-start").await?;
+        self.viewport(640., 400.).await?;
+        self.text_size(225)?;
+        self.visible(&["find-leftovers", "find-broken", "mdm-status"])?;
+        self.capture("text-cleanup-start").await?;
+        self.text_size(100)?;
+        self.viewport(1210., 790.).await?;
         self.click("mdm-status")?;
         ensure!(self.update(|a, _, _| a.page == Page::Settings)?);
         self.click("connection-1")?;
@@ -28,6 +37,14 @@ impl Walkthrough<'_> {
         ensure!(self.update(|a, _, _| a.settings.backend == Backend::Native)?);
         self.click("backend-0")?;
         self.click("connection-0")?;
+        self.click("packages")?;
+        self.query("Willow Reader")?;
+        self.click("row-windows-Willow Reader")?;
+        self.capture("failed-installer").await?;
+        self.click("scan-broken")?;
+        ensure!(self.update(|a, _, _| a.cleanup.count())? == 5);
+        self.click("keep-residue")?;
+        ensure!(self.update(|a, _, _| a.cleanup.count())? == 0);
         self.click("packages")?;
         self.query("Willow Notes")?;
         self.click("row-windows-Willow Notes")?;
@@ -108,6 +125,8 @@ impl Walkthrough<'_> {
         self.click("dismiss")?;
         self.text_size(100)?;
         self.viewport(1160., 740.).await?;
+        self.click("keep-residue")?;
+        ensure!(self.update(|a, _, _| a.cleanup.count())? == 7);
         self.click("tasks")?;
         self.click("task-filter-all")?;
         self.click("scan-task")?;

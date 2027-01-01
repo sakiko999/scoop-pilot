@@ -251,8 +251,7 @@ fn desktop(key: &RegKey, scope: Hive, subkey: String, admin: bool) -> Option<App
         publisher: publisher.clone(),
         removable: removal != Removal::Settings,
         broken,
-        install_date: (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..])),
+        install_date: super::registration_date(&date),
         estimated_bytes: u64::from(number(key, "EstimatedSize")) * 1024,
         origin: Origin::Desktop { scope, subkey },
     };
@@ -324,7 +323,10 @@ fn packaged() -> ::windows::core::Result<Vec<App>> {
             let publisher = clean(&p.PublisherDisplayName().unwrap_or_default().to_string());
             let program = WindowsProgram {
                 publisher: publisher.clone(),
-                install_date: None,
+                install_date: p
+                    .InstalledDate()
+                    .ok()
+                    .and_then(|stamp| super::package_date(stamp.UniversalTime)),
                 estimated_bytes: 0,
                 removable: true,
                 broken: false,

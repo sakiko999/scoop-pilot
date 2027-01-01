@@ -90,6 +90,7 @@ struct Pilot {
     refreshing: bool,
     visible: bool,
     last_refresh: Instant,
+    last_downloader_check: Option<Instant>,
     loading: bool,
     library: Workspace,
     online: runtime::Search,
@@ -188,6 +189,7 @@ impl Pilot {
             visible: window.is_visible(),
             loading: !demo,
             last_refresh: Instant::now(),
+            last_downloader_check: Some(Instant::now()),
         };
         cx.set_reduce_motion(this.settings.reduce_motion);
         this.apply_theme(cx);
@@ -305,7 +307,7 @@ impl Pilot {
         self.toast = None;
         self.page = page;
         if page == Page::Cache {
-            self.cleanup.enter(self.active_manager(ManagerId::Scoop));
+            self.cleanup.enter();
         }
         self.library.reset_view(View::Installed);
         self.transfers.reset(page);

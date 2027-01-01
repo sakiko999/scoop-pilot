@@ -340,6 +340,25 @@ impl Pilot {
                     }),
             );
         }
+        if let Some(program) = entry.and_then(|r| r.program.as_ref()) {
+            let publisher = if program.publisher.is_empty() {
+                self.t("未注明发布者", "Unknown publisher")
+            } else {
+                &program.publisher
+            };
+            item = item.child(
+                div()
+                    .text_size(text_px(12.))
+                    .text_color(p.secondary)
+                    .line_height(text_px(18.))
+                    .child(format!(
+                        "{}  ·  {}  ·  {}",
+                        publisher,
+                        program.source(),
+                        program.identifier()
+                    )),
+            );
+        }
         if let Some(location) = review.snapshots[n]
             .as_ref()
             .and_then(|s| s.location.as_ref())

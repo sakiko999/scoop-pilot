@@ -167,7 +167,7 @@ impl Roots {
     }
 }
 
-fn same_or_under(dir: &Path, base: &Path) -> bool {
+pub(super) fn same_or_under(dir: &Path, base: &Path) -> bool {
     let norm = |path: &Path| path.to_string_lossy().replace('\\', "/").to_lowercase();
     Path::new(&norm(dir)).starts_with(norm(base))
 }

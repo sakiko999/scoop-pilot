@@ -1,7 +1,7 @@
 //! Uninstall results live beside the existing package cache. Files and
 //! registry values are reviewed together and always start unselected.
 mod panel;
-use crate::{Dialog, Page, Pilot, TextScale, ui::*};
+use crate::{Dialog, Page, Pilot, ui::*};
 use gpui::{Context, ListAlignment, ListState, Window, px};
 use scoop_engine::{
     Phase, Task,
@@ -12,8 +12,8 @@ use std::collections::{HashSet, VecDeque};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
-    Cache,
     Leftovers,
+    Cache,
     Quarantine,
 }
 
@@ -39,7 +39,8 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub fn resize(&self, scale: TextScale) {
+    #[cfg(any(windows, feature = "ui-test"))]
+    pub fn resize(&self, scale: crate::TextScale) {
         reflow_rows(&self.scroll, scale.extent(74., 42.))
     }
     pub fn label(&self, zh: bool) -> &'static str {
@@ -116,12 +117,8 @@ impl Default for Cleanup {
     }
 }
 impl Cleanup {
-    pub fn enter(&mut self, cache: bool) {
-        self.switch(if cache && self.live.items.is_empty() {
-            Tab::Cache
-        } else {
-            Tab::Leftovers
-        });
+    pub fn enter(&mut self) {
+        self.switch(Tab::Leftovers);
     }
     pub fn count(&self) -> usize {
         self.live.items.len()
@@ -248,6 +245,29 @@ impl Cleanup {
             .map(|&i| &self.report().items[i])
             .filter(|i| !i.needs_admin && self.marks.contains(i.identifier()))
     }
+    // A user can keep app data without moving it. Only affect the current
+    // results. A later explicit scan may find the same paths again.
+    fn keep(&mut self) {
+        if self.busy || !self.on_leftovers() {
+            return;
+        }
+        let keep: HashSet<_> = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.marks.is_empty() || self.marks.contains(self.live.items[i].identifier())
+            })
+            .collect();
+        let mut n = 0;
+        self.live.items.retain(|_| {
+            let retain = !keep.contains(&n);
+            n += 1;
+            retain
+        });
+        self.info = None;
+        self.rebuild()
+    }
     fn plan(&self, change: Change) -> Option<Plan> {
         if self.busy
             || (change == Change::Quarantine) != self.on_leftovers()
@@ -328,7 +348,6 @@ pub(super) fn example(app: &str, broken: bool) -> Report {
 impl Pilot {
     pub(crate) fn open_leftovers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.go(Page::Cache, w, cx);
-        self.cleanup.switch(Tab::Leftovers);
         cx.notify()
     }
     pub(crate) fn scan_registered(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -566,11 +585,32 @@ mod tests {
     }
 
     #[test]
+    fn keep_only_dismisses_visible_records_and_never_changes_the_vault() {
+        let mut c = Cleanup::default();
+        c.receive(&VecDeque::from([removal(2, "Two"), removal(1, "One")]));
+        c.enter();
+        c.filter("One");
+        let id = c.live.items[c.visible[0]].identifier().to_owned();
+        c.toggle(&id);
+        c.keep();
+        assert_eq!(c.count(), 7);
+        assert!(c.marks.is_empty());
+        c.keep();
+        assert_eq!(c.count(), 4);
+        assert!(c.live.items.iter().all(|r| r.app == "Two"));
+        c.saved = example("Notes", false);
+        c.switch(Tab::Quarantine);
+        c.toggle_all();
+        c.keep();
+        assert_eq!(c.count(), 4);
+        assert_eq!(c.saved.items.len(), 4);
+    }
+    #[test]
     fn multiple_uninstalls_accumulate_and_prior_results_cannot_reappear() {
         let mut c = Cleanup::default();
         let tasks = VecDeque::from([removal(3, "Three"), removal(2, "Two"), removal(1, "One")]);
         c.receive(&tasks);
-        c.enter(true);
+        c.enter();
         assert!(c.on_leftovers());
         assert_eq!(c.visible.len(), 12);
         c.filter("Three");
@@ -600,7 +640,7 @@ mod tests {
         let mut data = example("Notes", false);
         data.items[0].needs_admin = true;
         c.receive_report(data);
-        c.enter(false);
+        c.enter();
         let id = c.live.items[0].identifier().to_owned();
         c.toggle(&id);
         assert!(c.plan(Change::Quarantine).is_none());

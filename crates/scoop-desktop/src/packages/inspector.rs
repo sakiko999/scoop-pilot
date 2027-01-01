@@ -311,6 +311,8 @@ impl Pilot {
                 .child(Label::new(r.description.clone()).selectable(true))
         };
         let mut content = col()
+            .w_full()
+            .min_w_0()
             .gap(px(13.))
             .px(px(17.))
             .pb(px(20.))
@@ -322,6 +324,8 @@ impl Pilot {
         if let Some(warning) = r.warning(zh) {
             content = content.child(
                 row()
+                    .w_full()
+                    .items_start()
                     .p(px(10.))
                     .gap(px(8.))
                     .bg(p.warning.opacity(0.08))
@@ -330,9 +334,10 @@ impl Pilot {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_color(p.warning)
                             .line_height(text_px(18.))
-                            .child(warning),
+                            .child(Label::new(warning).selectable(true)),
                     ),
             );
         }
@@ -415,10 +420,7 @@ impl Pilot {
                     ),
             );
         }
-        let id = r
-            .program
-            .as_ref()
-            .map_or_else(|| r.id.clone(), |app| app.identifier().to_owned());
+        let id = r.display_id().to_owned();
         let pair = |label: &'static str, value: String| {
             row()
                 .w_full()
@@ -468,16 +470,10 @@ impl Pilot {
                 if !app.publisher.is_empty() {
                     s = s.child(pair(self.t("发布者", "Publisher"), app.publisher.clone()));
                 }
-                if let Some(date) = &app.install_date {
-                    s = s.child(pair(self.t("安装日期", "Installed on"), date.clone()));
-                }
-                if app.estimated_bytes > 0 {
-                    s = s.child(pair(
-                        self.t("估算大小", "Est. size"),
-                        catalog::bytes(app.estimated_bytes),
-                    ));
-                }
                 s
+            })
+            .when_some(r.installed_on, |s, date| {
+                s.child(pair(self.t("安装日期", "Installed on"), date.to_string()))
             })
             .when_some(r.installed.clone(), |s, v| {
                 s.child(pair(self.t("当前版本", "Installed"), v))
@@ -498,7 +494,12 @@ impl Pilot {
                 s.child(pair(self.t("许可证", "License"), v))
             })
             .when(r.size > 0, |s| {
-                s.child(pair(self.t("缓存", "Cache"), catalog::bytes(r.size)))
+                let label = if r.manager.uses_catalog() {
+                    self.t("缓存", "Cache")
+                } else {
+                    self.t("估算大小", "Est. size")
+                };
+                s.child(pair(label, catalog::bytes(r.size)))
             })
             .when(r.updated > 0, |s| {
                 s.child(pair(self.t("更新日期", "Modified"), date(r.updated)))

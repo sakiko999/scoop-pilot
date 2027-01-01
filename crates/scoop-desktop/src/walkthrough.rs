@@ -306,6 +306,9 @@ impl Walkthrough<'_> {
         ] {
             self.click(name)?;
             ensure!(self.update(|app, _, _| app.page)? == page, "page {name}");
+            if page == Page::Cache {
+                self.click("cleanup-cache")?;
+            }
             self.capture(name).await?;
             if page == Page::Cache {
                 self.cache_review().await?;

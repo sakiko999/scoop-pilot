@@ -80,6 +80,9 @@ fn manual_scan_never_takes_a_path_glob_device_or_shared_tree() {
         "CON",
         "prn.txt",
         "data",
+        "数据",
+        "用户",
+        "XY",
         "WindowsApps",
         "Windows",
         "reg:foo",
@@ -99,6 +102,7 @@ fn manual_scan_never_takes_a_path_glob_device_or_shared_tree() {
         assert!(Subject::named(name).is_err(), "allowed {name}");
     }
     assert!(Subject::named("Pilot Studio").is_ok());
+    assert!(Subject::named("笔记").is_ok());
     let env = Fixture::new();
     assert!(env.roots.path(Root::Roaming, &["Cache".into()]).is_err());
     assert!(env.roots.path(Root::Persist, &["scoop".into()]).is_err());
@@ -217,20 +221,11 @@ fn links_at_any_depth_do_not_escape_a_candidate() {
     }
     let report = f.scan();
     assert!(report.items.is_empty());
-    // The registry scan on Windows can independently encounter unreadable keys.
-    // Check the exact folder rejection, including the name and reason.
-    let expected = format!("{} · {}", f.folder().display(), invalid());
+    assert_eq!(report.skipped, 1, "{:?}", report.issues);
     assert_eq!(
-        report
-            .issues
-            .iter()
-            .filter(|item| **item == expected)
-            .count(),
-        1,
-        "{:?}",
-        report.issues
+        report.issues,
+        [format!("{} · {}", f.folder().display(), invalid())]
     );
-    assert!(report.skipped >= 1);
     assert_eq!(fs::read(outside.join("keep")).unwrap(), b"keep");
 }
 
@@ -392,4 +387,69 @@ fn broken_uninstaller_rescan_is_bound_to_the_original_product_registration() {
     let outcome = f.change(Change::Restore, &f.history().items);
     assert_eq!(outcome.done.len(), 1, "{:?}", outcome.errors);
     assert_eq!(find().unwrap().id, next.id);
+}
+
+#[test]
+fn installation_evidence_requires_a_known_root_and_matching_product() {
+    let mut f = Fixture::new();
+    let apps = &f.roots.locations[&Root::ProgramFiles];
+    let path = apps.join("PilotNotes");
+    fs::create_dir_all(&path).unwrap();
+    f.app.name = "Pilot Notes (x64)".into();
+    assert!(f.scan().items.is_empty());
+    f.app.location = Some(path.clone());
+    let scan = f.scan();
+    assert_eq!(scan.items.len(), 1, "{:?}", scan.issues);
+    let candidate = &scan.items[0];
+    assert!(candidate.needs_admin);
+    assert_eq!(candidate.evidence, Evidence::Location);
+    assert_eq!(candidate.kind, Kind::Install);
+    assert!(candidate.contains_installation(&Record {
+        location: Some(path.join("Tools")),
+        ..Default::default()
+    }));
+    assert!(!candidate.contains_installation(&Record {
+        location: Some(apps.join("PilotNotes Beta")),
+        ..Default::default()
+    }));
+    assert!(f.change(Change::Quarantine, &scan.items).done.is_empty());
+    assert!(path.exists());
+    f.app.name = "Other Studio".into();
+    assert!(f.scan().items.is_empty());
+    f.app.name = "Pilot Notes".into();
+    let outside = f.data.parent().unwrap().join("PilotNotes");
+    fs::create_dir(&outside).unwrap();
+    f.app.location = Some(outside);
+    assert!(f.scan().items.is_empty());
+}
+
+#[test]
+fn data_roots_cannot_select_arbitrary_files_or_fake_shortcuts() {
+    let mut f = Fixture::new();
+    fs::write(f.folder(), b"not an app directory").unwrap();
+    let root = f.data.parent().unwrap().join("Desktop");
+    fs::create_dir_all(root.join(format!("{}.lnk", f.app.name))).unwrap();
+    f.roots.locations.insert(Root::Desktop, root);
+    let report = f.scan();
+    assert!(report.items.is_empty());
+    assert_eq!(report.skipped, 2, "{:?}", report.issues);
+}
+
+#[test]
+fn package_recovery_slots_are_bound_to_the_respective_package_root() {
+    let f = Fixture::new();
+    f.populate();
+    let item = f.scan().items.remove(0);
+    assert_eq!(f.change(Change::Quarantine, &[item]).done.len(), 1);
+    let history = f.history();
+    let name = history.items[0].slot.as_ref().unwrap();
+    let user = f.roots.user.as_ref().unwrap();
+    let injected = f.roots.locations[&Root::Persist].join(".scoop-pilot-recovery");
+    fs::create_dir_all(&injected).unwrap();
+    fs::rename(user.join(name), injected.join(name)).unwrap();
+    let next = f.history();
+    assert!(next.items.is_empty());
+    assert_eq!(next.skipped, 1);
+    assert!(f.change(Change::Restore, &history.items).done.is_empty());
+    assert!(injected.join(name).join("payload").exists());
 }

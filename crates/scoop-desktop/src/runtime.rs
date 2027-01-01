@@ -698,6 +698,26 @@ impl Pilot {
             self.toast = None;
             cx.notify()
         }
+        if self.visible
+            && !self.refreshing
+            && !self.cleanup.busy
+            && self.dialog.is_none()
+            && self.settings.backend != scoop_engine::Backend::Native
+            && self
+                .last_downloader_check
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(15))
+            && let Some(engine) = self.engine.clone()
+        {
+            self.last_downloader_check = None;
+            Self::worker(
+                cx,
+                move || {
+                    engine.refresh_downloader();
+                    Ok(())
+                },
+                |this, _, _| this.last_downloader_check = Some(Instant::now()),
+            );
+        }
         let minutes = self.settings.refresh_minutes;
         if self.visible
             && minutes > 0

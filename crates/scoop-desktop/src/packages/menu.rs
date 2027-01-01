@@ -38,6 +38,7 @@ enum Choice {
     Inspector,
     Help,
     Leftovers,
+    CheckRegistration(String),
     Settings,
     Star(String),
     Operation(String, Op),
@@ -268,7 +269,7 @@ impl Pilot {
                 );
                 options.push(
                     Item::new(
-                        t("显示缓存和日期列", "Show cache and date columns"),
+                        t("显示大小和日期列", "Show size and date columns"),
                         "columns-3",
                         Choice::Extended,
                     )
@@ -342,11 +343,25 @@ impl Pilot {
                             }
                         }
                     }
+                    if r.program.as_ref().is_some_and(|p| p.broken) {
+                        options.push(Item::new(
+                            t("检查失效卸载项", "Check broken entry"),
+                            "scan-search",
+                            Choice::CheckRegistration(r.name.clone()),
+                        ));
+                    }
                     options.push(Item::new(
                         t("复制标识符", "Copy package ID"),
                         "copy",
-                        Choice::Copy(r.id.clone()),
+                        Choice::Copy(r.display_id().to_owned()),
                     ));
+                    if let Some(path) = r.program.as_ref().and_then(|p| p.registry_path()) {
+                        options.push(Item::new(
+                            t("复制卸载注册表路径", "Copy uninstall registry path"),
+                            "database",
+                            Choice::Copy(path),
+                        ));
+                    }
                     if let Some(command) = r.primary_command() {
                         options.push(Item::new(
                             t("复制命令", "Copy command"),
@@ -474,6 +489,7 @@ impl Pilot {
             Choice::Sync => return self.submit(self.sync_requests(), cx),
             Choice::Help => return self.help(cx),
             Choice::Leftovers => return self.open_leftovers(w, cx),
+            Choice::CheckRegistration(name) => return self.scan_registered(&name, w, cx),
             Choice::Settings => return self.settings_at("package-managers", w, cx),
             Choice::Import => return self.import_list(cx),
             Choice::Export => return self.export_list(cx),

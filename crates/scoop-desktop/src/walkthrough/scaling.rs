@@ -284,6 +284,9 @@ impl Walkthrough<'_> {
             ("about", "text-about"),
         ] {
             self.click(page)?;
+            if page == "cache" {
+                self.click("cleanup-cache")?;
+            }
             self.capture(name).await?;
             if page == "sources" {
                 self.click("source-scoop-main")?;

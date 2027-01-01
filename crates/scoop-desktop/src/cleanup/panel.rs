@@ -254,6 +254,14 @@ impl Pilot {
             } else {
                 (self.t("检查卸载残留","Check for leftovers"),self.t("卸载后，扫描结果会出现在这里。也可以在顶部搜索框输入已卸载软件的完整名称，再按 Enter。","Results appear here after uninstalling. To scan another app, type its exact name in the search box above and press Enter."))
             };
+            let hint = if short && tiny && blank && !history && !c.busy {
+                self.t(
+                    "在顶部输入软件全名，按 Enter 扫描。",
+                    "Enter the full app name above and press Enter.",
+                )
+            } else {
+                hint
+            };
             let note = if blank {
                 c.info.clone().unwrap_or_else(|| hint.to_string())
             } else {
@@ -262,8 +270,8 @@ impl Pilot {
             let empty = col()
                 .items_center()
                 .justify_center()
-                .gap(px(12.))
-                .p(px(17.))
+                .gap(px(if short { 7. } else { 12. }))
+                .p(px(if short { 8. } else { 17. }))
                 .when(!short, |s| {
                     s.child(
                         div()
@@ -284,7 +292,9 @@ impl Pilot {
                             )),
                     )
                 })
-                .child(title(heading))
+                .when(!short || !tiny || !blank || history || c.busy, |s| {
+                    s.child(title(heading))
+                })
                 .child(
                     div()
                         .w_full()
@@ -302,7 +312,7 @@ impl Pilot {
                             .justify_center()
                             .gap(px(9.))
                             .mt(px(5.)),
-                        false,
+                        tiny && !self.zh(),
                     ))
                 })
                 .when(!c.busy && !blank, |s| {
@@ -534,7 +544,10 @@ impl Pilot {
                 pick,
             ))
             .when(!tiny && n > 0, |s| s.child(caption(bytes(size), p)))
-            .child(spacer());
+            .child(spacer())
+            .when(c.busy && !tiny, |s| {
+                s.child(caption(self.t("正在处理…", "Working…"), p))
+            });
         if report.skipped > 0 {
             let label = if self.zh() {
                 format!("已跳过 {} 项", report.skipped)
@@ -593,7 +606,40 @@ impl Pilot {
                 Change::Restore,
             ))
         } else {
-            bar.child(action(
+            let label = if n > 0 {
+                self.t("保留所选", "Keep selected")
+            } else {
+                self.t("清空当前列表", "Dismiss results")
+            };
+            let tip = if n > 0 {
+                self.t(
+                    "保留所选文件和注册表项，仅从列表移除",
+                    "Keep the selected data and dismiss these results",
+                )
+            } else {
+                self.t(
+                    "仅清空当前显示的结果，保留原始数据",
+                    "Dismiss the visible results without changing any data",
+                )
+            };
+            bar.when(!c.visible.is_empty(), |bar| {
+                bar.child(labelled(
+                    button("keep-residue", "", Kind::Quiet, p)
+                        .control_id("keep-residue")
+                        .px(px(if tiny { 7. } else { 10. }))
+                        .when(tiny, |s| s.child(icon("list-minus", 16., p.secondary)))
+                        .when(!tiny, |s| s.child(label))
+                        .when(!c.busy, |s| {
+                            s.on_click(cx.listener(|this, _, _, cx| {
+                                this.cleanup.keep();
+                                cx.notify()
+                            }))
+                        })
+                        .when(c.busy, |s| s.opacity(0.4).cursor_default()),
+                    tip,
+                ))
+            })
+            .child(action(
                 "quarantine",
                 self.t("移入隔离区", "Quarantine"),
                 "archive",

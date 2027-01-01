@@ -3,6 +3,9 @@
 //! an integration failure in Scoop itself.
 #![cfg(windows)]
 
+#[path = "windows/desktop.rs"]
+mod desktop;
+
 use scoop_engine::{Action, Backend, Engine, ManagerId, Phase, Settings};
 use std::{
     env, fs,

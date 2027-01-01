@@ -57,23 +57,21 @@ fn windows_apps() -> Result<Vec<Record>, String> {
 }
 
 fn verify_absent(subject: &Subject, records: &[Record]) -> Result<(), String> {
-    let mut broken = false;
-    for p in records.iter().filter(|p| subject.matches(&p.name)) {
+    for p in records.iter().filter(|p| subject.recognizes(p)) {
         if subject.is_broken()
             && p.id == subject.id
             && p.program.as_ref().is_some_and(|app| app.broken)
         {
-            broken = true
-        } else {
-            return Err(format!(
-                "{} is still registered. Uninstall it first.",
-                subject.name
-            ));
+            continue;
         }
+        return Err(format!(
+            "{} is still registered. Uninstall it first.",
+            subject.name
+        ));
     }
-    if subject.is_broken() && !broken {
-        return Err("The broken registration changed. Scan again.".into());
-    }
+    // A user may have already quarantined the broken registration as a
+    // separate action. A missing key cannot authorize another registration:
+    // the vault re-reads its original address and stamp before moving it.
     Ok(())
 }
 
@@ -162,6 +160,15 @@ impl Engine {
             let mut checked = HashSet::new();
             for item in items {
                 let subject = &item.subject;
+                if registered
+                    .iter()
+                    .any(|p| p.id != subject.id && item.contains_installation(p))
+                {
+                    return Err(format!(
+                        "{} contains another installed application.",
+                        item.path
+                    ));
+                }
                 if checked.insert(std::sync::Arc::as_ptr(subject)) {
                     verify_absent(subject, &registered)?;
                     if self.shared.lock().in_use(subject) {
@@ -209,7 +216,10 @@ mod tests {
         let broken = Subject::broken(&p).unwrap();
         assert!(verify_absent(&broken, std::slice::from_ref(&p)).is_ok());
         p.program.as_mut().unwrap().broken = false;
+        assert!(verify_absent(&broken, std::slice::from_ref(&p)).is_err());
+        p.name = "Renamed Reader".into();
+        p.id = "different".into();
         assert!(verify_absent(&broken, &[p]).is_err());
-        assert!(verify_absent(&broken, &[]).is_err());
+        assert!(verify_absent(&broken, &[]).is_ok());
     }
 }

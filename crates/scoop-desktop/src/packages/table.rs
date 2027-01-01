@@ -225,8 +225,8 @@ impl Sort {
             (Self::Installed, if zh { "当前版本" } else { "Installed" }),
             (Self::Latest, if zh { "最新版本" } else { "Latest" }),
             (Self::Source, if zh { "来源" } else { "Source" }),
-            (Self::Size, if zh { "缓存" } else { "Cache" }),
-            (Self::Updated, if zh { "更新日期" } else { "Modified" }),
+            (Self::Size, if zh { "大小" } else { "Size" }),
+            (Self::Updated, if zh { "日期" } else { "Date" }),
             (Self::Status, if zh { "状态" } else { "Status" }),
         ]
     }
@@ -581,7 +581,7 @@ impl Pilot {
             "{} · {} · {} · {}",
             r.manager.name(),
             r.name,
-            r.id,
+            r.display_id(),
             r.status.label(self.zh())
         );
         let key = r.key.clone();
@@ -606,7 +606,7 @@ impl Pilot {
             .child(
                 checkbox(
                     "mark",
-                    format!("{} {}", self.t("选择", "Select"), r.id),
+                    format!("{} {}", self.t("选择", "Select"), r.display_id()),
                     marked,
                     false,
                     p,
@@ -673,14 +673,22 @@ impl Pilot {
                         .child(source)
                         .when(c.extra, |s| {
                             s.child(c.cell(Sort::Size).child(caption(
-                                if r.size > 0 {
+                                if r.size > 0 && !r.manager.uses_catalog() {
+                                    format!("≈ {}", catalog::bytes(r.size))
+                                } else if r.size > 0 {
                                     catalog::bytes(r.size)
                                 } else {
                                     "—".into()
                                 },
                                 p,
                             )))
-                            .child(c.cell(Sort::Updated).child(caption(date(r.updated), p)))
+                            .child(
+                                c.cell(Sort::Updated).child(caption(
+                                    r.installed_on
+                                        .map_or_else(|| date(r.updated), |d| d.to_string()),
+                                    p,
+                                )),
+                            )
                         })
                         .child(status)
                 }

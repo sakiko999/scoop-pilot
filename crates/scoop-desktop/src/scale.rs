@@ -87,6 +87,10 @@ impl Layout {
         self.height < 280. + self.scale.scaled(120.)
     }
 
+    pub fn has_status_bar(self) -> bool {
+        !self.short() && self.height >= f32::from(self.scale.control(440.))
+    }
+
     pub fn title_height(self) -> Pixels {
         self.scale.control(if self.short() { 45. } else { 56. })
     }

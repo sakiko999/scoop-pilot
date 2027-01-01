@@ -20,6 +20,7 @@ use std::{
 
 pub(crate) enum Dialog {
     Review(Review),
+    Cleanup(Box<crate::cleanup::Plan>),
     Import(Box<ImportReview>),
     Cancel(u64),
     Clear,
@@ -60,6 +61,7 @@ pub(crate) struct Review {
     requests: Vec<Request>,
     snapshots: Vec<Option<Snapshot>>,
     commands: bool,
+    pub(crate) scan: bool,
     catalog: Option<Weak<Catalog>>,
     scroll: ListState,
 }
@@ -74,6 +76,7 @@ fn needs_review(requests: &[Request]) -> bool {
 impl Dialog {
     pub(crate) fn remeasure(&self, scale: crate::TextScale) {
         match self {
+            Self::Cleanup(plan) => plan.resize(scale),
             Self::Review(review) => reflow_rows(&review.scroll, review.row_estimate(scale)),
             Self::Import(review) => reflow_rows(&review.scroll, ImportReview::row_estimate(scale)),
             _ => {}
@@ -155,7 +158,7 @@ impl Pilot {
         messages.dedup();
         messages
     }
-    fn message(
+    pub(crate) fn message(
         &mut self,
         heading: impl Into<String>,
         text: impl Into<String>,
@@ -328,6 +331,7 @@ impl Pilot {
                 requests,
                 snapshots,
                 commands,
+                scan: true,
                 catalog,
                 scroll,
             }));
@@ -349,7 +353,7 @@ impl Pilot {
         if !same {
             return self.changed_target(cx);
         }
-        self.enqueue(review.requests, cx);
+        self.enqueue_options(review.requests, review.scan, cx);
     }
     pub(crate) fn cancel(&mut self, id: u64, cx: &mut Context<Self>) {
         match self.tasks.iter().find(|t| t.id == id).map(|t| t.phase) {
@@ -376,6 +380,7 @@ impl Pilot {
         w.focus(&self.focus, cx);
         match self.dialog.take() {
             Some(Dialog::Review(review)) => self.accept_review(review, cx),
+            Some(Dialog::Cleanup(plan)) => self.apply_cleanup(*plan, cx),
             Some(Dialog::Cancel(id))
                 if self.tasks.iter().any(|t| t.id == id && t.phase.active()) =>
             {
@@ -391,6 +396,13 @@ impl Pilot {
         let zh = self.zh();
         let (name, body, height, confirm, danger) = match d {
             Dialog::Import(plan) => return self.import_review(plan, w, cx),
+            Dialog::Cleanup(plan) => (
+                plan.heading(self.zh()),
+                self.cleanup_review(plan, cx),
+                476.,
+                true,
+                plan.permanent(),
+            ),
             Dialog::Text { heading, text, .. } => {
                 let output = col().child(
                     div()
@@ -449,7 +461,7 @@ impl Pilot {
             }
         };
         let body = body.size_full().px(px(20.)).pb(px(16.));
-        let content = if matches!(d, Dialog::Review(_)) {
+        let content = if matches!(d, Dialog::Review(_) | Dialog::Cleanup(_)) {
             body.into_any_element()
         } else {
             body.overflow_y_scrollbar()
@@ -492,7 +504,10 @@ impl Pilot {
             footer = footer.child(
                 button(
                     "confirm",
-                    self.t("确认", "Confirm"),
+                    match d {
+                        Dialog::Cleanup(plan) => plan.label(zh),
+                        _ => self.t("确认", "Confirm"),
+                    },
                     if danger { Kind::Danger } else { Kind::Primary },
                     p,
                 )

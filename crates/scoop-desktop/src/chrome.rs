@@ -88,7 +88,7 @@ impl Page {
             Self::Tasks => ("任务", "Tasks"),
             Self::Downloads => ("下载", "Downloads"),
             Self::Sources => ("软件源", "Sources"),
-            Self::Cache => ("缓存", "Cache"),
+            Self::Cache => ("清理", "Cleanup"),
             Self::Settings => ("设置", "Settings"),
             Self::About => ("关于", "About"),
         };
@@ -100,7 +100,7 @@ impl Page {
             Self::Tasks => "list-todo",
             Self::Downloads => "download",
             Self::Sources => "inbox",
-            Self::Cache => "database",
+            Self::Cache => "brush-cleaning",
             Self::Settings => "settings-2",
             Self::About => "info",
         }
@@ -249,6 +249,13 @@ impl Pilot {
                 "Find files, packages or downloaders",
             ),
             Page::Sources => self.t("搜索软件源或仓库地址", "Find sources or repositories"),
+            Page::Cache if self.cleanup.on_leftovers() => self.t(
+                "输入完整软件名，按 Enter 扫描残留",
+                "Type an exact app name and press Enter to scan",
+            ),
+            Page::Cache if self.cleanup.in_history() => {
+                self.t("搜索隔离的文件或注册表项", "Find quarantined files or keys")
+            }
             Page::Cache => self.t("搜索缓存文件或软件包", "Find cache files or packages"),
             _ => self.t("搜索软件包", "Search packages"),
         }
@@ -259,8 +266,9 @@ impl Pilot {
         let layout = self.layout(w);
         let width = layout.width;
         let theme = mac || width > 900.;
+        let status_in_title = !layout.has_status_bar();
         let margin = if mac {
-            135.
+            if status_in_title { 153. } else { 135. }
         } else if theme {
             211.
         } else {
@@ -359,7 +367,7 @@ impl Pilot {
             .gap(px(9.))
             .window_control_area(WindowControlArea::Drag)
             .child(img("pilot.png").size(px(23.)).flex_shrink_0())
-            .when(show_brand, |s| {
+            .when(show_brand && (mac || !status_in_title), |s| {
                 s.child(
                     div()
                         .text_size(text_px(15.))
@@ -367,6 +375,22 @@ impl Pilot {
                         .child("Scoop Pilot"),
                 )
             });
+        let brand = if !mac && status_in_title {
+            // Keep the interactive status outside the draggable region.
+            row()
+                .h_full()
+                .min_w_0()
+                .flex_1()
+                .child(brand.flex_none())
+                .child(self.mdm_indicator(true, cx))
+                .child(
+                    spacer()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+        } else {
+            brand
+        };
         let controls = row()
             .h_full()
             .flex_1()
@@ -377,6 +401,9 @@ impl Pilot {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
+            .when(mac && status_in_title, |s| {
+                s.child(self.mdm_indicator(true, cx))
+            })
             .when(theme, |s| {
                 s.child(
                     labelled(
@@ -499,6 +526,8 @@ impl Pilot {
             let fg = if selected { p.link } else { p.secondary };
             let count = if to == Page::Tasks {
                 self.tasks.iter().filter(|t| t.phase.active()).count()
+            } else if to == Page::Cache {
+                self.cleanup.count()
             } else {
                 0
             };
@@ -789,6 +818,11 @@ impl Pilot {
         let toast = self.toast.as_ref()?;
         let p = self.palette(cx);
         let task = toast.task;
+        let scan = task
+            .and_then(|id| self.tasks.iter().find(|t| t.id == id))
+            .and_then(|t| t.leftovers.as_ref())
+            .is_some_and(|r| !r.items.is_empty())
+            && self.cleanup.count() > 0;
         let layout = self.layout(w);
         Some(
             row()
@@ -834,25 +868,41 @@ impl Pilot {
                                 .line_clamp(if layout.short() { 2 } else { 3 })
                                 .child(toast.message.clone()),
                         )
-                        .when_some(task, |s, id| {
+                        .when(scan, |s| {
                             s.child(
                                 button(
-                                    "view-task",
-                                    self.t("查看任务", "View task"),
+                                    "view-leftovers",
+                                    self.t("查看残留", "Leftovers"),
                                     Kind::Quiet,
                                     p,
                                 )
                                 .text_color(p.link)
-                                .control_id("view-task")
-                                .on_click(cx.listener(
-                                    move |this, _, w, cx| {
-                                        this.go(Page::Tasks, w, cx);
-                                        this.transfers.focus_task(id);
-                                        cx.notify()
-                                    },
-                                )),
+                                .control_id("view-leftovers")
+                                .on_click(cx.listener(|this, _, w, cx| this.open_leftovers(w, cx))),
                             )
                         })
+                        .when_some(
+                            task.filter(|_| !scan || layout.capacity() >= 480.),
+                            |s, id| {
+                                s.child(
+                                    button(
+                                        "view-task",
+                                        self.t("查看任务", "View task"),
+                                        Kind::Quiet,
+                                        p,
+                                    )
+                                    .text_color(p.link)
+                                    .control_id("view-task")
+                                    .on_click(cx.listener(
+                                        move |this, _, w, cx| {
+                                            this.go(Page::Tasks, w, cx);
+                                            this.transfers.focus_task(id);
+                                            cx.notify()
+                                        },
+                                    )),
+                                )
+                            },
+                        )
                         .child(
                             labelled(tool("dismiss", "x", p), self.t("关闭", "Dismiss")).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -874,7 +924,7 @@ impl Render for Pilot {
             Page::Tasks => self.tasks_page(window, cx),
             Page::Downloads => self.downloads_page(window, cx),
             Page::Sources => self.sources_page(window, cx),
-            Page::Cache => self.cache_page(window, cx),
+            Page::Cache => self.cleanup_page(window, cx),
             Page::Settings => self.settings_page(window, cx),
             Page::About => self.about_page(window, cx),
         };
@@ -922,12 +972,9 @@ impl Render for Pilot {
                                     .overflow_hidden()
                                     .child(page),
                             )
-                            .when(
-                                !self.layout(window).short()
-                                    && self.layout(window).height
-                                        >= f32::from(p.scale.control(440.)),
-                                |s| s.child(self.status_bar(window, cx)),
-                            ),
+                            .when(self.layout(window).has_status_bar(), |s| {
+                                s.child(self.status_bar(window, cx))
+                            }),
                     ),
             )
             .when(self.dialog.is_none(), |s| {

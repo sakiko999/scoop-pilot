@@ -1,5 +1,6 @@
 //! Test the same platform renderer, hitboxes, keyboard bindings, and controls
 //! as the application. Compiled only into the optional test binary.
+mod cleanup;
 #[cfg(windows)]
 mod dpi;
 mod scaling;
@@ -199,6 +200,9 @@ impl Walkthrough<'_> {
         if !self.update(|app, _, _| app.demo)? {
             return self.scoop_lifecycle().await;
         }
+        if std::env::args_os().any(|arg| arg == "--test-cleanup") {
+            return self.uninstall_cleanup().await;
+        }
         let viewport = self.cx.update(|w, _| w.viewport_size())?;
         self.scaling().await?;
         if std::env::args_os().any(|arg| arg == "--test-scaling") {
@@ -345,6 +349,6 @@ impl Walkthrough<'_> {
             self.update(|a, _, _| a.page == Page::Downloads && a.library.focused.is_none())?,
             "narrow inspector focus did not return to the main view"
         );
-        Ok(())
+        self.uninstall_cleanup().await
     }
 }

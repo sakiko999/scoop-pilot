@@ -144,8 +144,32 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// Example entries never resolve to a real filesystem or registry address.
+    pub fn example(app: &str, path: String, kind: Kind, evidence: Evidence, bytes: u64) -> Self {
+        Self {
+            app: app.into(),
+            path,
+            kind,
+            evidence,
+            bytes,
+            entries: 1,
+            needs_admin: false,
+            archived_at: None,
+            subject: Arc::new(Subject::default()),
+            address: Address::Files(Root::Local, vec![]),
+            stamp: Stamp {
+                signature: String::new(),
+                bytes,
+                entries: 1,
+            },
+            slot: None,
+        }
+    }
     pub fn is_registry(&self) -> bool {
-        matches!(self.address, Address::Registry(..))
+        matches!(
+            self.kind,
+            Kind::Registry | Kind::AppPath | Kind::Startup | Kind::Registration
+        )
     }
     pub fn identifier(&self) -> &str {
         self.slot.as_deref().unwrap_or(&self.path)
@@ -160,6 +184,8 @@ impl Finding {
 
 #[derive(Clone, Default, Debug)]
 pub struct Report {
+    /// Includes a name even if a rescan found no remaining items.
+    pub scanned: Vec<String>,
     pub items: Vec<Finding>,
     pub issues: Vec<String>,
     pub skipped: usize,
@@ -175,6 +201,7 @@ impl Report {
         }
     }
     pub fn extend(&mut self, other: Self) {
+        self.scanned.extend(other.scanned);
         self.skipped += other.skipped;
         self.issues.extend(
             other
@@ -518,7 +545,10 @@ fn scan_in(subject: &Subject, catalog: &Catalog, roots: &Roots) -> Report {
         roots,
         subject: Arc::new(subject.clone()),
         seen: HashSet::new(),
-        report: Report::default(),
+        report: Report {
+            scanned: vec![subject.name.clone()],
+            ..Default::default()
+        },
     };
     if let Some((scope, key)) = &subject.broken {
         take.inspect(

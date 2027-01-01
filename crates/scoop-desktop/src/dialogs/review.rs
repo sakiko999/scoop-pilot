@@ -41,6 +41,11 @@ impl Review {
             _ => requests.len() + 1,
         }
     }
+    fn has_removals(&self) -> bool {
+        self.requests
+            .iter()
+            .any(|r| matches!(r.action, Action::Uninstall { .. }))
+    }
     fn has_commands(&self) -> bool {
         self.requests.iter().any(|r| visible_command(r).is_some())
     }
@@ -65,7 +70,7 @@ impl Review {
         if let Some(files) = self.cache_files() {
             return (250. + files.len() as f32 * 36.).clamp(320., 620.);
         }
-        let mut height: f32 = 188.;
+        let mut height: f32 = if self.has_removals() { 236. } else { 188. };
         if self
             .requests
             .iter()
@@ -203,6 +208,43 @@ impl Pilot {
                     )
                 }),
         );
+        if review.has_removals() {
+            let label = self.t(
+                "卸载成功后扫描残留，清理前逐项确认",
+                "Scan after uninstall. Review before cleanup.",
+            );
+            body = body.child(
+                row()
+                    .gap(px(9.))
+                    .child(
+                        gpui_component::checkbox::Checkbox::new("scan-after-uninstall")
+                            .checked(review.scan)
+                            .accessibility_label(label)
+                            .on_change(cx.listener(|this, value: &bool, _, cx| {
+                                if let Some(Dialog::Review(r)) = &mut this.dialog {
+                                    r.scan = *value;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("toggle-leftovers")
+                            .control_id("toggle-leftovers")
+                            .cursor_pointer()
+                            .min_w_0()
+                            .flex_1()
+                            .line_height(text_px(20.))
+                            .child(label)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(Dialog::Review(r)) = &mut this.dialog {
+                                    r.scan = !r.scan;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            );
+        }
         for warning in warnings {
             body = body.child(
                 row()
@@ -230,7 +272,8 @@ impl Pilot {
         let zh = self.zh();
         let request = &review.requests[n];
         let entry = self.target_row(request);
-        let target = if request.action.package_id().is_some()
+        let target = if !request.manager.installed_only()
+            && request.action.package_id().is_some()
             && !matches!(
                 request.action,
                 Action::Reset {

@@ -2,6 +2,7 @@
 
 mod catalog;
 mod chrome;
+mod cleanup;
 mod demo;
 mod dialogs;
 mod files;
@@ -94,6 +95,7 @@ struct Pilot {
     online: runtime::Search,
     preferences: preferences::Preferences,
     transfers: transfers::Transfers,
+    cleanup: cleanup::Cleanup,
     page: Page,
     query: String,
     search: Entity<InputState>,
@@ -135,6 +137,11 @@ impl Pilot {
                         this.query_changed(cx);
                     }
                 }
+                InputEvent::PressEnter { .. }
+                    if this.page == Page::Cache && this.cleanup.on_leftovers() =>
+                {
+                    this.scan_by_name(window, cx);
+                }
                 InputEvent::PressEnter { .. } if this.page == Page::Packages => {
                     if this.library.filters.view != View::Updates {
                         this.search_online(cx);
@@ -167,6 +174,7 @@ impl Pilot {
             page: Page::Packages,
             preferences: Default::default(),
             transfers: Default::default(),
+            cleanup: Default::default(),
             engine: None,
             catalog: None,
             inventories: Default::default(),
@@ -296,6 +304,9 @@ impl Pilot {
         self.dialog = None;
         self.toast = None;
         self.page = page;
+        if page == Page::Cache {
+            self.cleanup.enter(self.active_manager(ManagerId::Scoop));
+        }
         self.library.reset_view(View::Installed);
         self.transfers.reset(page);
         self.preferences.reset();
@@ -346,7 +357,9 @@ impl Pilot {
         if !exit && self.settings.minimize_to_tray && self.host.hide() {
             return false;
         }
-        if !self.demo && self.engine.as_ref().is_some_and(|engine| engine.busy()) {
+        if !self.demo
+            && (self.cleanup.busy || self.engine.as_ref().is_some_and(|engine| engine.busy()))
+        {
             self.host.show();
             self.notify(
                 self.t(

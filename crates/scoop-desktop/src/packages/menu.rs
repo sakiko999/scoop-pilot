@@ -37,6 +37,7 @@ enum Choice {
     Extended,
     Inspector,
     Help,
+    Leftovers,
     Settings,
     Star(String),
     Operation(String, Op),
@@ -295,6 +296,11 @@ impl Pilot {
                         Choice::Sync,
                     ));
                 }
+                options.push(Item::new(
+                    t("卸载残留清理", "Uninstall cleanup"),
+                    "brush-cleaning",
+                    Choice::Leftovers,
+                ));
                 if self.active_manager(ManagerId::Scoop) {
                     options.push(Item::new(
                         t("导入 Scoopfile", "Import Scoopfile"),
@@ -467,6 +473,7 @@ impl Pilot {
             Choice::Check => return self.check_updates(cx),
             Choice::Sync => return self.submit(self.sync_requests(), cx),
             Choice::Help => return self.help(cx),
+            Choice::Leftovers => return self.open_leftovers(w, cx),
             Choice::Settings => return self.settings_at("package-managers", w, cx),
             Choice::Import => return self.import_list(cx),
             Choice::Export => return self.export_list(cx),

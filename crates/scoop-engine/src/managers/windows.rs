@@ -60,6 +60,12 @@ impl WindowsProgram {
             },
         }
     }
+    pub fn identifier(&self) -> &str {
+        match &self.origin {
+            Origin::Desktop { subkey, .. } => subkey,
+            Origin::Store { family } => family,
+        }
+    }
     pub fn source(&self) -> &'static str {
         match &self.origin {
             Origin::Desktop { scope, .. } => scope.label(),

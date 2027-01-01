@@ -104,9 +104,7 @@ impl Pilot {
         let manager = ManagerId::Scoop;
         let capacity = self.layout(window).capacity();
         let columns = CacheColumns::new(capacity);
-        let bar = toolbar(p).when(capacity >= 410., |bar| {
-            bar.child(title(self.t("缓存", "Cache")).mr(px(8.)))
-        });
+        let bar = toolbar(p);
         let Some(catalog) = self
             .catalog
             .clone()

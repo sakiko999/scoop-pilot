@@ -58,7 +58,7 @@ pub struct Task {
     #[serde(skip)]
     removal: Option<Subject>,
     #[serde(skip)]
-    inspect: bool,
+    pub scan_after_uninstall: bool,
 }
 
 impl Task {
@@ -76,7 +76,7 @@ impl Task {
             logs: VecDeque::new(),
             leftovers: None,
             removal: None,
-            inspect: false,
+            scan_after_uninstall: true,
         }
     }
     fn record(&mut self, event: Event) {
@@ -306,7 +306,7 @@ impl Shared {
             task.started = Some(now());
             (
                 task.request.clone(),
-                task.removal.clone().filter(|_| task.inspect),
+                task.removal.clone().filter(|_| task.scan_after_uninstall),
                 state.settings.clone(),
                 cancel,
                 state.catalog.clone(),
@@ -768,7 +768,7 @@ impl Engine {
             state.next_id += 1;
             let mut task = Task::new(id, request);
             task.removal = state.removal(&task.request);
-            task.inspect = scan_after_uninstall;
+            task.scan_after_uninstall = scan_after_uninstall;
             state.tasks.push_front(task);
             state.stops.insert(id, Arc::new(AtomicBool::new(false)));
             self.tx.send(Work::Execute(id)).map_err(|e| e.to_string())?;

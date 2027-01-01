@@ -165,14 +165,6 @@ impl Roots {
         }
         Ok(path)
     }
-    pub(super) fn vault(&self, machine: bool) -> io::Result<&Path> {
-        if machine {
-            self.machine.as_deref()
-        } else {
-            self.user.as_deref()
-        }
-        .ok_or_else(invalid)
-    }
 }
 
 fn same_or_under(dir: &Path, base: &Path) -> bool {

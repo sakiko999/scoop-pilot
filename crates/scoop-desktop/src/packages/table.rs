@@ -165,7 +165,7 @@ pub(super) fn manager_tag(manager: ManagerId, p: Palette) -> Div {
         .child(manager.name())
 }
 
-pub(super) fn date(stamp: u64) -> String {
+pub(crate) fn date(stamp: u64) -> String {
     if stamp == 0 {
         return "—".into();
     }

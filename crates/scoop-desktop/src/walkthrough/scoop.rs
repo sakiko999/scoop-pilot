@@ -72,6 +72,30 @@ impl Walkthrough<'_> {
         }
     }
 
+    async fn cleanup_idle(&mut self) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            let (busy, message) = self.update(|a, _, _| {
+                (
+                    a.cleanup.busy || a.refreshing,
+                    match &a.dialog {
+                        Some(Dialog::Text { text, .. }) => Some(text.clone()),
+                        _ => None,
+                    },
+                )
+            })?;
+            ensure!(message.is_none(), "unexpected recovery error: {message:?}");
+            if !busy {
+                return Ok(());
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(40),
+                "recovery timeout"
+            );
+            self.settle(120).await;
+        }
+    }
+
     pub(super) async fn scoop_lifecycle(&mut self) -> Result<()> {
         let start = Instant::now();
         while self.update(|a, _, _| a.loading)? {
@@ -114,6 +138,11 @@ impl Walkthrough<'_> {
         );
         self.click(ROW)?;
         self.capture("scoop-installed").await?;
+        let persisted = root.join("persist/pilot-fixture");
+        let note = persisted.join("user-settings.txt");
+        fs::create_dir_all(&persisted)?;
+        let sample = "Scoop Pilot · 可恢复的配置\n".as_bytes();
+        fs::write(&note, sample)?;
         self.click("op-Uninstall")?;
         ensure!(
             self.update(|a, _, _| matches!(a.dialog, Some(Dialog::Review(_))))?,
@@ -144,6 +173,47 @@ impl Walkthrough<'_> {
         })?);
         self.capture("scoop-log").await?;
         diagnostics("Verified GPUI installation, live catalog refresh, uninstall and task log");
+        let problems = self
+            .update(|a, _, _| {
+                a.tasks
+                    .front()
+                    .and_then(|t| t.leftovers.as_ref())
+                    .map(|r| r.issues.clone())
+            })?
+            .context("No uninstall scan")?;
+        diagnostics(format!("Leftover scan skipped {problems:?}"));
+        ensure!(
+            fs::read(&note)? == sample,
+            "automatic scan must leave user files intact"
+        );
+        self.click("cache")?;
+        let n = self
+            .update(|a, _, _| a.cleanup.row_for(&persisted))?
+            .context("persist folder missing from report")?;
+        self.click(&format!("residue-line-{n}"))?;
+        ensure!(self.update(|a, _, _| a.cleanup.selected_count())? == 1);
+        self.capture("scoop-cleanup").await?;
+        self.click("quarantine")?;
+        self.click("confirm")?;
+        self.cleanup_idle().await?;
+        ensure!(
+            !persisted.try_exists()?,
+            "quarantine failed for private fixture"
+        );
+        self.click("cleanup-history")?;
+        self.cleanup_idle().await?;
+        let n = self
+            .update(|a, _, _| a.cleanup.row_for(&persisted))?
+            .context("persist backup missing")?;
+        self.click(&format!("residue-line-{n}"))?;
+        ensure!(self.update(|a, _, _| a.cleanup.selected_count())? == 1);
+        self.capture("scoop-recovery").await?;
+        self.click("restore")?;
+        self.click("confirm")?;
+        self.cleanup_idle().await?;
+        ensure!(fs::read(&note)? == sample, "restored bytes differ");
+        ensure!(self.update(|a, _, _| a.cleanup.row_for(&persisted).is_none())?);
+        diagnostics("Verified GPUI leftover discovery, quarantine and byte-exact restore");
         Ok(())
     }
 }

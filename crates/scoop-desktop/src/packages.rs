@@ -4,6 +4,7 @@
 mod inspector;
 mod menu;
 mod table;
+pub(crate) use table::date;
 #[cfg(test)]
 mod tests;
 mod toolbar;

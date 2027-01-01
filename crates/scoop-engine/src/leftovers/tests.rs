@@ -217,7 +217,20 @@ fn links_at_any_depth_do_not_escape_a_candidate() {
     }
     let report = f.scan();
     assert!(report.items.is_empty());
-    assert_eq!(report.skipped, 1);
+    // The registry scan on Windows can independently encounter unreadable keys.
+    // Check the exact folder rejection, including the name and reason.
+    let expected = format!("{} · {}", f.folder().display(), invalid());
+    assert_eq!(
+        report
+            .issues
+            .iter()
+            .filter(|item| **item == expected)
+            .count(),
+        1,
+        "{:?}",
+        report.issues
+    );
+    assert!(report.skipped >= 1);
     assert_eq!(fs::read(outside.join("keep")).unwrap(), b"keep");
 }
 
@@ -248,6 +261,19 @@ fn scoop_persist_and_cache_are_bound_to_the_uninstalled_identity() {
     assert_eq!(report.items[0].kind, Kind::Persist);
     assert_eq!(report.items[1].kind, Kind::Cache);
     assert!(report.items.iter().all(|i| i.evidence == Evidence::Package));
+    let persisted = root.join("persist/pilot-fixture");
+    let cached = root.join("cache/pilot-fixture#1#file.zip");
+    let outcome = f.change(Change::Quarantine, &report.items);
+    assert_eq!(outcome.done.len(), 2, "{:?}", outcome.errors);
+    assert!(!persisted.exists() && !cached.exists());
+    assert!(root.join("cache/pilot-fixture-other#1#file.zip").exists());
+    assert!(!f.roots.user.as_ref().unwrap().exists());
+    let saved = f.history();
+    assert_eq!(saved.items.len(), 2);
+    assert_eq!(f.change(Change::Restore, &saved.items).done.len(), 2);
+    assert!(persisted.exists());
+    assert_eq!(fs::read(cached).unwrap(), b"data");
+    assert!(f.history().items.is_empty());
 }
 
 #[cfg(windows)]

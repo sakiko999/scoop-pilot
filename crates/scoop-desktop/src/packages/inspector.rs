@@ -415,7 +415,10 @@ impl Pilot {
                     ),
             );
         }
-        let id = r.id.clone();
+        let id = r
+            .program
+            .as_ref()
+            .map_or_else(|| r.id.clone(), |app| app.identifier().to_owned());
         let pair = |label: &'static str, value: String| {
             row()
                 .w_full()
@@ -446,6 +449,25 @@ impl Pilot {
             )
             .child(pair(self.t("来源", "Source"), r.source_label()))
             .when_some(r.program.as_ref(), |mut s, app| {
+                if app.broken {
+                    let name = r.name.clone();
+                    s = s.child(
+                        button(
+                            "scan-broken",
+                            self.t("检查失效卸载项", "Check broken entry"),
+                            Kind::Normal,
+                            p,
+                        )
+                        .control_id("scan-broken")
+                        .child(icon("scan-search", 15., p.secondary))
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| this.scan_registered(&name, w, cx)),
+                        ),
+                    );
+                }
+                if !app.publisher.is_empty() {
+                    s = s.child(pair(self.t("发布者", "Publisher"), app.publisher.clone()));
+                }
                 if let Some(date) = &app.install_date {
                     s = s.child(pair(self.t("安装日期", "Installed on"), date.clone()));
                 }

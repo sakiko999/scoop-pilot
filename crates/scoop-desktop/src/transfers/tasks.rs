@@ -382,6 +382,23 @@ impl Pilot {
             .text_size(text_px(12.))
             .text_color(p.secondary)
             .child(phase_badge(task.phase, zh, p))
+            .when(
+                !task.phase.active()
+                    && matches!(req.action, scoop_engine::Action::Uninstall { .. }),
+                |s| {
+                    s.child(
+                        button(
+                            "scan-task",
+                            self.t("扫描残留", "Scan leftovers"),
+                            Kind::Normal,
+                            p,
+                        )
+                        .control_id("scan-task")
+                        .child(icon("scan-search", 14., p.secondary))
+                        .on_click(cx.listener(move |this, _, w, cx| this.scan_task(id, w, cx))),
+                    )
+                },
+            )
             .when_some(task.started, |el, start| {
                 el.child(format!("{} {}", self.t("开始", "Started"), clock(start)))
             })

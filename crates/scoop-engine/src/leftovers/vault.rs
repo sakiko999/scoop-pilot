@@ -2,8 +2,8 @@
 //! deletion. Each slot is independent, so a locked item doesn't discard
 //! successful backups from the same batch.
 use super::{
-    Address, Change, Evidence, Finding, Outcome, Report, Roots, Stamp, Subject, changed, files,
-    invalid,
+    Address, Change, Evidence, Finding, Outcome, Report, Root, Roots, Stamp, Subject, changed,
+    files, invalid,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,19 +47,58 @@ fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn slot_path(roots: &Roots, id: &str, machine: bool) -> io::Result<PathBuf> {
+// Scoop roots are often on a different drive from AppData. Keep those
+// backups on their original volume. A receipt under a custom package root
+// can only refer to that root, never to protected files or the registry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Store {
+    User,
+    Machine,
+    Scoop(Root),
+}
+impl Store {
+    const ALL: [Self; 5] = [
+        Self::User,
+        Self::Machine,
+        Self::Scoop(Root::Persist),
+        Self::Scoop(Root::GlobalPersist),
+        Self::Scoop(Root::Cache),
+    ];
+    fn for_address(address: &Address) -> Self {
+        match address {
+            Address::Files(area @ (Root::Persist | Root::GlobalPersist | Root::Cache), _) => {
+                Self::Scoop(*area)
+            }
+            _ if address.machine() => Self::Machine,
+            _ => Self::User,
+        }
+    }
+    fn vault(self, roots: &Roots) -> io::Result<PathBuf> {
+        match self {
+            Self::User => roots.user.clone(),
+            Self::Machine => roots.machine.clone(),
+            Self::Scoop(area) => roots
+                .locations
+                .get(&area)
+                .map(|p| p.join(".scoop-pilot-recovery")),
+        }
+        .ok_or_else(invalid)
+    }
+}
+
+fn slot_path(roots: &Roots, id: &str, store: Store) -> io::Result<PathBuf> {
     let token = id.strip_prefix("sp-").ok_or_else(invalid)?;
     if !(6..=32).contains(&token.len()) || !token.bytes().all(|v| v.is_ascii_alphanumeric()) {
         return Err(invalid());
     }
-    let path = roots.vault(machine)?.join(id);
+    let path = store.vault(roots)?.join(id);
     files::check_chain(&path)?;
     Ok(path)
 }
 
-fn read(roots: &Roots, slot: &Path, machine: bool) -> io::Result<Receipt> {
+fn read(roots: &Roots, slot: &Path, store: Store) -> io::Result<Receipt> {
     let receipt: Receipt = serde_json::from_slice(&read_file(&slot.join(INFO), 64 * 1024)?)?;
-    if receipt.address.machine() != machine
+    if Store::for_address(&receipt.address) != store
         || receipt.address.display(roots).as_ref() != Some(&receipt.original)
     {
         return Err(invalid());
@@ -68,9 +107,9 @@ fn read(roots: &Roots, slot: &Path, machine: bool) -> io::Result<Receipt> {
     Ok(receipt)
 }
 
-fn list(roots: &Roots, machine: bool, report: &mut Report) -> io::Result<()> {
-    let vault = roots.vault(machine)?;
-    files::check_chain(vault)?;
+fn list(roots: &Roots, store: Store, report: &mut Report) -> io::Result<()> {
+    let vault = store.vault(roots)?;
+    files::check_chain(&vault)?;
     for item in fs::read_dir(vault)? {
         let item = item?;
         let Some(name) = item
@@ -81,7 +120,7 @@ fn list(roots: &Roots, machine: bool, report: &mut Report) -> io::Result<()> {
         else {
             continue;
         };
-        let receipt = slot_path(roots, &name, machine).and_then(|dir| read(roots, &dir, machine));
+        let receipt = slot_path(roots, &name, store).and_then(|dir| read(roots, &dir, store));
         match receipt {
             Ok(r) => report.items.push(Finding {
                 app: r.app,
@@ -90,7 +129,7 @@ fn list(roots: &Roots, machine: bool, report: &mut Report) -> io::Result<()> {
                 evidence: Evidence::Name,
                 bytes: r.stamp.bytes,
                 entries: r.stamp.entries,
-                needs_admin: machine && !roots.admin,
+                needs_admin: r.address.machine() && !roots.admin,
                 archived_at: Some(r.when),
                 subject: Arc::new(Subject::default()),
                 address: r.address,
@@ -105,9 +144,9 @@ fn list(roots: &Roots, machine: bool, report: &mut Report) -> io::Result<()> {
 
 pub(super) fn history(roots: &Roots) -> Report {
     let mut report = Report::default();
-    for machine in [false, true] {
-        if let Ok(vault) = roots.vault(machine)
-            && let Err(e) = list(roots, machine, &mut report)
+    for store in Store::ALL {
+        if let Ok(vault) = store.vault(roots)
+            && let Err(e) = list(roots, store, &mut report)
         {
             report.problem(&vault.display().to_string(), e)
         }
@@ -147,12 +186,12 @@ fn quarantine(roots: &Roots, item: &Finding) -> io::Result<()> {
     if item.slot.is_some() || item.address.display(roots).as_ref() != Some(&item.path) {
         return Err(changed());
     }
-    let vault = roots.vault(item.address.machine())?;
+    let vault = Store::for_address(&item.address).vault(roots)?;
     if !vault.try_exists()? {
         files::check_chain(vault.parent().ok_or_else(invalid)?)?;
-        fs::create_dir(vault)?;
+        fs::create_dir(&vault)?;
     }
-    files::check_chain(vault)?;
+    files::check_chain(&vault)?;
     let slot = tempfile::Builder::new()
         .prefix("sp-")
         .rand_bytes(16)
@@ -200,9 +239,9 @@ fn quarantine(roots: &Roots, item: &Finding) -> io::Result<()> {
 }
 
 fn recover(roots: &Roots, item: &Finding, restore: bool) -> io::Result<()> {
-    let machine = item.address.machine();
-    let slot = slot_path(roots, item.slot.as_deref().ok_or_else(invalid)?, machine)?;
-    let receipt = read(roots, &slot, machine)?;
+    let store = Store::for_address(&item.address);
+    let slot = slot_path(roots, item.slot.as_deref().ok_or_else(invalid)?, store)?;
+    let receipt = read(roots, &slot, store)?;
     if receipt.address != item.address
         || receipt.original != item.path
         || receipt.stamp != item.stamp

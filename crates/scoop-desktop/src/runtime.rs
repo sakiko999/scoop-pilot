@@ -193,6 +193,7 @@ impl Pilot {
         } = engine.snapshot();
         let change = changes(&self.tasks, &tasks);
         self.tasks = tasks;
+        self.cleanup.receive(&self.tasks);
         if let Some(id) = change.completion {
             self.completed(id);
         }
@@ -357,6 +358,9 @@ impl Pilot {
         self.relist(false, cx);
     }
     pub(super) fn query_changed(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Cache {
+            self.cleanup.filter(&self.query);
+        }
         let had_matches = !self.online.results.is_empty();
         self.online.clear();
         self.library.menu = None;
@@ -502,15 +506,26 @@ impl Pilot {
     }
 
     pub(super) fn enqueue(&mut self, batch: Vec<Request>, cx: &mut Context<Self>) {
+        self.enqueue_options(batch, true, cx)
+    }
+    pub(super) fn enqueue_options(
+        &mut self,
+        batch: Vec<Request>,
+        inspect: bool,
+        cx: &mut Context<Self>,
+    ) {
         if batch.is_empty() {
             return;
         }
         let count = batch.len();
         let id = if self.demo {
             self.preview.enqueue(&mut self.tasks, batch);
+            for t in self.tasks.iter_mut().take(count) {
+                t.scan_after_uninstall = inspect;
+            }
             self.tasks.get(count - 1).map(|j| j.id)
         } else if let Some(engine) = &self.engine {
-            match engine.enqueue(batch) {
+            match engine.enqueue_with_scan(batch, inspect) {
                 Ok(ids) => ids.first().copied(),
                 Err(err) => return self.notify(err, cx),
             }
@@ -567,10 +582,30 @@ impl Pilot {
         let action = catalog::request_name(req, self.zh());
         let name = catalog::target_name(req, self.zh());
         self.toast = Some(Toast {
-            message: format!("{outcome}  ·  {}  ·  {action}  {name}", req.manager.name()),
+            message: if let Some(n) = task
+                .leftovers
+                .as_ref()
+                .map(|r| r.items.len())
+                .filter(|n| *n > 0)
+            {
+                if self.zh() {
+                    format!("{name} 卸载完成 · 发现 {n} 项残留")
+                } else {
+                    format!("{name} uninstalled · {n} possible leftovers")
+                }
+            } else {
+                format!("{outcome}  ·  {}  ·  {action}  {name}", req.manager.name())
+            },
             task: Some(id),
             failed,
-            expires: Instant::now() + Duration::from_secs(if failed { 9 } else { 5 }),
+            expires: Instant::now()
+                + Duration::from_secs(
+                    if failed || task.leftovers.as_ref().is_some_and(|r| !r.items.is_empty()) {
+                        9
+                    } else {
+                        5
+                    },
+                ),
         });
     }
 
@@ -626,10 +661,21 @@ impl Pilot {
             wait = Duration::from_millis(200);
             if self.preview.advance(job, &self.settings) {
                 let id = job.id;
+                if job.phase == Phase::Succeeded
+                    && job.scan_after_uninstall
+                    && matches!(job.request.action, Action::Uninstall { .. })
+                {
+                    let label = catalog::request_key(&job.request)
+                        .and_then(|key| self.library.index.find(&key))
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| catalog::target_name(&job.request, false));
+                    job.leftovers = Some(Arc::new(crate::cleanup::example(&label, false)));
+                }
                 if let Some(catalog) = &mut self.catalog {
                     self.preview
                         .apply(&job.request, Arc::make_mut(catalog), &mut self.inventories);
                 }
+                self.cleanup.receive(&self.tasks);
                 self.completed(id);
                 self.reindex(cx)
             }

@@ -120,7 +120,7 @@ impl Walkthrough<'_> {
         Ok(())
     }
 
-    async fn until_phase(&mut self, phase: Phase) -> Result<()> {
+    pub(super) async fn until_phase(&mut self, phase: Phase) -> Result<()> {
         let start = Instant::now();
         loop {
             let actual = self.update(|a, _, _| a.tasks.front().map(|t| t.phase))?;

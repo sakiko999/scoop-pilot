@@ -12,10 +12,18 @@ const executable = resolve(process.argv[2])
 const output = resolve(process.argv[3] ?? 'artifacts/windows')
 assert.ok(process.argv[4] === undefined || process.argv[4] === '--test-scoop')
 const live = process.argv[4] === '--test-scoop'
-const expected = live ? ['scoop-installed', 'scoop-log'] : [
+const expected = live ? ['scoop-installed', 'scoop-log', 'scoop-cleanup', 'scoop-recovery'] : [
   'about',
   'cache',
   'cleanup',
+  'mdm',
+  'uninstall-review',
+  'leftovers',
+  'leftover-review',
+  'quarantine',
+  'broken-entry',
+  'text-cleanup',
+  'text-recovery',
   'commands',
   'compact',
   'compact-inspector',

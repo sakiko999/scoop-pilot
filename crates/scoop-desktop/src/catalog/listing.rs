@@ -332,6 +332,24 @@ impl Index {
             visible.push(i);
         }
 
+        if !self.desktop_pairs.is_empty() {
+            let mut hide = HashSet::new();
+            for &(preferred, native) in &self.desktop_pairs {
+                let a = &self.rows[preferred];
+                let b = &self.rows[native];
+                if !filters.matches(a, stars, &terms) || !filters.matches(b, stars, &terms) {
+                    continue;
+                }
+                let choice = if selected == Some(&b.key) || marks.contains(&b.key) {
+                    native
+                } else {
+                    preferred
+                };
+                hide.insert(if choice == native { preferred } else { native });
+                related.insert(choice, vec![preferred, native]);
+            }
+            visible.retain(|i| !hide.contains(i));
+        }
         for mut family in families.into_values() {
             family.sort_unstable_by_key(|&i| self.rows[i].manager);
             if combine {

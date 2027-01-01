@@ -78,7 +78,9 @@ pub fn target_name(request: &Request, zh: bool) -> String {
         InstallMdm => "Mister Download Manager".into(),
         action => {
             let id = action.package_id().unwrap_or_default();
-            let mut label = if let Some(name) = id.strip_suffix("@global") {
+            let mut label = if request.manager.installed_only() {
+                id.rsplit_once(" [").map_or(id, |(name, _)| name).to_owned()
+            } else if let Some(name) = id.strip_suffix("@global") {
                 format!("{name} ({})", if zh { "全局" } else { "global" })
             } else {
                 id.to_owned()
@@ -98,6 +100,7 @@ pub fn target_name(request: &Request, zh: bool) -> String {
 
 pub fn command(request: &Request) -> String {
     match request.manager {
+        ManagerId::Windows => String::new(),
         ManagerId::Scoop => scoop_command(&request.action),
         ManagerId::Winget => winget_command(request),
         ManagerId::Npm | ManagerId::Pnpm | ManagerId::Bun | ManagerId::Cargo => {
@@ -244,6 +247,10 @@ pub fn notice(request: &Request, zh: bool) -> Option<&'static str> {
         (Winget, Install { .. } | Update { .. } | InstallMdm) => (
             "将接受所选 WinGet 软件包和来源的协议。请先核对发布者和许可。安装时可能需要管理员授权。",
             "This accepts the WinGet package and source agreements. Check the publisher and license first. Windows may ask for administrator approval.",
+        ),
+        (Windows, Uninstall { .. }) => (
+            "Windows 将调用程序的卸载器或移除当前用户的商店应用。请先保存工作并核对发布者。",
+            "Windows will start the registered uninstaller or remove the Store app for this user. Save your work and verify the publisher.",
         ),
         (Winget, Uninstall { .. }) => (
             "WinGet 将运行此程序的卸载器。请先保存工作，卸载器可能同时移除程序数据。",

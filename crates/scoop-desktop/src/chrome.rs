@@ -1,7 +1,7 @@
 use crate::{Page, Pilot, catalog::View, ui::*};
 use gpui::{prelude::*, *};
 use gpui_component::input::Input;
-use scoop_engine::{ManagerId, Theme};
+use scoop_engine::{Backend, Environment, ManagerId, Mode, Settings, Theme};
 use time::{OffsetDateTime, UtcOffset};
 
 // Native caption hit testing is handled by the Windows shell. Build these
@@ -33,6 +33,52 @@ fn caption_button(id: &'static str, glyph: &'static str, p: Palette) -> Stateful
         .when(cfg!(windows), |s| {
             s.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         })
+}
+
+/// Policy and availability are different: forced MDM may be missing,
+/// and an installed CLI does not indicate that desktop IPC is connected.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum MdmStatus {
+    Disabled,
+    Checking,
+    Cli,
+    Ipc,
+    Missing,
+    Offline,
+    Unavailable,
+}
+
+impl MdmStatus {
+    fn read(settings: &Settings, env: Option<&Environment>, checking: bool) -> Self {
+        if settings.backend == Backend::Native {
+            return Self::Disabled;
+        }
+        if checking {
+            return Self::Checking;
+        }
+        let Some(env) = env else {
+            return Self::Unavailable;
+        };
+        match settings.mode {
+            Mode::Cli if env.mdm.is_some() => Self::Cli,
+            Mode::Cli => Self::Missing,
+            Mode::Ipc if env.ipc => Self::Ipc,
+            Mode::Ipc => Self::Offline,
+        }
+    }
+
+    fn label(self, zh: bool) -> &'static str {
+        let (cn, en) = match self {
+            Self::Disabled => ("已关闭", "Off"),
+            Self::Checking => ("检测中", "Checking"),
+            Self::Cli => ("CLI 就绪", "CLI ready"),
+            Self::Ipc => ("IPC 已连接", "IPC connected"),
+            Self::Missing => ("未找到 CLI", "CLI missing"),
+            Self::Offline => ("IPC 未连接", "IPC offline"),
+            Self::Unavailable => ("不可用", "Unavailable"),
+        };
+        if zh { cn } else { en }
+    }
 }
 
 impl Page {
@@ -551,6 +597,58 @@ impl Pilot {
         self.preferences.section(section);
         cx.notify();
     }
+    fn mdm_indicator(&self, compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.palette(cx);
+        let status = MdmStatus::read(
+            &self.settings,
+            self.catalog.as_deref().map(|c| &c.environment),
+            self.loading || self.refreshing,
+        );
+        let (color, detail) = match status {
+            MdmStatus::Disabled => (
+                p.muted,
+                self.t("使用包管理器原生下载", "Using the manager's downloader"),
+            ),
+            MdmStatus::Checking => (p.link, self.t("正在检测下载器", "Detecting downloader")),
+            MdmStatus::Cli | MdmStatus::Ipc => (
+                p.success,
+                if self.settings.backend == Backend::Auto {
+                    self.t("自动模式，预下载失败时回退", "Auto mode with fallback")
+                } else {
+                    self.t("仅 MDM", "MDM only")
+                },
+            ),
+            _ if self.settings.backend == Backend::Mdm => (
+                p.danger,
+                self.t("仅 MDM 模式下无法预下载", "MDM-only prefetch unavailable"),
+            ),
+            _ => (
+                p.warning,
+                self.t(
+                    "自动模式将使用备用下载方式",
+                    "Auto mode will use a fallback downloader",
+                ),
+            ),
+        };
+        let label = format!("MDM · {}", status.label(self.zh()));
+        let hint = format!(
+            "{label} · {detail} · {}",
+            self.t("打开下载设置", "Open download settings")
+        );
+        labelled(
+            button("mdm-status", "", Kind::Quiet, p)
+                .h(p.scale.extent(24., 18.))
+                .px(px(5.))
+                .text_color(p.muted)
+                .text_size(text_px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .child(dot(color))
+                .child(if compact { "MDM".to_string() } else { label }),
+            hint,
+        )
+        .control_id("mdm-status")
+        .on_click(cx.listener(|this, _, w, cx| this.settings_at("downloads", w, cx)))
+    }
     fn status_bar(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette(cx);
         let room = self.layout(w).capacity();
@@ -665,40 +763,27 @@ impl Pilot {
                         })),
                 )
             })
-            .child(dot(if busy {
-                p.link
-            } else if warnings.is_empty() && count > 0 {
-                p.success
-            } else {
-                p.warning
-            }))
-            .child(if busy {
-                self.t("扫描中", "Scanning").to_string()
-            } else if last == 0 {
-                self.t("未就绪", "Not ready").to_string()
-            } else {
-                if short {
-                    time_label(last)
+            .when(!tiny, |s| {
+                s.child(dot(if busy {
+                    p.link
+                } else if warnings.is_empty() && count > 0 {
+                    p.success
                 } else {
-                    format!("{} {}", time_label(last), self.t("已刷新", "refreshed"))
-                }
+                    p.warning
+                }))
+                .child(if busy {
+                    self.t("扫描中", "Scanning").to_string()
+                } else if last == 0 {
+                    self.t("未就绪", "Not ready").to_string()
+                } else {
+                    if short {
+                        time_label(last)
+                    } else {
+                        format!("{} {}", time_label(last), self.t("已刷新", "refreshed"))
+                    }
+                })
             })
-            .when(!narrow, |s| {
-                s.child(
-                    item("privilege")
-                        .child(icon("shield-check", 14., p.secondary))
-                        .child(
-                            if self.catalog.as_ref().is_some_and(|c| c.environment.admin) {
-                                self.t("管理员", "Admin")
-                            } else {
-                                self.t("标准权限", "Standard user")
-                            },
-                        )
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.settings_at("package-managers", w, cx)
-                        })),
-                )
-            })
+            .child(self.mdm_indicator(short, cx))
     }
     fn toast_view(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let toast = self.toast.as_ref()?;
@@ -870,5 +955,37 @@ mod tests {
                 let _ = caption_button(id, glyph, p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{Backend, Environment, MdmStatus, Mode, Settings};
+
+    #[test]
+    fn mdm_indicator_tracks_selected_transport_and_download_policy() {
+        let mut env = Environment::default();
+        let mut settings = Settings::default();
+        let status = |s: &Settings, e: &Environment| MdmStatus::read(s, Some(e), false);
+        assert_eq!(MdmStatus::read(&settings, None, true), MdmStatus::Checking);
+        assert_eq!(
+            MdmStatus::read(&settings, None, false),
+            MdmStatus::Unavailable
+        );
+        assert_eq!(status(&settings, &env), MdmStatus::Missing);
+        env.mdm = Some("mdm.exe".into());
+        assert_eq!(status(&settings, &env), MdmStatus::Cli);
+        settings.mode = Mode::Ipc;
+        assert_eq!(status(&settings, &env), MdmStatus::Offline);
+        env.ipc = true;
+        assert_eq!(status(&settings, &env), MdmStatus::Ipc);
+        settings.backend = Backend::Mdm;
+        env.ipc = false;
+        assert_eq!(status(&settings, &env), MdmStatus::Offline);
+        settings.backend = Backend::Native;
+        assert_eq!(
+            MdmStatus::read(&settings, Some(&env), true),
+            MdmStatus::Disabled
+        );
     }
 }

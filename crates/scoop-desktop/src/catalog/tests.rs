@@ -584,3 +584,45 @@ fn scoop_scope_and_write_permissions_are_distinct_from_update_candidates() {
     let idx = Index::build(Some(&catalog), &settings, &local, &local);
     assert!(!idx.find("scoop:main/git").unwrap().can(Op::Update));
 }
+
+#[test]
+fn only_unambiguous_windows_twins_are_grouped_and_the_native_target_stays_selectable() {
+    let mut app = record("Willow [abc]", "1.0");
+    app.name = "Willow".into();
+    app.program = Some(scoop_engine::WindowsProgram::example("Willow", false));
+    let mut other = record("Studio.Willow", "1.0");
+    other.name = "Willow".into();
+    let mut local = Inventories::from([
+        (Windows, inventory(Windows, vec![app.clone()])),
+        (Winget, inventory(Winget, vec![other])),
+    ]);
+    let idx = index(&local, &Inventories::new());
+    let f = Filters::default();
+    let view = idx.view("", &f, &HashSet::new(), None);
+    assert_eq!(view.visible.len(), 1);
+    assert_eq!(idx.rows[view.visible[0]].manager, Winget);
+    let windows = &idx.rows[view.related[&view.visible[0]][1]];
+    assert_eq!(windows.manager, Windows);
+    assert!(windows.can(Op::Uninstall) && !windows.can(Op::Update));
+    assert_eq!(
+        idx.view("", &f, &HashSet::new(), Some(&windows.key))
+            .visible,
+        vec![1]
+    );
+    assert_eq!(
+        idx.view("manager:windows", &f, &HashSet::new(), None)
+            .visible,
+        vec![1]
+    );
+    app.id = "Willow [other]".into();
+    app.program = Some(scoop_engine::WindowsProgram::example("Willow", true));
+    local.get_mut(&Windows).unwrap().packages.push(app);
+    let idx = index(&local, &Inventories::new());
+    assert_eq!(idx.view("", &f, &HashSet::new(), None).visible.len(), 3);
+    assert!(!idx.rows.last().unwrap().can(Op::Uninstall));
+    assert!(
+        !sources(None, &Settings::default(), &local)
+            .iter()
+            .any(|s| s.manager == Windows)
+    );
+}

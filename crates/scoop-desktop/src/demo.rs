@@ -174,6 +174,10 @@ impl Demo {
                 ManagerId::Winget,
                 r"C:\Users\Pilot\AppData\Local\Microsoft\WindowsApps\winget.exe".into(),
             ),
+            (
+                ManagerId::Windows,
+                r"C:\Windows\System32\msiexec.exe".into(),
+            ),
             (ManagerId::Npm, r"C:\Program Files\nodejs\npm.cmd".into()),
             (
                 ManagerId::Pnpm,
@@ -326,6 +330,24 @@ impl Demo {
             self.offers.insert(manager, offers);
             inventories.insert(manager, inv);
         }
+        let desktop = Inventory {
+            checked_at: now,
+            packages: [("Willow Notes", false), ("Willow Reader", true)]
+                .into_iter()
+                .map(|(name, broken)| Record {
+                    name: name.into(),
+                    id: name.into(),
+                    version: "3.2.1".into(),
+                    description: "Willow Studio".into(),
+                    location: Some(format!(r"C:\Users\Pilot\AppData\Local\Programs\{name}").into()),
+                    program: Some(scoop_engine::WindowsProgram::example(name, broken)),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        self.offers.insert(ManagerId::Windows, desktop.clone());
+        inventories.insert(ManagerId::Windows, desktop);
         (catalog, inventories)
     }
     pub fn check(&self, inventories: &mut Inventories, manager: ManagerId) {

@@ -24,7 +24,7 @@ impl Workspace {
         }
         // Only a merged offer replaces the checked row. In split views each
         // installation has its own checkbox, independent of inspector focus.
-        if self.filters.combine_targets() {
+        if self.filters.combine_targets() || self.index.rows[ix].instance.is_none() {
             if self.marks.remove(old) {
                 self.marks.insert(key.to_owned());
             }
@@ -155,7 +155,6 @@ impl Pilot {
         self.library.reveal_focus();
     }
     fn targets(&self, ix: usize, r: &Row, p: Palette, cx: &Context<Self>) -> Option<Div> {
-        let inst = r.instance.as_ref()?;
         let mut choices = row().gap(px(5.)).w_full().flex_wrap();
         let family = self.library.listing.related.get(&ix);
         if let Some(family) = family {
@@ -182,6 +181,9 @@ impl Pilot {
                 );
             }
         }
+        let Some(inst) = r.instance.as_ref() else {
+            return family.map(|_| choices);
+        };
         Some(
             col()
                 .gap(px(8.))
@@ -368,6 +370,18 @@ impl Pilot {
                 );
             }
         }
+        if r.manager.installed_only() && !self.demo {
+            content = content.child(
+                button(
+                    "windows-app-settings",
+                    self.t("在 Windows 设置中查看", "Open Windows Settings"),
+                    Kind::Quiet,
+                    p,
+                )
+                .child(icon("external-link", 14., p.secondary))
+                .on_click(|_, _, cx| cx.open_url("ms-settings:appsfeatures")),
+            );
+        }
         if compact && !r.description.is_empty() {
             content = content.child(description());
         }
@@ -431,6 +445,18 @@ impl Pilot {
                 ),
             )
             .child(pair(self.t("来源", "Source"), r.source_label()))
+            .when_some(r.program.as_ref(), |mut s, app| {
+                if let Some(date) = &app.install_date {
+                    s = s.child(pair(self.t("安装日期", "Installed on"), date.clone()));
+                }
+                if app.estimated_bytes > 0 {
+                    s = s.child(pair(
+                        self.t("估算大小", "Est. size"),
+                        catalog::bytes(app.estimated_bytes),
+                    ));
+                }
+                s
+            })
             .when_some(r.installed.clone(), |s, v| {
                 s.child(pair(self.t("当前版本", "Installed"), v))
             })

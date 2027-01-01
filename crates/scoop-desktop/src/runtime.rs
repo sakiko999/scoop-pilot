@@ -218,10 +218,14 @@ impl Pilot {
                 }
                 let changed = previous.as_ref().and_then(|c| c.environment.tool(id))
                     != self.catalog.as_ref().and_then(|c| c.environment.tool(id));
-                let dirty = change
-                    .finished
-                    .iter()
-                    .any(|other| self.same_installation(id, *other));
+                let dirty = change.finished.iter().any(|other| {
+                    self.same_installation(id, *other)
+                        || matches!(
+                            (id, *other),
+                            (ManagerId::Windows, ManagerId::Winget)
+                                | (ManagerId::Winget, ManagerId::Windows)
+                        )
+                });
                 if changed {
                     self.forget(id);
                 }
@@ -381,6 +385,7 @@ impl Pilot {
     }
     fn search_manager(&mut self, manager: ManagerId, cx: &mut Context<Self>) {
         if manager.uses_catalog()
+            || manager.installed_only()
             || self.refreshing
             || self.manager_busy(manager)
             || self.pending.contains(&manager)

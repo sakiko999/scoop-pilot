@@ -64,7 +64,7 @@ pub fn sources(
 ) -> Vec<Source> {
     let mut result = Vec::new();
     for manager in ManagerId::ALL {
-        if !enabled(manager, settings) {
+        if !enabled(manager, settings) || manager.installed_only() {
             continue;
         }
         if let Some(catalog) = catalog {
@@ -174,6 +174,7 @@ enum Warning {
     Admin,
     Conflict,
     Broken,
+    WindowsSettings,
     Missing,
     Unsupported,
     Multiple,
@@ -190,6 +191,7 @@ pub struct Row {
     pub source: String,
     pub instance: Option<Instance>,
     pub installations: Vec<Installation>,
+    pub program: Option<scoop_engine::WindowsProgram>,
     pub local: bool,
     pub status: Status,
     pub latest: Option<String>,
@@ -238,6 +240,10 @@ impl Row {
             Warning::Conflict => (
                 "已从其他软件源安装同名软件。",
                 "Already installed from another bucket.",
+            ),
+            Warning::WindowsSettings => (
+                "无法直接运行此卸载器。请在 Windows 设置中卸载，或复核失效的注册项。",
+                "Open Windows Settings to remove this app or review its broken registration.",
             ),
             Warning::Broken => ("安装元数据不完整。", "Incomplete installation metadata."),
             Warning::Missing => ("本地软件源不包含此清单。", "Missing from local buckets."),
@@ -379,7 +385,10 @@ impl Row {
             manager,
             id: record.id.clone(),
             name: record.name.clone(),
-            source: source_name(manager, settings).into(),
+            source: record.program.as_ref().map_or_else(
+                || source_name(manager, settings).into(),
+                |v| v.source().to_owned(),
+            ),
             selection: settings.manager_sources.get(&manager).cloned(),
             status,
             installed: (!online).then(|| record.version.clone()),
@@ -396,6 +405,7 @@ impl Row {
             location: record.location.clone(),
             instance,
             installations: record.installations.clone(),
+            program: record.program.clone(),
             description: record.description.clone(),
             previous: Vec::new(),
             arch: String::new(),
@@ -415,6 +425,14 @@ impl Row {
         if record.multiple {
             row.access = Access::ReadOnly;
             row.warning = Some(Warning::Multiple);
+        } else if manager.installed_only()
+            && (online || !record.program.as_ref().is_some_and(|p| p.removable))
+        {
+            row.access = Access::ReadOnly;
+            row.warning = Some(Warning::WindowsSettings);
+            if record.program.as_ref().is_some_and(|p| p.broken) {
+                row.status = Status::Broken;
+            }
         } else if inventory.is_none() || global_tools(manager) != row.instance.is_some() {
             row.block();
         }
@@ -444,6 +462,8 @@ impl Row {
 pub struct Index {
     pub rows: Vec<Row>,
     positions: HashMap<String, usize>,
+    // Exact, unambiguous pairs only. Explicit manager filters can still reach either row.
+    desktop_pairs: Vec<(usize, usize)>,
 }
 
 impl Index {
@@ -497,8 +517,29 @@ impl Index {
                 }
             }
         }
-        for row in &mut index.rows {
+        let mut desktop = HashMap::<_, Vec<usize>>::new();
+        for (i, row) in index.rows.iter_mut().enumerate() {
             row.index_text();
+            if matches!(row.manager, ManagerId::Winget | ManagerId::Windows)
+                && row.status != Status::Multiple
+                && !row.name.is_empty()
+                && let Some(v) = row
+                    .installed
+                    .as_deref()
+                    .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("unknown"))
+            {
+                desktop
+                    .entry((row.name.to_lowercase(), v.to_lowercase()))
+                    .or_default()
+                    .push(i);
+            }
+        }
+        for group in desktop.into_values() {
+            if let [a, b] = group.as_slice()
+                && index.rows[*a].manager != index.rows[*b].manager
+            {
+                index.desktop_pairs.push((*a, *b));
+            }
         }
         index
     }
@@ -602,6 +643,7 @@ impl Index {
                 pin: None,
                 instance: None,
                 installations: Vec::new(),
+                program: None,
                 local: false,
                 access,
                 warning,

@@ -1,5 +1,7 @@
+mod cleanup;
 use crate::{
     Catalog, Download, DownloadState, Inventory, ManagerId, Request, Scanner, Settings, SpeedPoint,
+    leftovers::{self, Report, Subject},
     managers::{self, Index, PackageSource, ReadScope},
     mdm::{Event, Progress},
     now,
@@ -51,6 +53,12 @@ pub struct Task {
     pub downloads: VecDeque<Download>,
     pub error: Option<String>,
     pub logs: VecDeque<String>,
+    #[serde(skip)]
+    pub leftovers: Option<Arc<Report>>,
+    #[serde(skip)]
+    removal: Option<Subject>,
+    #[serde(skip)]
+    inspect: bool,
 }
 
 impl Task {
@@ -66,6 +74,9 @@ impl Task {
             downloads: VecDeque::new(),
             error: None,
             logs: VecDeque::new(),
+            leftovers: None,
+            removal: None,
+            inspect: false,
         }
     }
     fn record(&mut self, event: Event) {
@@ -209,6 +220,7 @@ struct State {
     stops: HashMap<u64, Arc<AtomicBool>>,
     refreshing: bool,
     sessions: HashMap<ManagerId, Session>,
+    cleaning: bool,
 }
 
 impl State {
@@ -279,7 +291,7 @@ impl Shared {
     }
 
     fn execute(&self, scanner: &mut Scanner, id: u64) {
-        let (request, settings, cancel, before) = {
+        let (request, removal, settings, cancel, before) = {
             let mut state = self.lock();
             let Some(cancel) = state.stops.get(&id).cloned() else {
                 return;
@@ -294,6 +306,7 @@ impl Shared {
             task.started = Some(now());
             (
                 task.request.clone(),
+                task.removal.clone().filter(|_| task.inspect),
                 state.settings.clone(),
                 cancel,
                 state.catalog.clone(),
@@ -316,6 +329,10 @@ impl Shared {
             self.scan(scanner)
         };
         let result = result.and_then(|()| provider.verify(&request, &before, &after));
+        // Inspection cannot undo a successful uninstall or mutate any data.
+        let leftovers = removal
+            .filter(|_| result.is_ok() && !cancel.load(Ordering::Acquire))
+            .map(|subject| Arc::new(leftovers::scan(&subject, &after)));
         let mut state = self.lock();
         if !provider.requires_instance() {
             state.replace_catalog(after);
@@ -331,6 +348,14 @@ impl Shared {
         state.stops.remove(&id);
         if let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) {
             task.finished = Some(now());
+            if let Some(report) = leftovers {
+                task.log(format!(
+                    "Leftover scan: {} found, {} skipped. Nothing removed.",
+                    report.items.len(),
+                    report.skipped
+                ));
+                task.leftovers = Some(report);
+            }
             if let Some(progress) = &mut task.progress {
                 progress.speed = None;
             }
@@ -393,6 +418,7 @@ impl Engine {
             tasks: VecDeque::new(),
             stops: HashMap::new(),
             refreshing: false,
+            cleaning: false,
             sessions: ManagerId::ALL
                 .into_iter()
                 .map(|manager| (manager, Session::default()))
@@ -453,7 +479,8 @@ impl Engine {
         self.shared.lock().settings.clone()
     }
     pub fn busy(&self) -> bool {
-        !self.shared.lock().stops.is_empty()
+        let state = self.shared.lock();
+        state.cleaning || !state.stops.is_empty()
     }
 
     // Keep the CLI's allowlist server-side. A client cannot probe an arbitrary
@@ -592,6 +619,7 @@ impl Engine {
 
     pub fn refresh(&self) -> Result<(), String> {
         let mut state = self.shared.lock();
+        state.require_idle_cleanup()?;
         if !state.refreshing {
             self.tx.send(Work::Refresh).map_err(|e| e.to_string())?;
             state.refreshing = true;
@@ -601,6 +629,7 @@ impl Engine {
 
     pub fn configure(&self, settings: Settings) -> Result<(), String> {
         let mut state = self.shared.lock();
+        state.require_idle_cleanup()?;
         let rescan = settings.root != state.settings.root
             || settings.cli != state.settings.cli
             || ManagerId::ALL.iter().any(|id| {
@@ -658,7 +687,16 @@ impl Engine {
     }
 
     pub fn enqueue(&self, requests: Vec<Request>) -> Result<Vec<u64>, String> {
+        self.enqueue_with_scan(requests, true)
+    }
+
+    pub fn enqueue_with_scan(
+        &self,
+        requests: Vec<Request>,
+        scan_after_uninstall: bool,
+    ) -> Result<Vec<u64>, String> {
         let mut state = self.shared.lock();
+        state.require_idle_cleanup()?;
         if state.refreshing {
             return Err("Catalog is refreshing".into());
         }
@@ -668,6 +706,7 @@ impl Engine {
         // The same package may be installed through several managers. Only
         // the adapter can determine which requests share a destination.
         let mut destinations = HashSet::new();
+        let mut desktop_apps = HashMap::new();
         let mut seen = Vec::new();
         for request in state
             .tasks
@@ -680,7 +719,27 @@ impl Engine {
             // A custom prefix may map two CLIs from the same ecosystem
             // onto the same package tree. Use the engine's resolved root,
             // never a location or ownership claim supplied by the caller.
-            let instance = state.session(manager).index.instance.as_ref();
+            let index = &state.session(manager).index;
+            if matches!(manager, ManagerId::Winget | ManagerId::Windows)
+                && let Some(record) = request
+                    .action
+                    .package_id()
+                    .and_then(|id| index.installed(id))
+                && !record.name.is_empty()
+                && !record.version.is_empty()
+                && desktop_apps
+                    .insert(
+                        (record.name.to_lowercase(), record.version.to_lowercase()),
+                        manager,
+                    )
+                    .is_some_and(|previous| previous != manager)
+            {
+                return Err(format!(
+                    "Already selected through another provider: {}",
+                    record.name
+                ));
+            }
+            let instance = index.instance.as_ref();
             let domain = instance.map_or((manager.id(), None), |inst| {
                 (manager.ecosystem(), Some(inst.root_key.as_str()))
             });
@@ -707,7 +766,10 @@ impl Engine {
         for request in requests {
             let id = state.next_id;
             state.next_id += 1;
-            state.tasks.push_front(Task::new(id, request));
+            let mut task = Task::new(id, request);
+            task.removal = state.removal(&task.request);
+            task.inspect = scan_after_uninstall;
+            state.tasks.push_front(task);
             state.stops.insert(id, Arc::new(AtomicBool::new(false)));
             self.tx.send(Work::Execute(id)).map_err(|e| e.to_string())?;
             ids.push(id);

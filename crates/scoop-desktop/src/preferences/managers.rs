@@ -175,6 +175,10 @@ impl Pilot {
                 "Bun 全局包，按完整包名在线查找",
                 "Bun global tools. Search by exact package name.",
             ),
+            ManagerId::Windows => self.t(
+                "本机桌面程序和当前用户的 Microsoft Store 应用",
+                "Installed desktop and Microsoft Store apps for this user",
+            ),
             ManagerId::Cargo => self.t(
                 "通过 cargo install 安装的命令行工具",
                 "Executable crates installed with cargo install",
@@ -269,7 +273,7 @@ impl Pilot {
                         })
                         .child(control),
                 );
-        if let Some(path) = executable {
+        if let Some(path) = executable.filter(|_| !manager.installed_only()) {
             block = block.child(self.manager_path(
                 manager,
                 "executable",

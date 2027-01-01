@@ -240,6 +240,7 @@ impl Pilot {
                 })).unwrap_or_default()
             } else {
                 let command = match manager {
+                    ManagerId::Windows => "Windows · HKCU".into(),
                     ManagerId::Winget => format!("winget show --id {id} --exact"),
                     ManagerId::Cargo => format!("cargo info {id}"),
                     _ => format!("{} view {id}", manager.id()),

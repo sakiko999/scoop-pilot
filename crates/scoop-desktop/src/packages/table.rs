@@ -151,6 +151,7 @@ pub(super) fn manager_tag(manager: ManagerId, p: Palette) -> Div {
         ManagerId::Pnpm => p.warning,
         ManagerId::Bun => if p.dark { rgb(0xf49dcc) } else { rgb(0xad386b) }.into(),
         ManagerId::Cargo => p.success,
+        ManagerId::Windows => if p.dark { rgb(0x5ed5d9) } else { rgb(0x007477) }.into(),
     };
     div()
         .rounded(px(4.))

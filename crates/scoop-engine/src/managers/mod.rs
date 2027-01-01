@@ -6,6 +6,7 @@ mod cli;
 mod developer;
 mod javascript;
 mod scoop;
+pub(crate) mod windows;
 mod winget;
 
 use crate::{Action, Catalog, Request, Settings, mdm::Event};
@@ -15,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
+pub use windows::WindowsProgram;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -25,16 +27,18 @@ pub enum ManagerId {
     Pnpm,
     Bun,
     Cargo,
+    Windows,
 }
 
 impl ManagerId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Scoop,
         Self::Winget,
         Self::Npm,
         Self::Pnpm,
         Self::Bun,
         Self::Cargo,
+        Self::Windows,
     ];
 
     pub fn id(self) -> &'static str {
@@ -45,6 +49,7 @@ impl ManagerId {
             Self::Pnpm => "pnpm",
             Self::Bun => "bun",
             Self::Cargo => "cargo",
+            Self::Windows => "windows",
         }
     }
     pub fn name(self) -> &'static str {
@@ -53,6 +58,7 @@ impl ManagerId {
             Self::Winget => "WinGet",
             Self::Bun => "Bun",
             Self::Cargo => "Cargo",
+            Self::Windows => "Windows",
             _ => self.id(),
         }
     }
@@ -71,7 +77,15 @@ impl ManagerId {
             Self::Pnpm => "https://pnpm.io/installation",
             Self::Bun => "https://bun.com/docs/installation",
             Self::Cargo => "https://rustup.rs/",
+            Self::Windows => {
+                "https://support.microsoft.com/windows/uninstall-or-remove-apps-and-programs-in-windows-4b55f974-2cc6-2d2b-d092-5905080eaf98"
+            }
         }
+    }
+
+    /// Local uninstall sources have no remote registry, package offers or sync operation.
+    pub fn installed_only(self) -> bool {
+        self.provider().installed_only()
     }
 
     /// Catalog-backed managers already have a local scan, including available packages.
@@ -93,6 +107,7 @@ impl ManagerId {
             Self::Pnpm => &Developer(Self::Pnpm),
             Self::Bun => &Developer(Self::Bun),
             Self::Cargo => &Developer(Self::Cargo),
+            Self::Windows => &windows::InstalledApps,
         }
     }
 }
@@ -142,6 +157,8 @@ pub struct Record {
     /// a same-named registry publication during a bulk update.
     pub local: bool,
     pub version_checked: bool,
+    #[serde(skip)]
+    pub program: Option<WindowsProgram>,
 }
 
 impl Record {
@@ -205,6 +222,9 @@ pub(crate) trait PackageManager: Sync {
     }
     fn test_source(&self, _source: &PackageSource) -> Result<u64, String> {
         Err("Source checks unavailable".into())
+    }
+    fn installed_only(&self) -> bool {
+        false
     }
     /// Local adapters can serve details and authorize changes from Catalog.
     fn uses_catalog(&self) -> bool {
@@ -321,6 +341,9 @@ impl Index {
             .get(&id.to_ascii_lowercase())
             .is_some_and(|p| p.id == id)
             || self.results.contains_key(id)
+    }
+    pub(crate) fn records(&self) -> impl Iterator<Item = &Record> {
+        self.installed.values()
     }
     pub fn installed(&self, id: &str) -> Option<&Record> {
         self.installed.get(&id.to_ascii_lowercase())

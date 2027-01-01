@@ -3,6 +3,7 @@
 
 mod cache;
 mod downloads;
+pub mod leftovers;
 pub use downloads::{Download, DownloadState, SpeedPoint};
 mod ghproxy;
 mod mdm;
@@ -18,7 +19,9 @@ mod paths;
 mod process;
 mod settings;
 mod version;
-pub use managers::{Installation, Instance, Inventory, ManagerId, PackageSource, Record};
+pub use managers::{
+    Installation, Instance, Inventory, ManagerId, PackageSource, Record, WindowsProgram,
+};
 
 pub use cache::CacheFile;
 pub use catalog::{Bucket, Catalog, Installed, Package, Scanner};
